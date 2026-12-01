@@ -171,7 +171,21 @@
   /// is `BEEFY_ALLOW` in the environment, so hardcoding it here would drift the
   /// first time someone edits compose. While on, the gate's live list; while off
   /// (the enter dialog) the gate holds none, so the configured one.
-  const beefyAllow = $derived((beefy?.on ? beefy.allow : beefy?.configured_allow) ?? []);
+  /// The dialog describes the model about to be turned on, which while on is the
+  /// OTHER one.
+  let targetId = $state('main');
+  const target = $derived(
+    beefy?.variants.find((v) => v.id === targetId) ?? beefy?.variants[0] ?? null
+  );
+  const current = $derived(beefy?.variants.find((v) => v.id === beefy?.variant) ?? null);
+  const beefyAllow = $derived(
+    (confirmOpen || !beefy?.on ? target?.allow : beefy.allow) ?? beefy?.configured_allow ?? []
+  );
+  const targetIsMain = $derived(target?.id === 'main');
+  /// Off: every variant. On: the ones it can switch to.
+  const choices = $derived(
+    (beefy?.variants ?? []).filter((v) => !beefy?.on || v.id !== beefy.variant)
+  );
   /// Everything else the gate knows about. Built from the live service list, so a
   /// service the backend adds is warned about without touching this page.
   const beefyStops = $derived(
@@ -230,7 +244,8 @@
     return out;
   });
 
-  function openConfirm() {
+  function openConfirm(id: string) {
+    targetId = id;
     force = false;
     beefyError = '';
     confirmOpen = true;
@@ -240,7 +255,7 @@
     beefyBusy = true;
     beefyError = '';
     try {
-      beefy = await setBeefyMode({ on, force: withForce });
+      beefy = await setBeefyMode({ on, variant: on ? target?.id : undefined, force: withForce });
       confirmOpen = false;
       // The gate's exclusive flag just moved, so every row's admissibility did.
       await load();
@@ -291,7 +306,8 @@
           <div>
             <div class="beefy-title">⚡ BEEFY LLM IS ON</div>
             <div class="beefy-sub">
-              {beefy.model ?? 'model unknown'} across both cards
+              {beefy.model ?? 'model unknown'}
+              {#if current}({current.label}){/if}
               {#if beefyOnSince}· on for {beefyOnSince}{/if}
               {#if !beefy.loaded}
                 · <span class="warn-text"
@@ -300,17 +316,24 @@
               {/if}
             </div>
           </div>
-          <button class="btn-danger" disabled={beefyBusy} onclick={() => apply(false, false)}>
-            {beefyBusy ? 'Handing the box back…' : 'Turn Beefy off'}
-          </button>
+          <div class="beefy-actions">
+            {#each choices as v (v.id)}
+              <button class="btn-warning" disabled={beefyBusy} onclick={() => openConfirm(v.id)}>
+                Switch to {v.label}…
+              </button>
+            {/each}
+            <button class="btn-danger" disabled={beefyBusy} onclick={() => apply(false, false)}>
+              {beefyBusy ? 'Handing the box back…' : 'Turn Beefy off'}
+            </button>
+          </div>
         </div>
         <ul class="beefy-facts">
           {#if beefyAllow.length > 0}
             <li>
               <strong>Still running beside it:</strong>
-              {beefyAllow.map(label).join(', ')}. They share what the 27B leaves on the 3060, so
-              they can unload each other and take turns.
-              {#if beefyAllow.includes('tts')}Only <em>streaming</em> TTS works — buffered TTS is refused
+              {beefyAllow.map(label).join(', ')}. They share the VRAM it leaves free, so they can unload
+              each other and take turns.
+              {#if current?.id === 'main' && beefyAllow.includes('tts')}Only <em>streaming</em> TTS works — buffered TTS is refused
                 while Beefy is on.{/if}
             </li>
           {/if}
@@ -320,8 +343,7 @@
             turned off.
           </li>
           <li>
-            <strong>Audio input to the LLM does not work</strong> in this mode (Qwen3.8's mmproj is vision-only).
-            Images still work.
+            <strong>Audio input to the LLM does not work</strong> in this mode. Images still work.
           </li>
           <li class="dim">
             Talking to <code>{beefy.llm_url}</code>{#if beefy.restore_url}, restores to
@@ -333,15 +355,17 @@
           <div>
             <div class="beefy-title off">Beefy LLM</div>
             <div class="beefy-sub">
-              Hand the box to Qwen3.8-27B across both cards — ~21 GB of the box's 28.6 GB, ctx
-              200,704 (gemma is 73,728), vision working{#if beefyAllow.length > 0}, with
-                {beefyAllow.map(label).join(', ')} still running beside it{/if}. Currently on
-              <code>{beefy.model ?? beefy.llm_url}</code>.
+              Hand the box to a large LLM: {beefy.variants.map((v) => v.label).join(' or ')}. Gemma is
+              unloaded either way. Currently on <code>{beefy.model ?? beefy.llm_url}</code>.
             </div>
           </div>
-          <button class="btn-warning" disabled={beefyBusy} onclick={openConfirm}>
-            Turn Beefy on…
-          </button>
+          <div class="beefy-actions">
+            {#each choices as v (v.id)}
+              <button class="btn-warning" disabled={beefyBusy} onclick={() => openConfirm(v.id)}>
+                {beefy.variants.length > 1 ? `Turn on ${v.label}…` : 'Turn Beefy on…'}
+              </button>
+            {/each}
+          </div>
         </div>
       {/if}
 
@@ -439,8 +463,14 @@
   <Modal title="Hand the box to the big LLM?" width="620px" onClose={() => (confirmOpen = false)}>
     <div class="confirm">
       <p class="lead">
-        Qwen3.8-27B loads across <strong>both cards</strong> (ExLlamaV3, tensor parallel), taking
-        <strong>~21 GB of the box's 28.6 GB</strong>. While it is on, the GPU gate refuses every
+        {#if targetIsMain}
+          Qwen3.8-27B loads across <strong>both cards</strong> (ExLlamaV3, tensor parallel), taking
+          <strong>~21 GB of the box's 28.6 GB</strong>.
+        {:else}
+          {target?.label} loads on one card and leaves the other to everything that fits there.
+        {/if}
+        {#if beefy?.on}The current model is unloaded first, which ends its running requests.{/if}
+        While it is on, the GPU gate refuses every
         {beefyAllow.length > 0 ? 'service not listed under “What keeps running”' : 'other service'}.
       </p>
 
@@ -452,9 +482,9 @@
           {/each}
         </ul>
         <p class="note">
-          These share what the 27B leaves on the 3060 — the 5060 Ti is held whole — so they can't
-          all be loaded at once and will unload each other to take turns.
-          {#if beefyAllow.includes('tts')}TTS works <em>streaming</em> only; buffered TTS is refused while
+          These share the VRAM it leaves free, so they can't all be loaded at once and will unload
+          each other to take turns.
+          {#if targetIsMain && beefyAllow.includes('tts')}TTS works <em>streaming</em> only; buffered TTS is refused while
             Beefy is on.{/if}
         </p>
       {/if}
@@ -474,16 +504,18 @@
       <h4>What you give up on the LLM itself</h4>
       <ul class="loss">
         <li>
-          <strong>Audio input is lost.</strong> Qwen3.8's mmproj is vision-only; gemma's is unified vision+audio.
+          <strong>Audio input is lost.</strong> Gemma's mmproj is unified vision+audio; this one's is vision-only.
           Images still work in chat and the agent.
         </li>
-        <li>
-          <strong>A cold long prompt is slow.</strong> The first turn of a ~195k-token context takes about
-          ten minutes to prefill, and decode falls from ~85 t/s on short turns to ~31 t/s at that depth.
-        </li>
+        {#if targetIsMain}
+          <li>
+            <strong>A cold long prompt is slow.</strong> The first turn of a ~195k-token context takes about
+            ten minutes to prefill, and decode falls from ~85 t/s on short turns to ~31 t/s at that depth.
+          </li>
+        {/if}
       </ul>
       <p class="note">
-        You gain ctx 200,704 (gemma: 73,728), prefix reuse — later turns of the same conversation
+        You gain {targetIsMain ? 'ctx 200,704' : 'a longer context'} (gemma: 73,728), prefix reuse — later turns of the same conversation
         answer in seconds rather than re-reading the whole window — and vision that still works.
       </p>
 
@@ -522,7 +554,7 @@
       </label>
 
       <p class="note dim">
-        This request blocks for roughly 10–40 seconds while the box is evicted and the 27B loads. It
+        This request blocks for roughly 10–40 seconds while the box is evicted and the model loads. It
         answers with the final state — there is nothing to watch in the meantime.
       </p>
 
@@ -541,11 +573,11 @@
         onclick={() => apply(true, force)}
       >
         {#if beefyBusy}
-          Evicting the box and loading 25 GB…
+          Evicting and loading…
         {:else if force}
-          Force Beefy on
+          Force {target?.label ?? 'Beefy'} on
         {:else}
-          Turn Beefy on
+          Turn {target?.label ?? 'Beefy'} on
         {/if}
       </button>
     {/snippet}
@@ -666,6 +698,12 @@
     align-items: flex-start;
     justify-content: space-between;
     gap: 16px;
+  }
+  .beefy-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
   }
   .beefy-title {
     font-size: 15px;

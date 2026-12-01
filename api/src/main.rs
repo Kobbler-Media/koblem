@@ -444,7 +444,8 @@ async fn main() {
     tokio::spawn(beefy::watch_weights(
         db.clone(),
         gpu.clone(),
-        config.beefy_llm_url.clone(),
+        llama.clone(),
+        config.beefy.clone(),
     ));
 
     // ace-server (music) URL. STRICT-evict, and with worker isolation

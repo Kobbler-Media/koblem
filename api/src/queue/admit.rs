@@ -22,7 +22,7 @@
 
 use std::collections::HashMap;
 
-use kob_gpu_gate::{AdmitFailure, ServiceKind};
+use kob_gpu_gate::{AdmitFailure, CardOccupancy, ServiceKind};
 use koblem_client::types::{BlockedReason, Job, JobKind, JobState};
 
 use super::lane::{Lane, LaneCensus};
@@ -191,6 +191,15 @@ pub fn admit(job: &Job, ctx: &AdmitContext<'_>) -> Result<(), BlockedReason> {
     }
 }
 
+/// Could `peak_mb` ever fit one of `cards`, emptied of everything but the exclusive
+/// hold? `false` is an operator state: no running job finishing will change it.
+pub fn fits_beside_hold(peak_mb: u32, cards: &[String], occupancy: &[CardOccupancy]) -> bool {
+    occupancy
+        .iter()
+        .filter(|c| c.enabled && cards.contains(&c.uuid))
+        .any(|c| c.total_mb.saturating_sub(c.reserved_mb.unwrap_or(0)) >= peak_mb)
+}
+
 fn conflicts_with_head(
     kind: JobKind,
     lane: Lane,
@@ -237,6 +246,28 @@ mod tests {
     use super::*;
     use kob_gpu_gate::PlaceBlock;
     use koblem_client::types::JobProgress;
+
+    /// The Beefy regression: a job pinned to the held card used to be unreachable
+    /// (its kind was refused outright). Read as `NoCardFits` it would hold a head
+    /// reservation that only a human can clear.
+    #[test]
+    fn a_pin_to_the_held_card_can_never_fit() {
+        let card = |uuid: &str, total_mb: u32, reserved_mb: u32| CardOccupancy {
+            uuid: uuid.into(),
+            total_mb,
+            fast: false,
+            enabled: true,
+            used_mb: reserved_mb,
+            free_mb: total_mb - reserved_mb,
+            measured_free_mb: None,
+            reserved_mb: Some(reserved_mb),
+            residents: vec![],
+        };
+        let occ = [card("small", 12_000, 0), card("big", 16_311, 15_711)];
+        let both = ["big".to_string(), "small".to_string()];
+        assert!(fits_beside_hold(11_000, &both, &occ));
+        assert!(!fits_beside_hold(11_000, &both[..1], &occ));
+    }
 
     /// A gate whose answers the test writes.
     #[derive(Default)]

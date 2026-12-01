@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use crate::AppState;
 use crate::auth::{Principal, require_auth};
+use crate::queue::admit::service_of;
 use crate::queue::estimate::{Estimator, replay};
 use crate::queue::lane::Lane;
 use crate::queue::runner::Interrupt;
@@ -217,6 +218,13 @@ async fn snapshot(
         // requests; a `/api/v1/gpu/beefy` poll would have been a second timer on
         // every screen for a bit that changes twice a day.
         box_locked: state.gpu.exclusive().map(|k| k.as_str().to_string()),
+        box_open: {
+            let allow = state.gpu.exclusive_allow();
+            JobKind::ALL
+                .into_iter()
+                .filter(|k| allow.contains(&service_of(*k)))
+                .collect()
+        },
     })
     .into_response()
 }

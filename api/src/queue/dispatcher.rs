@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kob_gpu_gate::{AdmitFailure, GpuLock, ServiceKind};
+use kob_gpu_gate::{AdmitFailure, GpuLock, PlaceBlock, ServiceKind};
 use koblem_client::types::{BlockedReason, Job, JobKind, JobState};
 use tokio::sync::Notify;
 use tracing::{info, warn};
@@ -120,10 +120,27 @@ impl GateView for LiveGate<'_> {
         pin: Option<&str>,
         force: bool,
     ) -> Option<AdmitFailure> {
-        match pin {
+        let blocked = match pin {
             Some(card) => self.0.can_place_on(service, card, force),
             None => self.0.can_place(service),
+        };
+        // 🔴 A job pinned to a card Beefy holds cannot start until a human leaves the
+        // mode. Reported as `NoCardFits` it would earn a head reservation and freeze
+        // the queue behind it, so it is the box lock, which never does.
+        if matches!(
+            blocked,
+            Some(AdmitFailure::Place(PlaceBlock::NoCardFits { .. }))
+        ) && let Some(keep) = self.0.exclusive()
+            && let Some(desc) = self.0.engine_config(service)
+            && !admit::fits_beside_hold(
+                desc.peak_mb,
+                &pin.map_or(desc.candidate_gpus, |card| vec![card.to_string()]),
+                &self.0.occupancy(),
+            )
+        {
+            return Some(AdmitFailure::BoxLocked { keep });
         }
+        blocked
     }
 
     fn candidates(&self, service: ServiceKind) -> Vec<String> {

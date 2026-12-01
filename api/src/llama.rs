@@ -25,9 +25,10 @@ pub struct LlamaClient {
     base_url: Arc<RwLock<String>>,
     gate: Arc<Semaphore>,
     gpu: GpuLock,
-    /// 🔴 True when the llama-server behind `base_url` spans BOTH cards
-    /// (Beefy mode: Qwen3.8-27B, `-sm tensor -ts 37,63`). Suppresses the
-    /// `X-Worker-Gpu` header.
+    /// 🔴 True when the server behind `base_url` is a Beefy one, whose placement
+    /// koblem must not choose: the 27B spans BOTH cards (`-sm tensor -ts 37,63`),
+    /// the alternate is pinned by its container. Suppresses the `X-Worker-Gpu`
+    /// header.
     ///
     /// That header reaches `worker_isolation::resolve_target_gpu`, which feeds
     /// `ensure_loaded(target)` and re-execs the worker child with a SINGLE-card
@@ -177,7 +178,8 @@ impl LlamaClient {
         // `beefy::ensure_loaded_url`, and we are inside the semaphore, so only one
         // request pays it.
         if self.multi_gpu.load(Ordering::Relaxed) {
-            crate::beefy::ensure_loaded_url(&self.base())
+            let url = self.base();
+            crate::beefy::ensure_loaded_url(&url, || self.is_multi_gpu() && self.base() == url)
                 .await
                 .map_err(|e| Error::Upstream(503, e.to_string()))?;
         }

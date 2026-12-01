@@ -5546,14 +5546,28 @@ export function enableAllServices(): Promise<unknown> {
 
 // ── Beefy LLM (api/src/beefy.rs) ─────────────────────────────────────────────
 //
-// Qwen3.8-27B across BOTH cards, with only `BEEFY_ALLOW` admitted beside it. The same idiom
+// Qwen3.8-27B across BOTH cards, with only `BEEFY_ALLOW` admitted beside it, or the
+// one-card alternate, with everything that fits the other card beside it. The same idiom
 // as "Disable all except LLM" above plus a model swap — and it is a whole-box
 // eviction, so nothing here is ever wired straight to a click.
+
+/// One model Beefy can run. `alt` is the one-card alternate (`BEEFY_ALT_*`).
+export interface BeefyVariantInfo {
+  id: string;
+  label: string;
+  url: string;
+  /// Services that keep running beside it: configured, and able to fit.
+  allow: string[];
+}
 
 /// `GET|POST /api/v1/gpu/beefy`. Every field is snake_case off `BeefyStatus`.
 export interface BeefyStatus {
   /// The persisted flag.
   on: boolean;
+  /// The variant it is on for (`"main"` / `"alt"`); null while off.
+  variant?: string | null;
+  /// Every model the mode can be turned on for; only one is ever resident.
+  variants: BeefyVariantInfo[];
   /// What the koblem PROCESS is talking to right now — not what the setting says.
   llm_url: string;
   /// `null` ⇒ `BEEFY_LLM_SERVICE_URL` is unset and the routes answer 501.
@@ -5605,6 +5619,7 @@ export function getBeefyState(): Promise<BeefyStatus> {
  *
  * Throws {@link ApiError}, whose `status` is the whole story:
  * - **501** `BEEFY_LLM_SERVICE_URL` is unset — the feature is not deployed here.
+ * - **400** no such variant.
  * - **409** GPU jobs are running (the message names them; retry with `force` to
  *   starve them), ComfyUI is busy (possibly with a prompt submitted to it
  *   directly; `force` proceeds but that render keeps its VRAM), or a service could
@@ -5613,10 +5628,14 @@ export function getBeefyState(): Promise<BeefyStatus> {
  * - **502** the 27B did not come up. Already rolled back.
  * - **500** a DB write failed.
  */
-export function setBeefyMode(opts: { on: boolean; force?: boolean }): Promise<BeefyStatus> {
+export function setBeefyMode(opts: {
+  on: boolean;
+  variant?: string;
+  force?: boolean;
+}): Promise<BeefyStatus> {
   return request('/api/v1/gpu/beefy', {
     method: 'POST',
-    body: JSON.stringify({ on: opts.on, force: opts.force ?? false })
+    body: JSON.stringify({ on: opts.on, variant: opts.variant, force: opts.force ?? false })
   });
 }
 
@@ -7162,6 +7181,8 @@ export interface QueueSnapshot {
   /// 27B" banner costs zero new requests. Do not add a `/api/v1/gpu/beefy` poll
   /// to get the same bit.
   box_locked?: string;
+  /// Job kinds that still start while `box_locked` is set. Absent = none.
+  box_open?: JobKind[];
 }
 
 export interface ReorderRequest {

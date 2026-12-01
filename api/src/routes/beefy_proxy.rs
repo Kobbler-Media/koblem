@@ -129,7 +129,7 @@ pub(super) async fn hold(state: &AppState) -> Result<(String, Acquisition), Resp
         return Err(oai_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "beefy_not_loaded",
-            &format!("the 27B is not resident and could not be loaded: {e}"),
+            &format!("the beefy model is not resident and could not be loaded: {e}"),
         ));
     }
     // While the keeper holds the box this reuses its standing placement and never

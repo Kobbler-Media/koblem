@@ -163,8 +163,11 @@ export function indicatorState(snapshot: QueueSnapshot, nowMs: number): Indicato
       mode: 'beefy',
       text: `⚡ BEEFY LLM${waiting}`,
       title:
-        `The box is handed to the big LLM (${snapshot.box_locked}) — no queued GPU work can ` +
-        `start until it is turned off. Queued jobs are waiting, not cancelled.`
+        `The box is handed to the big LLM (${snapshot.box_locked}) — ` +
+        (snapshot.box_open?.length
+          ? `only ${snapshot.box_open.join(', ')} jobs can start until it is turned off. `
+          : `no queued GPU work can start until it is turned off. `) +
+        `Queued jobs are waiting, not cancelled.`
     };
   }
   if (snapshot.stuck.length === 0 && active === 0) {

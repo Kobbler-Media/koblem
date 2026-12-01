@@ -98,6 +98,12 @@ describe('submitConsequence', () => {
     });
   });
 
+  it('leaves a kind that still fits beside Beefy alone', () => {
+    const s = snap({ box_locked: 'llm', box_open: ['flux2'] });
+    expect(submitConsequence(s, 'flux2', {}).text).toBe('starts now');
+    expect(submitConsequence(s, 'h3', {}).short).toBe('beefy');
+  });
+
   it('says it starts now on an idle queue', () => {
     expect(submitConsequence(snap(), 'flux2', {})).toEqual({
       text: 'starts now',

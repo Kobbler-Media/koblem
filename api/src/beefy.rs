@@ -1,5 +1,11 @@
 //! Beefy LLM mode: hand the whole box to Qwen3.8-27B.
 //!
+//! Or to the ALTERNATE model (`BEEFY_ALT_*`, [`BeefyVariant`]): the same mode, the
+//! same endpoint and keys, another supervisor. Only one is ever resident: the
+//! one koblem's LLM URL points at. [`ensure_loaded_url`] refuses to load any other
+//! and unloads the others first. An alternate that lives on one card reserves the
+//! other as `0`, so every service that fits there keeps running beside it.
+//!
 //! Swaps the resident gemma-4-12b for a 27B model split across BOTH cards
 //! (`-sm tensor -ts 37,63`, ~25 GiB of the box's 28.6 GiB). While it is on,
 //! essentially no other GPU work can run.
@@ -52,14 +58,15 @@
 
 use std::time::{Duration, Instant};
 
-use kob_gpu_gate::{GpuLock, ServiceKind};
+use kob_gpu_gate::{CardOccupancy, GpuLock, ServiceKind};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tracing::{info, warn};
 
 use crate::AppState;
-use crate::config::Config;
+use crate::config::{BeefyVariant, Config};
+use crate::llama::LlamaClient;
 use crate::repositories::{gpu_jobs, settings};
 
 /// Persisted "Beefy is on". Re-applied at boot — every in-memory flag resets.
@@ -75,11 +82,16 @@ const URL_KEY: &str = "llama_server_url";
 /// since 22:14 and it is now morning", and a koblem restart in between must not
 /// reset the clock to zero and hide exactly that.
 const SINCE_KEY: &str = "llm_beefy_since";
+/// Which [`BeefyVariant`] the mode is on for. Absent = `main`.
+const VARIANT_KEY: &str = "llm_beefy_variant";
+const MAIN_VARIANT: &str = "main";
 
 #[derive(Debug)]
 pub enum BeefyError {
     /// `BEEFY_LLM_SERVICE_URL` is unset — the feature is not deployed here.
     NotConfigured,
+    /// The request named a variant this koblem has no URL for.
+    UnknownVariant(String),
     /// GPU work is in flight. Carries the job ids so the caller can name them.
     JobsRunning(Vec<String>),
     /// ComfyUI is rendering or has work queued — possibly a prompt submitted to it
@@ -100,19 +112,33 @@ impl std::fmt::Display for BeefyError {
                 f,
                 "BEEFY_LLM_SERVICE_URL is unset — the feature is not deployed here"
             ),
+            Self::UnknownVariant(id) => write!(f, "no beefy variant `{id}` is configured"),
             Self::JobsRunning(ids) => write!(f, "GPU work is in flight: {}", ids.join(", ")),
             Self::ComfyBusy => write!(f, "ComfyUI is rendering or has work queued"),
             Self::EvictFailed(kinds) => write!(f, "could not evict: {}", kinds.join(", ")),
-            Self::LoadFailed(detail) => write!(f, "the 27B did not come up: {detail}"),
+            Self::LoadFailed(detail) => write!(f, "the beefy model did not come up: {detail}"),
             Self::Db(e) => write!(f, "database error: {e}"),
         }
     }
+}
+
+/// One selectable model, as the UI lists it.
+#[derive(Debug, Serialize)]
+pub struct VariantInfo {
+    pub id: &'static str,
+    pub label: String,
+    pub url: String,
+    /// Kinds that keep running beside it: configured, and able to fit.
+    pub allow: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct BeefyStatus {
     /// The persisted flag.
     pub on: bool,
+    /// The variant the mode is on for. `None` while off.
+    pub variant: Option<String>,
+    pub variants: Vec<VariantInfo>,
     /// What this PROCESS is actually talking to — not what the setting says.
     /// 🔴 These disagree if someone hand-edits `llama_server_url` while Beefy is
     /// on; `inconsistent` below is the detector.
@@ -259,15 +285,123 @@ async fn drain_comfy(state: &AppState) {
     }
 }
 
-/// Give the box to the 27B: `BEEFY_ALLOW` may still co-reside, inside what
-/// `BEEFY_RESERVE_MB` leaves on each card. One function so `enter` and the boot
-/// re-arm can never disagree about what "held" means.
-fn hold_box(gpu: &GpuLock, config: &Config) {
+/// Give the box to `variant`: its allow-list may still co-reside, inside what its
+/// reservation leaves on each card. One function so `enter` and the boot re-arm
+/// can never disagree about what "held" means.
+fn hold_box(gpu: &GpuLock, variant: &BeefyVariant) {
     gpu.set_exclusive_with(
         ServiceKind::Llm,
-        &config.beefy_allow,
-        config.beefy_reserve_mb.clone(),
+        &allowed_beside(gpu, variant),
+        variant.reserve_mb.clone(),
     );
+}
+
+/// `variant.allow` without the kinds that could never fit beside it. An allowed
+/// kind that cannot fit would PARK in `acquire` until the mode ends, where a
+/// refused one answers 503 at once. A kind with no engine row is refused by the
+/// gate whatever the list says, so it is not listed either.
+fn allowed_beside(gpu: &GpuLock, variant: &BeefyVariant) -> Vec<ServiceKind> {
+    let cards = gpu.occupancy();
+    variant
+        .allow
+        .iter()
+        .copied()
+        .filter(|k| *k != ServiceKind::Llm)
+        .filter(|k| {
+            // The text embedder never acquires, so its allow entry stands on its own.
+            k.is_standing()
+                || gpu.engine_config(*k).is_some_and(|d| {
+                    d.candidate_gpus.iter().any(|uuid| {
+                        cards
+                            .iter()
+                            .filter(|c| c.uuid == *uuid && c.enabled)
+                            .any(|c| left_on(c, variant) >= d.peak_mb)
+                    })
+                })
+        })
+        .collect()
+}
+
+fn left_on(card: &CardOccupancy, variant: &BeefyVariant) -> u32 {
+    let reserved = variant
+        .reserve_mb
+        .get(&card.uuid)
+        .copied()
+        .unwrap_or(card.total_mb);
+    card.total_mb.saturating_sub(reserved)
+}
+
+/// What the entry sweep leaves resident: the standing co-tenants, plus whatever
+/// runs on a card `variant` does not use at all.
+fn spared(gpu: &GpuLock, variant: &BeefyVariant) -> Vec<ServiceKind> {
+    let allow = allowed_beside(gpu, variant);
+    let untouched: Vec<ServiceKind> = gpu
+        .occupancy()
+        .into_iter()
+        .filter(|c| variant.reserve_mb.get(&c.uuid) == Some(&0))
+        .flat_map(|c| c.residents.into_iter().map(|(k, _peak)| k))
+        .collect();
+    allow
+        .into_iter()
+        .filter(|k| k.is_standing() || untouched.contains(k))
+        .collect()
+}
+
+fn find_variant<'a>(config: &'a Config, id: &str) -> Option<&'a BeefyVariant> {
+    config.beefy.iter().find(|v| v.id == id)
+}
+
+/// The persisted variant. `None` when it is no longer configured.
+async fn active_variant<'a>(db: &PgPool, config: &'a Config) -> Option<&'a BeefyVariant> {
+    let id = get_str(db, VARIANT_KEY).await;
+    find_variant(config, id.as_deref().unwrap_or(MAIN_VARIANT))
+}
+
+/// Every configured variant's URL, so any load can first make sure the OTHERS are
+/// down. Set once at boot; a process-wide value because `LlamaClient` loads too
+/// and holds no config.
+static VARIANT_URLS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Unload the server at `base` and prove it.
+async fn release(base: &str) -> bool {
+    if is_down(base).await {
+        return true;
+    }
+    admin_post(base, "/v1/admin/unload", Duration::from_secs(60)).await;
+    is_down(base).await
+}
+
+/// Proof that nothing is resident at `base`: it says so, or nothing listens there.
+/// 🔴 Not `!is_loaded`: a supervisor too busy to answer in time reads as "not
+/// loaded" there, and loading a second model on that is an OOM.
+async fn is_down(base: &str) -> bool {
+    match short_http()
+        .get(format!("{}/health", base.trim_end_matches('/')))
+        .send()
+        .await
+    {
+        Ok(r) => {
+            r.json::<Value>()
+                .await
+                .ok()
+                .and_then(|v| v.get("loaded").and_then(Value::as_bool))
+                == Some(false)
+        }
+        Err(e) => e.is_connect(),
+    }
+}
+
+/// [`release`] every variant except the one at `keep`. The error names the first
+/// that would not go.
+async fn release_others(keep: &str) -> Result<(), BeefyError> {
+    for url in VARIANT_URLS.get().into_iter().flatten() {
+        if url != keep && !release(url).await {
+            return Err(BeefyError::LoadFailed(format!(
+                "{url} still holds its weights and did not unload"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The URL an external client (pi, via `routes/beefy_proxy.rs`) should be piped
@@ -277,8 +411,9 @@ fn hold_box(gpu: &GpuLock, config: &Config) {
 /// half-finished `exit` is not a held box, and piping a request there would load
 /// 21.7 GiB onto cards the scheduler thinks are free.
 pub async fn serving_url(state: &AppState) -> Option<String> {
-    let url = state.config.beefy_llm_url.clone()?;
-    held_and_on(&state.db, &state.gpu).await.then_some(url)
+    let url = state.llama.base_url();
+    let is_variant = state.config.beefy.iter().any(|v| v.url == url);
+    (is_variant && held_and_on(&state.db, &state.gpu).await).then_some(url)
 }
 
 /// Single-flight across every call path that can see `loaded:false` at once: the
@@ -289,7 +424,8 @@ pub async fn serving_url(state: &AppState) -> Option<String> {
 static LOAD_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
 
-/// Make the 27B resident at `url`, if it is not already.
+/// Make the beefy model resident at `url`, if it is not already, provided
+/// `still_current` says koblem is still pointed there once the load lock is ours.
 ///
 /// The restart bridge: the persisted halves of the mode (flag, URL, gate) survive
 /// a beefy container restart, but the 21.7 GiB does not — the supervisor comes
@@ -299,16 +435,29 @@ static LOAD_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
 /// Idempotent and cheap in steady state — one local `/health` GET when the weights
 /// are already resident. The load itself is bounded by the supervisor's own
 /// `LOAD_TIMEOUT_S` (300 s here, matching `finish_enter`).
-pub async fn ensure_loaded_url(url: &str) -> Result<(), BeefyError> {
+///
+/// 🔴 The check is what keeps two models off one card: a caller that read the old
+/// URL just before a switch waits here for the switch to finish, finds the old
+/// model unloaded, and would otherwise load it back beside the new one.
+pub async fn ensure_loaded_url(
+    url: &str,
+    still_current: impl Fn() -> bool,
+) -> Result<(), BeefyError> {
     if is_loaded(url).await {
         return Ok(());
     }
     let _guard = LOAD_LOCK.lock().await;
+    if !still_current() {
+        return Err(BeefyError::LoadFailed(
+            "the mode was switched while this request waited".to_string(),
+        ));
+    }
     // Somebody else (or the supervisor's own poison recycle) loaded it while we
     // queued.
     if is_loaded(url).await {
         return Ok(());
     }
+    release_others(url).await?;
     let t0 = Instant::now();
     let ok = admin_post(url, "/v1/admin/load", Duration::from_secs(300)).await;
     if !ok || !is_loaded(url).await {
@@ -332,13 +481,28 @@ pub async fn ensure_loaded(state: &AppState) -> Result<(), BeefyError> {
     let Some(url) = serving_url(state).await else {
         return Ok(());
     };
-    ensure_loaded_url(&url).await
+    ensure_loaded_url(&url, || points_at(&state.llama, &url)).await
+}
+
+/// Is koblem's LLM client on the beefy server at `url` right now?
+fn points_at(llama: &LlamaClient, url: &str) -> bool {
+    llama.is_multi_gpu() && llama.base_url() == url
+}
+
+fn names(kinds: &[ServiceKind]) -> Vec<String> {
+    kinds.iter().map(|k| k.as_str().to_string()).collect()
 }
 
 pub async fn status(state: &AppState) -> BeefyStatus {
     let db = &state.db;
     let on = get_bool(db, MODE_KEY).await;
-    let beefy_url = state.config.beefy_llm_url.clone();
+    let active = if on {
+        active_variant(db, &state.config).await
+    } else {
+        None
+    };
+    let shown = active.or_else(|| state.config.beefy.first());
+    let beefy_url = shown.map(|v| v.url.clone());
     let llm_url = state.llama.base_url();
     let loaded = match beefy_url.as_deref() {
         Some(u) if on => is_loaded(u).await,
@@ -348,9 +512,10 @@ pub async fn status(state: &AppState) -> BeefyStatus {
     let exclusive_for = state.gpu.exclusive().map(|k| k.as_str().to_string());
     let multi_gpu = state.llama.is_multi_gpu();
     let live_jobs = gpu_jobs::live(db).await.map(|v| v.len()).unwrap_or(0);
-    let points_at_beefy = beefy_url
-        .as_deref()
-        .is_some_and(|b| llm_url.trim_end_matches('/') == b.trim_end_matches('/'));
+    let points_at_beefy = match active {
+        Some(v) => v.url == llm_url,
+        None => state.config.beefy.iter().any(|v| v.url == llm_url),
+    };
     let comfy = comfy_state(state).await;
     // Any disagreement between the flag, the live URL, the header suppression and
     // the gate means someone changed one of them behind our back. A comfy-api that
@@ -361,23 +526,27 @@ pub async fn status(state: &AppState) -> BeefyStatus {
         || (on && comfy.is_some_and(|(_, draining)| !draining));
     BeefyStatus {
         on,
+        variant: active.map(|v| v.id.to_string()),
+        variants: state
+            .config
+            .beefy
+            .iter()
+            .map(|v| VariantInfo {
+                id: v.id,
+                label: v.label.clone(),
+                url: v.url.clone(),
+                allow: names(&allowed_beside(&state.gpu, v)),
+            })
+            .collect(),
         llm_url,
         beefy_url,
         restore_url: get_str(db, RESTORE_KEY).await,
         loaded,
         exclusive_for,
-        allow: state
-            .gpu
-            .exclusive_allow()
-            .into_iter()
-            .map(|k| k.as_str().to_string())
-            .collect(),
-        configured_allow: state
-            .config
-            .beefy_allow
-            .iter()
-            .map(|k| k.as_str().to_string())
-            .collect(),
+        allow: names(&state.gpu.exclusive_allow()),
+        configured_allow: shown
+            .map(|v| names(&allowed_beside(&state.gpu, v)))
+            .unwrap_or_default(),
         multi_gpu,
         live_jobs,
         model,
@@ -396,28 +565,46 @@ pub async fn status(state: &AppState) -> BeefyStatus {
     }
 }
 
-/// Hand the box to the 27B.
+/// Hand the box to a beefy model: `variant` by id, or the one already on, or the
+/// first configured. Naming the OTHER one while on is a switch: the same preflight
+/// and eviction sweep against the new reservation, without touching gemma, which
+/// is already drained.
 ///
 /// Reproduces `beefy-llm.sh`'s sequence, including the order traps. Idempotent:
 /// entering while already on re-verifies the weights and repairs a half-finished
 /// enter rather than erroring.
-pub async fn enter(state: &AppState, force: bool) -> Result<BeefyStatus, BeefyError> {
+pub async fn enter(
+    state: &AppState,
+    variant: Option<&str>,
+    force: bool,
+) -> Result<BeefyStatus, BeefyError> {
     let db = &state.db;
-    let beefy_url = state
+    let first = state
         .config
-        .beefy_llm_url
-        .clone()
+        .beefy
+        .first()
         .ok_or(BeefyError::NotConfigured)?;
+    let on = get_bool(db, MODE_KEY).await;
+    let outgoing = if on {
+        active_variant(db, &state.config).await
+    } else {
+        None
+    };
+    let target = match variant {
+        Some(id) => find_variant(&state.config, id)
+            .ok_or_else(|| BeefyError::UnknownVariant(id.to_string()))?,
+        None => outgoing.unwrap_or(first),
+    };
 
     // 1. Idempotence / crash repair.
-    if get_bool(db, MODE_KEY).await {
-        if is_loaded(&beefy_url).await {
+    if on && outgoing.is_some_and(|v| v.id == target.id) {
+        if is_loaded(&target.url).await {
             // The one piece a comfy-api restart can undo mid-session.
             drain_comfy(state).await;
             return Ok(status(state).await);
         }
         info!("beefy: already on but the model is not resident — repairing");
-        return finish_enter(state, &beefy_url).await;
+        return finish_enter(state, target).await;
     }
 
     // 2. Preflight. 🔴 Refuse rather than preempt: `pixal3d_rig` and
@@ -452,29 +639,30 @@ pub async fn enter(state: &AppState, force: bool) -> Result<BeefyStatus, BeefyEr
     //    a standing one (the text embedder), which stays put when the reservation
     //    leaves its card room: it would only reload beside the 27B, and reloading
     //    after the 27B has claimed the card is the order that can OOM.
-    hold_box(&state.gpu, &state.config);
+    hold_box(&state.gpu, target);
+    // Undo the hold: back to the outgoing model's, or to an open box.
+    let unhold = || match outgoing {
+        Some(v) => hold_box(&state.gpu, v),
+        None if on => {}
+        None => state.gpu.set_exclusive(None),
+    };
 
-    // 4. Record what to restore, before anything is flipped.
+    // 4. Record what to restore, before anything is flipped. A switch keeps the
+    //    record its first enter wrote: the URL here is the outgoing beefy's.
     let normal_url = state.llama.base_url();
-    if let Err(e) = settings::set_setting(db, RESTORE_KEY, &json!(normal_url)).await {
-        state.gpu.set_exclusive(None);
+    if !on && let Err(e) = settings::set_setting(db, RESTORE_KEY, &json!(normal_url)).await {
+        unhold();
         return Err(BeefyError::Db(e.to_string()));
     }
 
     // 5. Evict every other resident, concurrently.
-    let spare: Vec<ServiceKind> = state
-        .config
-        .beefy_allow
-        .iter()
-        .copied()
-        .filter(|k| k.is_standing())
-        .collect();
+    let spare = spared(&state.gpu, target);
     let failed = state
         .gpu
         .evict_all_except_sparing(ServiceKind::Llm, &spare)
         .await;
     if !failed.is_empty() && !force {
-        state.gpu.set_exclusive(None);
+        unhold();
         return Err(BeefyError::EvictFailed(
             failed.iter().map(|k| k.as_str().to_string()).collect(),
         ));
@@ -488,34 +676,30 @@ pub async fn enter(state: &AppState, force: bool) -> Result<BeefyStatus, BeefyEr
     // 6. Gemma. NOT covered by `evict_all_except` — Llm is the keep kind.
     //    🔴 unload THEN drain: `unload` clears the drain flag, so the reverse
     //    order re-arms nothing.
-    admin_post(&normal_url, "/v1/admin/unload", Duration::from_secs(30)).await;
-    admin_post(&normal_url, "/v1/admin/drain", Duration::from_secs(10)).await;
+    //    A switch skips it: `normal_url` is the outgoing beefy's, which
+    //    `finish_enter` unloads under the load lock.
+    if !on {
+        admin_post(&normal_url, "/v1/admin/unload", Duration::from_secs(30)).await;
+        admin_post(&normal_url, "/v1/admin/drain", Duration::from_secs(10)).await;
+    }
 
-    finish_enter(state, &beefy_url).await
+    finish_enter(state, target).await
 }
 
 /// Steps 7–9: point at the beefy server, load it, prove it, persist.
 /// Split out so the idempotent repair path can re-run exactly this much.
-async fn finish_enter(state: &AppState, beefy_url: &str) -> Result<BeefyStatus, BeefyError> {
+async fn finish_enter(state: &AppState, target: &BeefyVariant) -> Result<BeefyStatus, BeefyError> {
     let db = &state.db;
-
-    // 🔴 multi_gpu FIRST, so no request can observe the beefy URL while the
-    // X-Worker-Gpu header is still being sent (which would pin a two-card model
-    // to one card and 503 every request).
-    state.llama.set_multi_gpu(true);
-    state.llama.set_base_url(Some(beefy_url.to_string()));
-
+    let beefy_url = target.url.as_str();
     let t0 = Instant::now();
-    // Measured 7 s; the worker's internal health ceiling is 120 s.
-    let ok = admin_post(beefy_url, "/v1/admin/load", Duration::from_secs(300)).await;
-    if !ok || !is_loaded(beefy_url).await {
-        warn!("beefy: the 27B did not come up — rolling back");
+
+    if let Err(e) = flip_and_load(state, target).await {
+        warn!(error = %e, "beefy: the model did not come up — rolling back");
         let _ = exit(state, true).await;
-        return Err(BeefyError::LoadFailed(
-            "load returned an error, or /health still reports loaded:false".to_string(),
-        ));
+        return Err(e);
     }
     info!(
+        variant = target.id,
         load_ms = t0.elapsed().as_millis() as u64,
         "beefy: model resident"
     );
@@ -537,8 +721,42 @@ async fn finish_enter(state: &AppState, beefy_url: &str) -> Result<BeefyStatus, 
     settings::set_setting(db, MODE_KEY, &json!(true))
         .await
         .map_err(|e| BeefyError::Db(e.to_string()))?;
-    info!(url = beefy_url, "beefy: ON");
+    info!(url = beefy_url, variant = target.id, "beefy: ON");
     Ok(status(state).await)
+}
+
+/// Point koblem at `target`, take every other variant down, and load it, all
+/// under [`LOAD_LOCK`] so no request or watcher pass can load anything in between.
+///
+/// 🔴 The persisted variant and URL move BEFORE the weights do. A crash anywhere
+/// after that boots on the new model, whose load unloads the old one first.
+async fn flip_and_load(state: &AppState, target: &BeefyVariant) -> Result<(), BeefyError> {
+    let db = &state.db;
+    let url = target.url.as_str();
+    let _guard = LOAD_LOCK.lock().await;
+    settings::set_setting(db, VARIANT_KEY, &json!(target.id))
+        .await
+        .map_err(|e| BeefyError::Db(e.to_string()))?;
+    if get_bool(db, MODE_KEY).await {
+        settings::set_setting(db, URL_KEY, &json!(url))
+            .await
+            .map_err(|e| BeefyError::Db(e.to_string()))?;
+    }
+    // 🔴 multi_gpu FIRST, so no request can observe the beefy URL while the
+    // X-Worker-Gpu header is still being sent (which would pin a two-card model
+    // to one card and 503 every request).
+    state.llama.set_multi_gpu(true);
+    state.llama.set_base_url(Some(url.to_string()));
+    release_others(url).await?;
+    // Measured 7 s for the 27B, 16 s for the alternate; the worker's internal
+    // health ceiling is 120 s.
+    let ok = admin_post(url, "/v1/admin/load", Duration::from_secs(300)).await;
+    if !ok || !is_loaded(url).await {
+        return Err(BeefyError::LoadFailed(
+            "load returned an error, or /health still reports loaded:false".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Give the box back.
@@ -555,13 +773,25 @@ pub async fn exit(state: &AppState, _force: bool) -> Result<BeefyStatus, BeefyEr
 
     // Best effort: the container may be gone, which is precisely when `exit` is
     // being used as a repair tool.
-    if let Some(b) = state.config.beefy_llm_url.as_deref() {
-        admin_post(b, "/v1/admin/unload", Duration::from_secs(60)).await;
+    // Under the load lock: a request that still saw the beefy URL must not load it
+    // back between the unload and the flip.
+    {
+        let _guard = LOAD_LOCK.lock().await;
+        // Unconditional for the one koblem is on: a load still in progress reports
+        // `loaded:false`, and the supervisor's unload waits it out.
+        let on_url = state.llama.base_url();
+        for v in &state.config.beefy {
+            if v.url == on_url {
+                admin_post(&v.url, "/v1/admin/unload", Duration::from_secs(60)).await;
+            }
+            if !release(&v.url).await {
+                warn!(url = %v.url, "beefy: did not unload — its VRAM may still be held");
+            }
+        }
+        // 🔴 multi_gpu LAST here (mirror of enter's FIRST).
+        state.llama.set_base_url(Some(restore_url.clone()));
+        state.llama.set_multi_gpu(false);
     }
-
-    // 🔴 multi_gpu LAST here (mirror of enter's FIRST).
-    state.llama.set_base_url(Some(restore_url.clone()));
-    state.llama.set_multi_gpu(false);
     state.gpu.set_exclusive(None);
     // Idempotent belt: the standing reservation was never removed (Llm was the
     // keep kind), but a forced path or a card edit could have dropped it.
@@ -589,6 +819,7 @@ pub async fn exit(state: &AppState, _force: bool) -> Result<BeefyStatus, BeefyEr
         .map_err(|e| BeefyError::Db(e.to_string()))?;
     let _ = settings::set_setting(db, RESTORE_KEY, &Value::Null).await;
     let _ = settings::set_setting(db, SINCE_KEY, &Value::Null).await;
+    let _ = settings::set_setting(db, VARIANT_KEY, &Value::Null).await;
     settings::set_setting(db, MODE_KEY, &json!(false))
         .await
         .map_err(|e| BeefyError::Db(e.to_string()))?;
@@ -622,10 +853,16 @@ pub async fn apply_at_boot(
     llama: &crate::llama::LlamaClient,
     config: &Config,
 ) {
+    let _ = VARIANT_URLS.set(config.beefy.iter().map(|v| v.url.clone()).collect());
     if !get_bool(db, MODE_KEY).await {
         return;
     }
-    hold_box(gpu, config);
+    match active_variant(db, config).await {
+        Some(v) => hold_box(gpu, v),
+        // On for a variant this deployment no longer configures: lock the box whole
+        // rather than guess what the model at the persisted URL holds.
+        None => gpu.set_exclusive(Some(ServiceKind::Llm)),
+    }
     llama.set_multi_gpu(true);
     warn!(
         url = %llama.base_url(),
@@ -658,20 +895,23 @@ const WEIGHTS_WATCH_BACKOFF_MAX: Duration = Duration::from_secs(300);
 /// what `LAZY_SPAWN` exists to prevent. `exit` releases the gate BEFORE it
 /// clears the flag, and `enter` loads the weights BEFORE it sets the flag, so
 /// the watcher can never race a mode flip.
-pub async fn watch_weights(db: PgPool, gpu: GpuLock, beefy_url: Option<String>) {
+pub async fn watch_weights(
+    db: PgPool,
+    gpu: GpuLock,
+    llama: LlamaClient,
+    variants: Vec<BeefyVariant>,
+) {
     let mut backoff = WEIGHTS_WATCH_INTERVAL;
     loop {
         tokio::time::sleep(backoff).await;
-        let Some(url) = beefy_url.clone() else {
-            continue;
-        };
-        if !held_and_on(&db, &gpu).await {
+        let url = llama.base_url();
+        if !variants.iter().any(|v| v.url == url) || !held_and_on(&db, &gpu).await {
             continue;
         }
-        match ensure_loaded_url(&url).await {
+        match ensure_loaded_url(&url, || points_at(&llama, &url)).await {
             Ok(()) => backoff = WEIGHTS_WATCH_INTERVAL,
             Err(e) => {
-                warn!(error = %e, "beefy: weights watcher: the 27B is not resident");
+                warn!(error = %e, "beefy: weights watcher: the model is not resident");
                 backoff = (backoff * 2).min(WEIGHTS_WATCH_BACKOFF_MAX);
             }
         }
@@ -696,7 +936,10 @@ mod tests {
         routing::{get, post},
     };
 
-    use super::{BeefyError, ensure_loaded_url};
+    use kob_gpu_gate::{Card, EngineDesc, GpuLock, ServiceKind};
+
+    use super::{BeefyError, allowed_beside, ensure_loaded_url, hold_box, spared};
+    use crate::config::BeefyVariant;
 
     /// A fake exl3 supervisor: `/health` reports `loaded` only after
     /// `/v1/admin/load` has completed, and the counter proves how many load
@@ -753,7 +996,9 @@ mod tests {
         let mut handles = Vec::new();
         for _ in 0..5 {
             let base = base.clone();
-            handles.push(tokio::spawn(async move { ensure_loaded_url(&base).await }));
+            handles.push(tokio::spawn(async move {
+                ensure_loaded_url(&base, || true).await
+            }));
         }
         for h in handles {
             h.await.unwrap().unwrap();
@@ -762,8 +1007,93 @@ mod tests {
         assert_eq!(loads.load(Ordering::Relaxed), 1);
 
         // Steady state: no further load POSTs, no error.
-        ensure_loaded_url(&base).await.unwrap();
+        ensure_loaded_url(&base, || true).await.unwrap();
         assert_eq!(loads.load(Ordering::Relaxed), 1);
+    }
+
+    /// A caller that read the outgoing URL just before a switch must not load that
+    /// model back beside the new one.
+    #[tokio::test]
+    async fn a_url_that_is_no_longer_current_is_never_loaded() {
+        let (base, loads, loaded) = fake_supervisor().await;
+        assert!(ensure_loaded_url(&base, || false).await.is_err());
+        assert_eq!(loads.load(Ordering::Relaxed), 0);
+        assert!(!loaded.load(Ordering::Relaxed));
+    }
+
+    fn held(reserve: &[(&str, u32)]) -> (GpuLock, BeefyVariant) {
+        let gpu = GpuLock::new();
+        gpu.set_cards(vec![
+            Card {
+                uuid: "small".into(),
+                total_mb: 12_000,
+                fast: false,
+                enabled: true,
+            },
+            Card {
+                uuid: "big".into(),
+                total_mb: 16_311,
+                fast: true,
+                enabled: true,
+            },
+        ]);
+        let engine = |peak_mb: u32, home: &str, cards: &[&str]| EngineDesc {
+            peak_mb,
+            home_gpu: home.to_string(),
+            candidate_gpus: cards.iter().map(|c| c.to_string()).collect(),
+            evictable_by: Vec::new(),
+            relocatable: false,
+            rules_json: String::new(),
+        };
+        gpu.set_engine_config(ServiceKind::Krea2, engine(11_000, "big", &["big", "small"]));
+        gpu.set_engine_config(ServiceKind::MinimaxH3, engine(9_800, "big", &["big"]));
+        gpu.set_engine_config(ServiceKind::TextEmbed, engine(600, "big", &["big"]));
+        let variant = BeefyVariant {
+            id: "alt",
+            label: "alt".into(),
+            url: "http://alt".into(),
+            allow: ServiceKind::ALL.to_vec(),
+            reserve_mb: reserve.iter().map(|(u, m)| (u.to_string(), *m)).collect(),
+        };
+        (gpu, variant)
+    }
+
+    #[test]
+    fn a_one_card_model_leaves_the_other_card_open() {
+        let (gpu, v) = held(&[("small", 0), ("big", 15_711)]);
+        hold_box(&gpu, &v);
+        let allow = gpu.exclusive_allow();
+        assert!(allow.contains(&ServiceKind::Krea2));
+        assert!(allow.contains(&ServiceKind::TextEmbed));
+        // Only ever runs on the held card, so it is refused rather than parked.
+        assert!(!allow.contains(&ServiceKind::MinimaxH3));
+        assert!(!allow.contains(&ServiceKind::Llm));
+        // No engine row: the gate refuses it, so nothing may claim it runs.
+        assert!(!allow.contains(&ServiceKind::Ltx));
+        assert!(gpu.can_place(ServiceKind::Krea2).is_none());
+        assert!(gpu.can_place(ServiceKind::MinimaxH3).is_some());
+    }
+
+    #[test]
+    fn a_card_without_a_reservation_is_held_whole() {
+        let (gpu, v) = held(&[("big", 15_711)]);
+        assert!(!allowed_beside(&gpu, &v).contains(&ServiceKind::Krea2));
+    }
+
+    #[tokio::test]
+    async fn the_sweep_spares_what_runs_on_the_untouched_card() {
+        let (gpu, v) = held(&[("small", 0), ("big", 15_711)]);
+        let _held = gpu
+            .try_acquire_on(ServiceKind::Krea2, "small", false)
+            .await
+            .unwrap();
+        assert!(spared(&gpu, &v).contains(&ServiceKind::Krea2));
+        let (gpu, v) = held(&[("small", 0), ("big", 15_711)]);
+        let _held = gpu
+            .try_acquire_on(ServiceKind::Krea2, "big", false)
+            .await
+            .unwrap();
+        assert!(!spared(&gpu, &v).contains(&ServiceKind::Krea2));
     }
 
     #[tokio::test]
@@ -790,7 +1120,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let err = ensure_loaded_url(&format!("http://{addr}"))
+        let err = ensure_loaded_url(&format!("http://{addr}"), || true)
             .await
             .unwrap_err();
         assert!(matches!(err, BeefyError::LoadFailed(_)));

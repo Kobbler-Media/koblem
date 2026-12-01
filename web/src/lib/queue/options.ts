@@ -73,10 +73,10 @@ export function submitConsequence(
   opts: QueueSubmitOptions
 ): ConsequenceView {
   // 🔴 Before the same-kind probe, because that probe cannot see this. Beefy
-  // refuses EVERY kind, so on a box that has been locked since before this
-  // session there is no blocked row of this kind to learn it from — the first
-  // render of the evening would read "starts now" and then sit there.
-  if (snapshot.box_locked) {
+  // refuses every kind outside `box_open`, so on a box that has been locked since
+  // before this session there is no blocked row of this kind to learn it from — the
+  // first render of the evening would read "starts now" and then sit there.
+  if (snapshot.box_locked && !snapshot.box_open?.includes(kind)) {
     return {
       text: `queues · ${blockedSummary({ reason: 'box_locked', service: snapshot.box_locked })}`,
       attention: true,

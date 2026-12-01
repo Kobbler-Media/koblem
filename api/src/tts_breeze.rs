@@ -259,7 +259,9 @@ impl BreezeTtsClient {
         // Buffered was measured at 4,309 and grows with output length — admitting
         // it would overrun the 3060 the 27B shares.
         // Every call funnels through here; only the playground ever goes buffered.
-        if req.stream_format.is_none() && self.gate.exclusive().is_some() {
+        // An alternate Beefy that leaves the other card alone does not share it, so
+        // there buffered keeps working.
+        if req.stream_format.is_none() && shares_a_card_with_beefy(&self.gate) {
             return Err(Error::BufferedDuringBeefy);
         }
         let (guard, gate_wait) = self.acquire().await.ok_or(Error::Disabled)?;
@@ -647,9 +649,64 @@ fn parse_voices_payload(raw: &Value) -> VoicesPayload {
     out
 }
 
+/// Is the box held, with a card TTS could land on partly taken by the held model?
+/// A card held to the point TTS cannot fit is one it can never land on.
+fn shares_a_card_with_beefy(gate: &GpuLock) -> bool {
+    if gate.exclusive().is_none() {
+        return false;
+    }
+    let Some(desc) = gate.engine_config(kob_gpu_gate::ServiceKind::Tts) else {
+        return true;
+    };
+    let landable: Vec<u32> = gate
+        .occupancy()
+        .into_iter()
+        .filter(|c| c.enabled && desc.candidate_gpus.contains(&c.uuid))
+        .map(|c| (c.total_mb, c.reserved_mb.unwrap_or(c.total_mb)))
+        .filter(|(total, reserved)| total.saturating_sub(*reserved) >= desc.peak_mb)
+        .map(|(_, reserved)| reserved)
+        .collect();
+    landable.is_empty() || landable.iter().any(|reserved| *reserved > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffered_is_only_refused_on_a_card_the_held_model_uses() {
+        let gate = GpuLock::new();
+        let card = |uuid: &str, total_mb: u32| kob_gpu_gate::Card {
+            uuid: uuid.into(),
+            total_mb,
+            fast: false,
+            enabled: true,
+        };
+        gate.set_cards(vec![card("small", 12_000), card("big", 16_311)]);
+        gate.set_engine_config(
+            kob_gpu_gate::ServiceKind::Tts,
+            kob_gpu_gate::EngineDesc {
+                peak_mb: 2_500,
+                home_gpu: "small".into(),
+                candidate_gpus: vec!["small".into(), "big".into()],
+                evictable_by: Vec::new(),
+                relocatable: false,
+                rules_json: String::new(),
+            },
+        );
+        let hold = |small: u32, big: u32| {
+            gate.set_exclusive_with(
+                kob_gpu_gate::ServiceKind::Llm,
+                &[kob_gpu_gate::ServiceKind::Tts],
+                std::collections::HashMap::from([("small".into(), small), ("big".into(), big)]),
+            );
+        };
+        assert!(!shares_a_card_with_beefy(&gate));
+        hold(8_700, 15_250);
+        assert!(shares_a_card_with_beefy(&gate));
+        hold(0, 15_711);
+        assert!(!shares_a_card_with_beefy(&gate));
+    }
 
     /// Refused before any GPU guard or network call — the URL is unroutable on
     /// purpose, so reaching the engine would fail differently.

@@ -10,9 +10,8 @@
    * inconsistency detector) is fetched ON DEMAND by /gpu-services, which is
    * where an operator can act on it.
    *
-   * The allow-list (what still runs beside the 27B) is NOT on the snapshot —
-   * `QueueSnapshot` lives in koblibs — so this says it exists and /gpu-services
-   * names it.
+   * Only the job KINDS that still start (`box_open`) are on the snapshot; the full
+   * allow-list is on /gpu-services.
    *
    * 🔴 --warning, not --danger. Nothing is broken. Someone deliberately handed
    * the machine to the big model, and every render request between now and the
@@ -36,8 +35,12 @@
   const lockedFor = $derived(queue.snapshot.box_locked ?? null);
   // Everything that is NOT the beefy holder and therefore cannot start. A live
   // row here means the mode was forced over it and it is being starved.
+  // Kinds that fit beside the held model are running normally, not starved.
+  const open = $derived(queue.snapshot.box_open ?? []);
   const waiting = $derived(queue.snapshot.jobs.filter((j) => !isLive(j.state)).length);
-  const starved = $derived(queue.snapshot.jobs.filter((j) => isLive(j.state)).length);
+  const starved = $derived(
+    queue.snapshot.jobs.filter((j) => isLive(j.state) && !open.includes(j.kind)).length
+  );
 </script>
 
 {#if lockedFor}
@@ -46,8 +49,13 @@
     <div class="body">
       <strong>BEEFY LLM IS ON</strong>
       <span class="detail">
-        The box is held for <code>{lockedFor}</code> — queued video, image, music and 3D work can't
-        start; only the services on its allow-list run beside it.
+        The box is held for <code>{lockedFor}</code> —
+        {#if open.length > 0}
+          queued {open.join(', ')} jobs still run beside it; everything else can't start.
+        {:else}
+          queued video, image, music and 3D work can't start; only the services on its allow-list
+          run beside it.
+        {/if}
         {#if waiting > 0}
           {waiting} job{waiting === 1 ? '' : 's'} waiting (not cancelled).
         {/if}

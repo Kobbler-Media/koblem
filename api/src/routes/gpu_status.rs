@@ -350,6 +350,10 @@ fn err(status: StatusCode, msg: &str) -> Response {
 #[derive(serde::Deserialize)]
 struct BeefyBody {
     on: bool,
+    /// `main` or `alt`. Omitted = the one that is on, else the first configured.
+    /// Naming the other one while on switches to it.
+    #[serde(default)]
+    variant: Option<String>,
     /// Proceed over live GPU jobs (they will be starved) and over services whose
     /// unload could not be confirmed.
     #[serde(default)]
@@ -364,7 +368,7 @@ async fn beefy_status(State(state): State<AppState>, headers: HeaderMap) -> Resp
     Json(crate::beefy::status(&state).await).into_response()
 }
 
-/// `POST /api/v1/gpu/beefy` `{"on": true, "force": false}`
+/// `POST /api/v1/gpu/beefy` `{"on": true, "variant": "alt", "force": false}`
 ///
 /// Both directions are repair tools, not just toggles: `enter` on an already-on
 /// box re-verifies the weights and fixes a half-finished enter, and `exit` on a
@@ -378,7 +382,7 @@ async fn beefy_set(
         return resp;
     }
     let result = if body.on {
-        crate::beefy::enter(&state, body.force).await
+        crate::beefy::enter(&state, body.variant.as_deref(), body.force).await
     } else {
         crate::beefy::exit(&state, body.force).await
     };
@@ -388,6 +392,9 @@ async fn beefy_set(
             StatusCode::NOT_IMPLEMENTED,
             "BEEFY_LLM_SERVICE_URL is not set on koblem-api",
         ),
+        Err(e @ crate::beefy::BeefyError::UnknownVariant(_)) => {
+            err(StatusCode::BAD_REQUEST, &e.to_string())
+        }
         Err(crate::beefy::BeefyError::JobsRunning(ids)) => err(
             StatusCode::CONFLICT,
             &format!(
@@ -412,7 +419,7 @@ async fn beefy_set(
         ),
         Err(crate::beefy::BeefyError::LoadFailed(detail)) => err(
             StatusCode::BAD_GATEWAY,
-            &format!("Qwen3.8 failed to load ({detail}); rolled back to the normal LLM"),
+            &format!("the beefy model failed to load ({detail}); rolled back to the normal LLM"),
         ),
         Err(crate::beefy::BeefyError::Db(e)) => {
             err(StatusCode::INTERNAL_SERVER_ERROR, &format!("db: {e}"))

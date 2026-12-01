@@ -13,19 +13,9 @@ pub struct Config {
     /// LTX text encoder (speaks the LTX prompt space) AND a VLM (accepts the
     /// reference frames). From `DIRECTOR_LLM_SERVICE_URL`.
     pub director_llm_url: Option<String>,
-    /// Beefy mode's target: Qwen3.8-27B across BOTH cards. `None` → the feature
-    /// is not deployed here and the routes answer 501. See `beefy.rs`.
-    pub beefy_llm_url: Option<String>,
-    /// Gate kinds Beefy still admits beside the 27B, from `BEEFY_ALLOW`
-    /// (comma-separated wire names, e.g. `stt,vision,tts,text_embed`). Unset →
-    /// `text_embed` alone; set empty → the whole-box lock.
-    pub beefy_allow: Vec<ServiceKind>,
-    /// The 27B's measured footprint per card UUID, from `BEEFY_RESERVE_MB`
-    /// (`<uuid>=<MiB>,<uuid>=<MiB>`). 🔴 A card left out is reserved WHOLE, so a
-    /// typo'd UUID locks that card rather than opening it. Give the text embedder's
-    /// card an entry (measured: ~15,250 on a 16 GiB 5060 Ti after a cold 195k-token
-    /// request, leaving room for its 600 MiB line), or Beefy unloads it on entry.
-    pub beefy_reserve_mb: HashMap<String, u32>,
+    /// Beefy mode's targets, `main` first. Empty → the feature is not deployed
+    /// here and the routes answer 501. See `beefy.rs`.
+    pub beefy: Vec<BeefyVariant>,
     /// Softmax temperature over the label logprobs of `/api/v1/beefy/systemone`'s
     /// emulation, from `SYSTEMONE_TEMPERATURE`. Must match the engine's native
     /// route, or the two paths answer the same request differently.
@@ -266,9 +256,55 @@ const DEFAULT_TEXT_EMBED_MAX_TOKENS: usize = 1024;
 /// otherwise: every local service's search depends on it.
 const DEFAULT_BEEFY_ALLOW: &str = "text_embed";
 
+/// One large model Beefy mode can hand the box to. `main` comes from `BEEFY_*`,
+/// `alt` from `BEEFY_ALT_*`; only one is ever resident.
+#[derive(Debug, Clone)]
+pub struct BeefyVariant {
+    /// `main` or `alt`: what `POST /api/v1/gpu/beefy` names and the DB persists.
+    pub id: &'static str,
+    /// What the UI calls it.
+    pub label: String,
+    /// No trailing slash, so it compares equal to `LlamaClient::base_url`.
+    pub url: String,
+    /// Gate kinds still admitted beside it, as configured: comma-separated wire
+    /// names, or `*` for every kind. A kind that could never fit what
+    /// `reserve_mb` leaves is dropped when the box is held.
+    pub allow: Vec<ServiceKind>,
+    /// Its footprint per card UUID (`<uuid>=<MiB>,<uuid>=<MiB>`). 🔴 A card left
+    /// out is reserved WHOLE, so a typo'd UUID locks that card rather than opening
+    /// it; a card it does not use at all needs an explicit `=0`. Give the text
+    /// embedder's card an entry that leaves its 600 MiB line (measured for the 27B:
+    /// ~15,250 on a 16 GiB 5060 Ti after a cold 195k-token request), or Beefy
+    /// unloads it on entry.
+    pub reserve_mb: HashMap<String, u32>,
+}
+
+fn beefy_variant(id: &'static str, prefix: &str, default_label: &str) -> Option<BeefyVariant> {
+    let var = |name: &str| std::env::var(format!("{prefix}_{name}")).ok();
+    let url = var("LLM_SERVICE_URL")?
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
+    if url.is_empty() {
+        return None;
+    }
+    Some(BeefyVariant {
+        id,
+        label: var("LABEL")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| default_label.to_string()),
+        url,
+        allow: parse_beefy_allow(&var("ALLOW").unwrap_or_else(|| DEFAULT_BEEFY_ALLOW.to_string())),
+        reserve_mb: parse_beefy_reserve(&var("RESERVE_MB").unwrap_or_default()),
+    })
+}
+
 /// `BEEFY_ALLOW`. An unknown name is dropped with a warning — the fail-safe
 /// direction, since a kind off the list is simply refused during Beefy.
 fn parse_beefy_allow(raw: &str) -> Vec<ServiceKind> {
+    if raw.trim() == "*" {
+        return ServiceKind::ALL.to_vec();
+    }
     raw.split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -312,15 +348,13 @@ impl Config {
         Self {
             llama_server_url: std::env::var("LLAMA_SERVER_URL")
                 .unwrap_or_else(|_| "http://localhost:8080".to_string()),
-            beefy_llm_url: std::env::var("BEEFY_LLM_SERVICE_URL")
-                .ok()
-                .filter(|s| !s.trim().is_empty()),
-            beefy_allow: parse_beefy_allow(
-                &std::env::var("BEEFY_ALLOW").unwrap_or_else(|_| DEFAULT_BEEFY_ALLOW.to_string()),
-            ),
-            beefy_reserve_mb: parse_beefy_reserve(
-                &std::env::var("BEEFY_RESERVE_MB").unwrap_or_default(),
-            ),
+            beefy: [
+                beefy_variant("main", "BEEFY", "Qwen3.8-27B"),
+                beefy_variant("alt", "BEEFY_ALT", "Alternate"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             systemone_temperature: std::env::var("SYSTEMONE_TEMPERATURE")
                 .ok()
                 .and_then(|v| v.trim().parse::<f64>().ok())

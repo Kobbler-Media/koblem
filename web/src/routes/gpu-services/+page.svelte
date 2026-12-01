@@ -331,10 +331,10 @@
           {#if beefyAllow.length > 0}
             <li>
               <strong>Still running beside it:</strong>
-              {beefyAllow.map(label).join(', ')}. They share the VRAM it leaves free, so they can unload
-              each other and take turns.
-              {#if current?.id === 'main' && beefyAllow.includes('tts')}Only <em>streaming</em> TTS works — buffered TTS is refused
-                while Beefy is on.{/if}
+              {beefyAllow.map(label).join(', ')}. They share the VRAM it leaves free, so they can
+              unload each other and take turns.
+              {#if current?.id === 'main' && beefyAllow.includes('tts')}Only <em>streaming</em> TTS works
+                — buffered TTS is refused while Beefy is on.{/if}
             </li>
           {/if}
           <li>
@@ -355,8 +355,8 @@
           <div>
             <div class="beefy-title off">Beefy LLM</div>
             <div class="beefy-sub">
-              Hand the box to a large LLM: {beefy.variants.map((v) => v.label).join(' or ')}. Gemma is
-              unloaded either way. Currently on <code>{beefy.model ?? beefy.llm_url}</code>.
+              Hand the box to a large LLM: {beefy.variants.map((v) => v.label).join(' or ')}. Gemma
+              is unloaded either way. Currently on <code>{beefy.model ?? beefy.llm_url}</code>.
             </div>
           </div>
           <div class="beefy-actions">
@@ -484,8 +484,8 @@
         <p class="note">
           These share the VRAM it leaves free, so they can't all be loaded at once and will unload
           each other to take turns.
-          {#if targetIsMain && beefyAllow.includes('tts')}TTS works <em>streaming</em> only; buffered TTS is refused while
-            Beefy is on.{/if}
+          {#if targetIsMain && beefyAllow.includes('tts')}TTS works <em>streaming</em> only; buffered
+            TTS is refused while Beefy is on.{/if}
         </p>
       {/if}
 
@@ -504,19 +504,21 @@
       <h4>What you give up on the LLM itself</h4>
       <ul class="loss">
         <li>
-          <strong>Audio input is lost.</strong> Gemma's mmproj is unified vision+audio; this one's is vision-only.
-          Images still work in chat and the agent.
+          <strong>Audio input is lost.</strong> Gemma's mmproj is unified vision+audio; this one's is
+          vision-only. Images still work in chat and the agent.
         </li>
         {#if targetIsMain}
           <li>
-            <strong>A cold long prompt is slow.</strong> The first turn of a ~195k-token context takes about
-            ten minutes to prefill, and decode falls from ~85 t/s on short turns to ~31 t/s at that depth.
+            <strong>A cold long prompt is slow.</strong> The first turn of a ~195k-token context takes
+            about ten minutes to prefill, and decode falls from ~85 t/s on short turns to ~31 t/s at that
+            depth.
           </li>
         {/if}
       </ul>
       <p class="note">
-        You gain {targetIsMain ? 'ctx 200,704' : 'a longer context'} (gemma: 73,728), prefix reuse — later turns of the same conversation
-        answer in seconds rather than re-reading the whole window — and vision that still works.
+        You gain {targetIsMain ? 'ctx 200,704' : 'a longer context'} (gemma: 73,728), prefix reuse — later
+        turns of the same conversation answer in seconds rather than re-reading the whole window — and
+        vision that still works.
       </p>
 
       <h4>The queue</h4>
@@ -554,8 +556,8 @@
       </label>
 
       <p class="note dim">
-        This request blocks for roughly 10–40 seconds while the box is evicted and the model loads. It
-        answers with the final state — there is nothing to watch in the meantime.
+        This request blocks for roughly 10–40 seconds while the box is evicted and the model loads.
+        It answers with the final state — there is nothing to watch in the meantime.
       </p>
 
       {#if beefyError}

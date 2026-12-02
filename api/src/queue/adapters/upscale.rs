@@ -397,12 +397,9 @@ impl UpscaleAdapter {
         // `None`: koblem already sized this window, so handing the plugin a `segment_seconds` would
         // make it fan out internally and land every piece at once at the end.
         //
-        // 🔴 No `gpu` field, deliberately: comfy-api does not take one. It is one process in front
-        // of one ComfyUI on whatever card its container was given, which is also why
-        // `gpu_engine_config` gives `minimax_h3` a single-card candidate list and why the queue
-        // refuses a pin on this lane.
+        // `ctx.gpu` is the card the gate reserved; see `UpscaleClient::submit`.
         let (engine_id, submit_plan) = client
-            .submit(&seg_req, None)
+            .submit(&seg_req, None, ctx.gpu.as_deref())
             .await
             .map_err(|e| describe(&e, index, total))?;
 

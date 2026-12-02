@@ -16,7 +16,7 @@ use crate::music3::Error as Music3Error;
 use crate::queue::runner::{Failure, Interrupt, JobCtx, JobOutcome, JobRunner, RunResult};
 use crate::repositories::gpu_jobs as store;
 use crate::routes::music3::{file_stamp, log_music3, save_clip, short_seed};
-use crate::routes::tier2_helpers::record_generation;
+use crate::routes::tier2_helpers::{inject_gpu, record_generation};
 
 pub struct Music3Adapter {
     state: AppState,
@@ -251,12 +251,14 @@ impl JobRunner for Music3Adapter {
             return Err("music3 is not configured".to_string());
         }
 
-        // 🔴 No `gpu` field, deliberately: comfy-api does not take one. It is one
-        // process in front of one ComfyUI on whatever card its container was
-        // given, which is also why `gpu_engine_config` gives `minimax_h3` a
-        // single-card candidate list and why the queue refuses a pin on this lane.
+        // The card the gate reserved, in the fleet's per-request `gpu` field. comfy-api launches
+        // its ComfyUI child on that card (stage 6) and answers 409 for a card this plugin is not
+        // cleared for, rather than rendering where the ledger did not reserve. An older comfy-api
+        // that fronts a fixed-card ComfyUI accepts the field and ignores it with a warning.
+        let mut payload = ctx.payload.clone();
+        inject_gpu(&mut payload, ctx.gpu.as_deref());
         let plan = client
-            .submit(&ctx.payload)
+            .submit(&payload)
             .await
             .map_err(|e| verdict::note(e.to_string(), verdict_of(&e)))?;
 

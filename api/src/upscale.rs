@@ -733,12 +733,18 @@ impl UpscaleClient {
     ///
     /// 🔴 There is no multipart form here and there should never be one: the source is a video, and
     /// the `part:` route buffers it whole on both sides. See the module header.
+    ///
+    /// `gpu` is the card the gate reserved, sent as the fleet's per-request `gpu` field. comfy-api
+    /// launches its ComfyUI child on that card (stage 6) and answers 409 for a card the upscale
+    /// plugin is not cleared for; an older comfy-api ignores it with a warning.
     pub async fn submit(
         &self,
         req: &UpscaleRequest,
         segment_seconds: Option<f64>,
+        gpu: Option<&str>,
     ) -> Result<(String, UpscaleSubmitPlan), Error> {
-        let body = req.to_wire(segment_seconds);
+        let mut body = req.to_wire(segment_seconds);
+        crate::routes::tier2_helpers::inject_gpu(&mut body, gpu);
         let resp = self
             .http
             .post(self.url("/upscale/v1/generate")?)

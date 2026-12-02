@@ -42,7 +42,7 @@ use crate::routes::ltx_director::{harvest_director_renders, maybe_harvest_direct
 use crate::routes::ltx_video::{
     replace_audio_in_place, round_down_8k1, round32, shot_window_error,
 };
-use crate::routes::tier2_helpers::{OutputFile, persist_generation_files};
+use crate::routes::tier2_helpers::{OutputFile, inject_gpu, persist_generation_files};
 
 pub struct Ltx25Adapter {
     state: AppState,
@@ -457,6 +457,11 @@ impl JobRunner for Ltx25Adapter {
         let mut chain = p.chain.clone();
         Self::apply_resume(&mut chain, &resume);
         let resuming = chain.get("resume_job_id").is_some();
+        // The card the gate reserved, in the fleet's per-request `gpu` field. comfy-api launches
+        // its ComfyUI child on that card (stage 6) and answers 409 for a card this plugin is not
+        // cleared for, rather than rendering where the ledger did not reserve. An older comfy-api
+        // that fronts a fixed-card ComfyUI accepts the field and ignores it with a warning.
+        inject_gpu(&mut chain, ctx.gpu.as_deref());
 
         let parts = self.resolve_parts(&p.assets).await?;
         let audio = self.resolve_audio(&p.audio).await?;

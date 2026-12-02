@@ -37,7 +37,7 @@ use crate::repositories::gpu_jobs as queue_rows;
 use crate::routes::h3_soundtrack;
 use crate::routes::ltx_director::{harvest_director_renders, maybe_harvest_director};
 use crate::routes::minimax_h3::{check_canvas, part_media};
-use crate::routes::tier2_helpers::{OutputFile, persist_generation_files};
+use crate::routes::tier2_helpers::{OutputFile, inject_gpu, persist_generation_files};
 
 pub struct H3Adapter {
     state: AppState,
@@ -579,6 +579,11 @@ impl JobRunner for H3Adapter {
         if let Some(o) = chain.as_object_mut() {
             o.insert("client_job_id".into(), json!(p.job_id.clone()));
         }
+        // The card the gate reserved, in the fleet's per-request `gpu` field. comfy-api launches
+        // its ComfyUI child on that card (stage 6) and answers 409 for a card this plugin is not
+        // cleared for, rather than rendering where the ledger did not reserve. An older comfy-api
+        // that fronts a fixed-card ComfyUI accepts the field and ignores it with a warning.
+        inject_gpu(&mut chain, ctx.gpu.as_deref());
 
         let plan = client
             .submit(&chain, &ref_parts)

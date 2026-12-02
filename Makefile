@@ -28,15 +28,19 @@ lint-api:
 build-api:
 	SQLX_OFFLINE=true cargo build --manifest-path api/Cargo.toml
 
+# `--all` records koblibs' nats-jobs job_status queries too, but only when cargo recompiles
+# that dep (it is not a workspace member, so sqlx won't force it). Touching it makes every
+# run emit them; otherwise the check fails or prepare drops them depending on cargo's cache.
+NATS_JOBS_SRC := ../koblibs/nats-jobs/src/db.rs
+
 # Verify api/.sqlx cache matches code. If stale, run: make sqlx-prepare
-# `--all` so koblibs' nats-jobs (a dep, not a workspace member) is force-recompiled and
-# re-emits its job_status queries. Without it those 9 entries appear or vanish depending
-# only on whether cargo happened to rebuild the dep.
 sqlx-check: test-db-up sqlx-migrate
+	touch $(NATS_JOBS_SRC)
 	cd api && DATABASE_URL=postgres://koblem:koblem@localhost:5435/koblem_test cargo sqlx prepare --all --check -- --all-targets
 
 # Regenerate api/.sqlx cache from current code + DB schema
 sqlx-prepare: test-db-up sqlx-migrate
+	touch $(NATS_JOBS_SRC)
 	cd api && DATABASE_URL=postgres://koblem:koblem@localhost:5435/koblem_test cargo sqlx prepare --all -- --all-targets
 
 # Apply migrations to the test database

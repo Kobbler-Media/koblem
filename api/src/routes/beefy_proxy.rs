@@ -1,7 +1,10 @@
 //! OpenAI-compatible front door to Beefy for an external coding agent (pi).
 //!
-//! `POST /api/v1/beefy/chat/completions` and `GET /api/v1/beefy/models`. pi's
-//! `baseUrl` is `http://<host>:8090/api/v1/beefy`; it appends the rest itself.
+//! `POST /api/v1/beefy/chat/completions`, `GET /api/v1/beefy/models` and
+//! `GET /api/v1/beefy/props`. pi's `baseUrl` is `http://<host>:8090/api/v1/beefy`;
+//! it appends the rest itself. The model behind it depends on the Beefy variant
+//! (the 27B or the alternate): `models` and `props` answer for whichever is
+//! serving, which is how a client (muffit's `follow_served`) tells them apart.
 //! `POST /api/v1/beefy/systemone` shares the gate below; see `beefy_systemone.rs`.
 //!
 //! Why neither existing path will do:
@@ -55,6 +58,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/beefy/chat/completions", post(chat_completions))
         .route("/api/v1/beefy/models", get(models))
+        .route("/api/v1/beefy/props", get(props))
         .route(
             "/api/v1/beefy/systemone",
             post(super::beefy_systemone::systemone),
@@ -190,12 +194,22 @@ async fn chat_completions(
 }
 
 async fn models(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let (base, _guard) = match admit(&state, &headers).await {
+    relay_get(&state, &headers, "/v1/models", "model list").await
+}
+
+/// The serving model's llama.cpp-shaped `/props` (chat template, slot count);
+/// both the exl3 and the Basalt supervisor answer it.
+async fn props(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    relay_get(&state, &headers, "/props", "props").await
+}
+
+async fn relay_get(state: &AppState, headers: &HeaderMap, path: &str, what: &str) -> Response {
+    let (base, _guard) = match admit(state, headers).await {
         Ok(admitted) => admitted,
         Err(resp) => return resp,
     };
     let resp = match upstream()
-        .get(format!("{}/v1/models", base.trim_end_matches('/')))
+        .get(format!("{}{path}", base.trim_end_matches('/')))
         .timeout(Duration::from_secs(10))
         .send()
         .await
@@ -215,7 +229,7 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> Response {
         Err(e) => oai_error(
             StatusCode::BAD_GATEWAY,
             "upstream_unreachable",
-            &format!("beefy's model list did not arrive: {e}"),
+            &format!("beefy's {what} did not arrive: {e}"),
         ),
     }
 }

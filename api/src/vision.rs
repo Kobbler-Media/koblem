@@ -1,14 +1,19 @@
-//! Client for the two EmbeddingGemma-2 llama-servers.
+//! Client for koblem's two embedding llama-servers, which serve different models.
 //!
-//! - `embed-vision` (`vision_service_url`): images, and text when `embed-text`
-//!   is down. GPU-gated as `vision`; the gate's card goes in `X-Worker-Gpu`,
-//!   which places (or relocates) the server's worker.
-//! - `embed-text` (`text_embed_service_url`): the always-on text instance. Its
+//! - `embed-vision` (`vision_service_url`): EmbeddingGemma-2, text and images in
+//!   one space. Everything that pairs text with images uses it: `/v1/embeddings`,
+//!   classification and prompt vectors. GPU-gated as `vision`; the gate's card
+//!   goes in `X-Worker-Gpu`, which places (or relocates) the server's worker.
+//! - `embed-text` (`text_embed_service_url`): the always-on retrieval encoder
+//!   ([`koblem_client::embed::TEXT_MODEL`]) behind `/v1/text_embeddings`. Its
 //!   reservation is a standing one (`text_embed`), so requests never acquire.
+//!   Its vectors are not in EG2's space, so it never stands in for
+//!   `embed-vision`, nor the reverse: when it is down, text embeddings are a 503.
 //!
-//! Both speak OpenAI `/v1/embeddings`. EG2 embeds exactly the string it is
-//! given, so task prefixes are applied here ([`koblem_client::embed::eg2_text`])
-//! and callers send plain text.
+//! Both speak OpenAI `/v1/embeddings` and embed exactly the string they are
+//! given. `/v1/text_embeddings` applies jina's task prefixes here ([`jina_text`])
+//! and its callers send plain text; `/v1/embeddings` callers write EG2's own
+//! ([`koblem_client::embed::eg2_text`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -18,8 +23,8 @@ use base64::Engine as _;
 use bytes::Bytes;
 use kob_gpu_gate::{GpuLock, GpuVisionGuard, ServiceKind};
 use koblem_client::embed::{
-    EG2_MODEL, EmbedTask, EmbeddingInput, EmbeddingsRequest, EmbeddingsResponse, cosine, eg2_text,
-    image_data_url,
+    EG2_MODEL, EmbedTask, EmbeddingInput, EmbeddingsRequest, EmbeddingsResponse, cosine,
+    image_data_url, jina_text,
 };
 use koblem_client::types::{ChunkOptions, TextEmbeddingChunk};
 use serde::Deserialize;
@@ -47,6 +52,8 @@ pub enum Error {
     NotConfigured,
     #[error("the vision service is disabled, or Beefy holds the GPU")]
     GateRefused,
+    #[error("the text embedding service is unavailable: {0}")]
+    TextUnavailable(String),
     #[error("input is {tokens} tokens; the limit is {max_tokens}")]
     TooLong {
         input_index: Option<usize>,
@@ -98,7 +105,7 @@ pub struct HealthInfo {
 pub struct VisionClient {
     /// No timeout: a gated request can queue behind a long render.
     http: reqwest::Client,
-    /// Short connect timeout so a dead `embed-text` falls back promptly.
+    /// Short connect timeout so a dead `embed-text` fails promptly.
     text_http: reqwest::Client,
     base_url: Arc<RwLock<Option<String>>>,
     text_url: Arc<RwLock<Option<String>>>,
@@ -140,10 +147,10 @@ impl VisionClient {
         self.prompt_cache.lock().unwrap().clear();
     }
 
-    /// Hot-swap the `embed-text` URL (Settings save).
+    /// Hot-swap the `embed-text` URL (Settings save). The prompt cache holds
+    /// `embed-vision` vectors only, so it stays.
     pub fn set_text_url(&self, text_url: Option<String>) {
         *self.text_url.write().expect("text_url poisoned") = normalise(text_url);
-        self.prompt_cache.lock().unwrap().clear();
     }
 
     fn vision_base(&self) -> Option<String> {
@@ -180,9 +187,9 @@ impl VisionClient {
         Ok(self.health_info().await?.healthy)
     }
 
-    /// OpenAI `/v1/embeddings`, routed by content: anything with an image goes
-    /// to `embed-vision` under the gate, text-only to `embed-text` with no gate
-    /// (falling back to `embed-vision`). `model` is always [`EG2_MODEL`].
+    /// OpenAI `/v1/embeddings` on `embed-vision` under the gate, text-only
+    /// requests included: callers pair these vectors with image vectors, so they
+    /// must be EG2's. `model` is always [`EG2_MODEL`].
     pub async fn embeddings(
         &self,
         req: &EmbeddingsRequest,
@@ -190,17 +197,10 @@ impl VisionClient {
         if req.input.is_empty() {
             return Err(Error::BadRequest("input must be non-empty".into()));
         }
-        let (mut resp, served) = if req.input.iter().any(EmbeddingInput::has_image) {
-            let (guard, resp, gate_wait) = self.post_vision(req).await?;
-            (
-                resp,
-                Served {
-                    guard: Some(guard),
-                    gate_wait,
-                },
-            )
-        } else {
-            self.post_text(req).await?
+        let (guard, mut resp, gate_wait) = self.post_vision(req).await?;
+        let served = Served {
+            guard: Some(guard),
+            gate_wait,
         };
         if resp.data.len() != req.input.len() {
             return Err(Error::Upstream(
@@ -240,8 +240,8 @@ impl VisionClient {
         Ok((guard, vectors, gate_wait))
     }
 
-    /// Prompt vectors for classification: embedded as given ([`EmbedTask::Raw`])
-    /// on the text path, served from an LRU cache keyed by `(model, prompt)`.
+    /// Prompt vectors for classification against EG2 image vectors: embedded as
+    /// given ([`EmbedTask::Raw`]) on `embed-vision`, served from an LRU cache.
     pub async fn prompt_vectors(&self, prompts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
         let mut out: Vec<Option<Vec<f32>>> = {
             let mut cache = self.prompt_cache.lock().unwrap();
@@ -254,7 +254,7 @@ impl VisionClient {
             .map(|(p, _)| p.clone())
             .collect();
         if !missing.is_empty() {
-            let (vectors, _served) = self.embed_strings(&missing).await?;
+            let (vectors, _served) = self.embed_eg2_strings(&missing).await?;
             let fresh: HashMap<&str, &Vec<f32>> =
                 missing.iter().map(String::as_str).zip(&vectors).collect();
             let mut cache = self.prompt_cache.lock().unwrap();
@@ -270,8 +270,8 @@ impl VisionClient {
         Ok(out.into_iter().map(Option::unwrap_or_default).collect())
     }
 
-    /// `/v1/text_embeddings`: apply the task prefix, refuse (or chunk) inputs
-    /// over the text instance's batch, embed on the text path.
+    /// `/v1/text_embeddings` on `embed-text` (jina): apply the task
+    /// prefix, refuse (or chunk) inputs over the instance's batch, embed.
     pub async fn embed_text_inputs(
         &self,
         texts: &[String],
@@ -285,7 +285,7 @@ impl VisionClient {
             let prompts: Vec<String> = texts
                 .iter()
                 .enumerate()
-                .map(|(i, t)| eg2_text(task, title(i), t))
+                .map(|(i, t)| jina_text(task, title(i), t))
                 .collect();
             for (i, p) in prompts.iter().enumerate() {
                 if let Some(tokens) = self.overflow(p, max).await? {
@@ -296,7 +296,7 @@ impl VisionClient {
                     });
                 }
             }
-            let (embeddings, served) = self.embed_strings(&prompts).await?;
+            let (embeddings, served) = self.embed_text_strings(&prompts).await?;
             return Ok(TextEmbeddings {
                 embeddings,
                 chunks: None,
@@ -311,13 +311,13 @@ impl VisionClient {
         let overlap = chunk.overlap_tokens as usize;
         let mut plan: Vec<(usize, usize, Span)> = Vec::new();
         for (i, text) in texts.iter().enumerate() {
-            let whole = eg2_text(task, title(i), text);
+            let whole = jina_text(task, title(i), text);
             if self.overflow(&whole, limit).await?.is_none() {
                 plan.push((i, 0, Span::whole(text)));
                 continue;
             }
             let prefix = self
-                .count_tokens(&eg2_text(task, title(i), ""), true)
+                .count_tokens(&jina_text(task, title(i), ""), true)
                 .await?;
             let budget = limit.saturating_sub(prefix + SEAM_TOKENS);
             if budget <= overlap {
@@ -337,9 +337,9 @@ impl VisionClient {
 
         let prompts: Vec<String> = plan
             .iter()
-            .map(|(i, _, span)| eg2_text(task, title(*i), &span.text))
+            .map(|(i, _, span)| jina_text(task, title(*i), &span.text))
             .collect();
-        let (vectors, served) = self.embed_strings(&prompts).await?;
+        let (vectors, served) = self.embed_text_strings(&prompts).await?;
         let mut embeddings = vec![Vec::new(); texts.len()];
         let mut chunks = Vec::with_capacity(plan.len());
         for ((i, j, span), vector) in plan.into_iter().zip(vectors) {
@@ -371,60 +371,64 @@ impl VisionClient {
         Ok((tokens > limit).then_some(tokens))
     }
 
-    /// Embed literal strings on the text path, batched.
-    async fn embed_strings(&self, strings: &[String]) -> Result<(Vec<Vec<f32>>, Served), Error> {
+    /// Embed literal strings on `embed-text`, batched. Never gated.
+    async fn embed_text_strings(
+        &self,
+        strings: &[String],
+    ) -> Result<(Vec<Vec<f32>>, Served), Error> {
+        let mut vectors = Vec::with_capacity(strings.len());
+        for batch in strings.chunks(TEXT_BATCH) {
+            let req = text_request(batch);
+            let got = self.post_text(&req).await?.into_vectors();
+            check_count(batch.len(), got.len())?;
+            vectors.extend(got);
+        }
+        Ok((vectors, Served::ungated()))
+    }
+
+    /// Embed literal strings on `embed-vision` under the gate, batched.
+    async fn embed_eg2_strings(
+        &self,
+        strings: &[String],
+    ) -> Result<(Vec<Vec<f32>>, Served), Error> {
         let mut vectors = Vec::with_capacity(strings.len());
         let mut served = Served::ungated();
         for batch in strings.chunks(TEXT_BATCH) {
-            let req = EmbeddingsRequest {
-                input: batch.iter().cloned().map(EmbeddingInput::Text).collect(),
-                model: None,
-            };
-            let (resp, s) = self.post_text(&req).await?;
+            // Release the previous batch's guard before queueing for the next.
+            drop(served.guard.take());
+            let (guard, resp, gate_wait) = self.post_vision(&text_request(batch)).await?;
             let got = resp.into_vectors();
-            if got.len() != batch.len() {
-                return Err(Error::Upstream(
-                    502,
-                    format!("asked for {} embeddings, got {}", batch.len(), got.len()),
-                ));
-            }
+            check_count(batch.len(), got.len())?;
             vectors.extend(got);
-            if s.guard.is_some() {
-                served = s;
-            }
+            served = Served {
+                guard: Some(guard),
+                gate_wait,
+            };
         }
         Ok((vectors, served))
     }
 
-    /// Text-only request: `embed-text` with no gate; on a connection failure or
-    /// a 503 (unloaded by the gate, draining), `embed-vision` under the gate.
-    async fn post_text(
-        &self,
-        req: &EmbeddingsRequest,
-    ) -> Result<(EmbeddingsResponse, Served), Error> {
-        if let Some(base) = self.text_base().filter(|_| self.text_instance_admitted()) {
-            match self.send(&self.text_http, &base, req, None).await {
-                Ok(resp) => return Ok((resp, Served::ungated())),
-                Err(Error::Request(e)) if e.is_connect() || e.is_timeout() => {
-                    tracing::warn!(error = %e, "embed-text unreachable; falling back to embed-vision");
-                }
-                Err(Error::Upstream(503, body)) => {
-                    tracing::warn!(
-                        body,
-                        "embed-text answered 503; falling back to embed-vision"
-                    );
-                }
-                Err(e) => return Err(e),
-            }
+    /// Text-only request on `embed-text`, ungated. Down, draining or held off by
+    /// the gate is [`Error::TextUnavailable`]: `embed-vision` serves another
+    /// model, so there is nothing to fall back to.
+    async fn post_text(&self, req: &EmbeddingsRequest) -> Result<EmbeddingsResponse, Error> {
+        let base = self.text_base().ok_or(Error::NotConfigured)?;
+        if !self.text_instance_admitted() {
+            return Err(Error::TextUnavailable(
+                "embed-text is disabled or unloaded by the GPU gate".into(),
+            ));
         }
-        let (guard, resp, gate_wait) = self.post_vision(req).await?;
-        Ok((
-            resp,
-            Served {
-                guard: Some(guard),
-                gate_wait,
-            },
-        ))
+        match self.send(&self.text_http, &base, req, None).await {
+            Err(Error::Request(e)) if e.is_connect() || e.is_timeout() => {
+                tracing::warn!(error = %e, "embed-text unreachable");
+                Err(Error::TextUnavailable(e.to_string()))
+            }
+            Err(Error::Upstream(503, body)) => {
+                tracing::warn!(body, "embed-text answered 503");
+                Err(Error::TextUnavailable(body))
+            }
+            other => other,
+        }
     }
 
     /// Whether a request may wake `embed-text`. Its worker reloads on any request,
@@ -483,34 +487,24 @@ impl VisionClient {
         Ok(resp.json().await?)
     }
 
-    /// `POST /tokenize` on `embed-text`, else `embed-vision` (whose parent
-    /// answers 503 rather than spawning a worker when it is unloaded).
+    /// `POST /tokenize` on `embed-text`: token counts are its tokenizer's.
     async fn tokenize(&self, body: serde_json::Value) -> Result<Bytes, Error> {
-        let bases: Vec<String> = [self.text_base(), self.vision_base()]
-            .into_iter()
-            .flatten()
-            .collect();
-        if bases.is_empty() {
-            return Err(Error::NotConfigured);
+        let base = self.text_base().ok_or(Error::NotConfigured)?;
+        let resp = self
+            .text_http
+            .post(format!("{base}/tokenize"))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| Error::TextUnavailable(e.to_string()))?;
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            return Err(Error::Upstream(
+                status,
+                resp.text().await.unwrap_or_default(),
+            ));
         }
-        let mut last = Error::NotConfigured;
-        for base in bases {
-            let sent = self
-                .text_http
-                .post(format!("{base}/tokenize"))
-                .json(&body)
-                .send()
-                .await;
-            match sent {
-                Ok(resp) if resp.status().is_success() => return Ok(resp.bytes().await?),
-                Ok(resp) => {
-                    let status = resp.status().as_u16();
-                    last = Error::Upstream(status, resp.text().await.unwrap_or_default());
-                }
-                Err(e) => last = Error::Request(e),
-            }
-        }
-        Err(last)
+        Ok(resp.bytes().await?)
     }
 
     async fn count_tokens(&self, content: &str, add_special: bool) -> Result<usize, Error> {
@@ -605,6 +599,23 @@ pub fn cosine_matrix(images: &[Vec<f32>], prompts: &[Vec<f32>]) -> Result<Vec<Ve
         .iter()
         .map(|img| prompts.iter().map(|p| cosine(img, p)).collect())
         .collect())
+}
+
+fn text_request(batch: &[String]) -> EmbeddingsRequest {
+    EmbeddingsRequest {
+        input: batch.iter().cloned().map(EmbeddingInput::Text).collect(),
+        model: None,
+    }
+}
+
+fn check_count(asked: usize, got: usize) -> Result<(), Error> {
+    if asked == got {
+        return Ok(());
+    }
+    Err(Error::Upstream(
+        502,
+        format!("asked for {asked} embeddings, got {got}"),
+    ))
 }
 
 /// llama-server's over-`-ub` refusal: `input (N tokens) is too large to process`.
@@ -816,8 +827,10 @@ mod tests {
         g
     }
 
+    /// Text-only `/v1/embeddings` is paired with image vectors by its callers,
+    /// so it must be EG2's: `embed-vision` under the gate, never `embed-text`.
     #[tokio::test]
-    async fn text_goes_to_the_text_instance_ungated() {
+    async fn eg2_text_goes_to_vision_never_the_text_instance() {
         let vision_seen = Arc::new(Mutex::new(Vec::new()));
         let text_seen = Arc::new(Mutex::new(Vec::new()));
         let client = VisionClient::new(
@@ -831,16 +844,17 @@ mod tests {
             model: None,
         };
         let (resp, served) = client.embeddings(&req).await.unwrap();
-        assert!(served.guard.is_none(), "text must not hold the GPU");
+        assert!(served.guard.is_some(), "EG2 text is gated");
         assert_eq!(resp.model.as_deref(), Some(EG2_MODEL));
-        assert_eq!(text_seen.lock().unwrap().len(), 1);
-        assert!(vision_seen.lock().unwrap().is_empty());
+        assert_eq!(vision_seen.lock().unwrap().len(), 1);
+        assert!(text_seen.lock().unwrap().is_empty());
     }
 
-    /// Disabled in the gate (or unloaded for a heavy job): text must not wake
-    /// `embed-text` behind the gate's back.
+    /// Disabled in the gate (or unloaded for a heavy job): text embeddings must
+    /// not wake `embed-text` behind the gate's back, and must not quietly come
+    /// from `embed-vision`'s other model either.
     #[tokio::test]
-    async fn a_disabled_text_instance_is_not_woken() {
+    async fn a_disabled_text_instance_is_not_woken_or_replaced() {
         let vision_seen = Arc::new(Mutex::new(Vec::new()));
         let text_seen = Arc::new(Mutex::new(Vec::new()));
         let gate = gate_with_vision_card();
@@ -852,10 +866,14 @@ mod tests {
             1024,
             gate,
         );
-        let (_, served) = client.embed_strings(&["q".into()]).await.unwrap();
-        assert!(served.guard.is_some());
+        let err = client
+            .embed_text_inputs(&["q".into()], EmbedTask::Query, &[], None)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(err, Error::TextUnavailable(_)), "{err:?}");
         assert!(text_seen.lock().unwrap().is_empty());
-        assert_eq!(vision_seen.lock().unwrap().len(), 1);
+        assert!(vision_seen.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -885,7 +903,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn text_falls_back_to_vision_when_the_text_instance_is_down() {
+    async fn text_embeddings_never_fall_back_to_vision() {
         let vision_seen = Arc::new(Mutex::new(Vec::new()));
         let client = VisionClient::new(
             Some(fake_llama(100.0, vision_seen.clone()).await),
@@ -893,22 +911,28 @@ mod tests {
             1024,
             gate_with_vision_card(),
         );
-        let (vectors, served) = client.embed_strings(&["q".into()]).await.unwrap();
-        assert_eq!(vectors, vec![vec![100.0, 1.0]]);
-        assert!(served.guard.is_some(), "the fallback is gated");
-        assert_eq!(
-            vision_seen.lock().unwrap()[0].0.as_deref(),
-            Some("GPU-3060")
-        );
+        let err = client
+            .embed_text_inputs(&["q".into()], EmbedTask::Query, &[], None)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(err, Error::TextUnavailable(_)), "{err:?}");
+        assert!(vision_seen.lock().unwrap().is_empty());
 
-        // Unreachable (nothing listening) falls back the same way.
+        // Unreachable (nothing listening) is the same 503-shaped error.
         let client = VisionClient::new(
-            Some(fake_llama(100.0, Arc::default()).await),
+            Some(fake_llama(100.0, vision_seen.clone()).await),
             Some("http://127.0.0.1:9".into()),
             1024,
             gate_with_vision_card(),
         );
-        assert!(client.embed_strings(&["q".into()]).await.is_ok());
+        let err = client
+            .embed_text_inputs(&["q".into()], EmbedTask::Query, &[], None)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(err, Error::TextUnavailable(_)), "{err:?}");
+        assert!(vision_seen.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -925,12 +949,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out.embeddings.len(), 1);
-        assert_eq!(
-            text_seen.lock().unwrap()[0].1["input"][0],
-            "task: search result | query: heist"
-        );
+        assert_eq!(text_seen.lock().unwrap()[0].1["input"][0], "Query: heist");
 
-        // "title: none | text: " is 4 words, + 6 words + 2 specials = 12 > 8.
+        // "Document: " is 1 word, + 6 words + 2 specials = 9 > 8.
         let long = "one two three four five six".to_string();
         let err = client
             .embed_text_inputs(&["ok".into(), long], EmbedTask::Document, &[], None)
@@ -942,7 +963,7 @@ mod tests {
                 err,
                 Error::TooLong {
                     input_index: Some(1),
-                    tokens: 12,
+                    tokens: 9,
                     max_tokens: 8
                 }
             ),
@@ -953,15 +974,16 @@ mod tests {
     #[tokio::test]
     async fn chunking_splits_on_tokens_carries_the_title_and_reports_offsets() {
         let text_seen = Arc::new(Mutex::new(Vec::new()));
-        // Limit 10: prefix "title: T | text: " = 4 words + 2 specials = 6, minus
-        // the 2-token seam leaves a 2-token text budget per chunk.
+        // Limit 8: prefix "Document: T\n" = 2 words + 2 specials = 4, minus the
+        // 2-token seam leaves a 2-token text budget per chunk. Whole, the input
+        // is 7 words + 2 specials = 9, so it is chunked.
         let client = VisionClient::new(
             None,
             Some(fake_llama(0.0, text_seen.clone()).await),
-            10,
+            8,
             GpuLock::new(),
         );
-        let text = "aa bb cc dd ee".to_string();
+        let text = "aa bb cc dd ee ff".to_string();
         let out = client
             .embed_text_inputs(
                 std::slice::from_ref(&text),
@@ -984,15 +1006,15 @@ mod tests {
                     .collect()
             })
             .collect();
-        assert_eq!(spans, ["aa bb ", "bb cc ", "cc dd ", "dd ee"]);
+        assert_eq!(spans, ["aa bb ", "bb cc ", "cc dd ", "dd ee ", "ee ff"]);
         assert!(chunks.iter().all(|c| c.input_index == 0));
         assert_eq!(
             chunks.iter().map(|c| c.chunk_index).collect::<Vec<_>>(),
-            [0, 1, 2, 3]
+            [0, 1, 2, 3, 4]
         );
         assert_eq!(out.embeddings[0], chunks[0].embedding);
         let sent = text_seen.lock().unwrap()[0].1["input"].clone();
-        assert_eq!(sent[1], "title: T | text: bb cc ");
+        assert_eq!(sent[1], "Document: T\nbb cc ");
 
         // An overlap that eats the whole budget is refused, not looped on.
         let err = client
@@ -1012,13 +1034,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prompt_vectors_are_cached() {
+    async fn prompt_vectors_are_cached_and_come_from_vision() {
+        let vision_seen = Arc::new(Mutex::new(Vec::new()));
         let text_seen = Arc::new(Mutex::new(Vec::new()));
         let client = VisionClient::new(
-            None,
+            Some(fake_llama(100.0, vision_seen.clone()).await),
             Some(fake_llama(0.0, text_seen.clone()).await),
             1024,
-            GpuLock::new(),
+            gate_with_vision_card(),
         );
         let a = client
             .prompt_vectors(&["credits".into(), "scene".into()])
@@ -1030,9 +1053,10 @@ mod tests {
             .unwrap();
         assert_eq!(b[0], a[1]);
         assert_eq!(b[1], a[0]);
-        let seen = text_seen.lock().unwrap();
+        let seen = vision_seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[1].1["input"], json!(["logo"]));
+        assert!(text_seen.lock().unwrap().is_empty());
     }
 
     #[test]

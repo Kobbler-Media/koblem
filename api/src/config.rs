@@ -250,7 +250,7 @@ const DEFAULT_TEXT_EMBED_SERVICE_URL: &str = "http://embed-text:8080";
 /// `embed-text`'s `-ub` beside Beefy on the 5060 Ti: 2048 OOMs on its first full
 /// request there, so 1024 is the largest that fits. The count includes the
 /// BOS/EOS `/tokenize` reports with `add_special`.
-const DEFAULT_TEXT_EMBED_MAX_TOKENS: usize = 1024;
+const DEFAULT_TEXT_EMBED_MAX_TOKENS: usize = 2048;
 
 /// The always-on text embedder rides out Beefy unless the operator says
 /// otherwise: every local service's search depends on it.

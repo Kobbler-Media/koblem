@@ -164,7 +164,7 @@
       </label>
       <label class="toggle">
         <input type="radio" bind:group={mode} value="text-embed" />
-        /v1/text_embeddings
+        /v1/text_embeddings (jina v5, not EG2's space)
       </label>
       <label class="toggle">
         <input type="radio" bind:group={mode} value="classify-from-embeddings" />

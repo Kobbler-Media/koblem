@@ -17,13 +17,14 @@
 services:
   koblem-api:
     environment:
-      # EmbeddingGemma-2 llama-servers: `embed-vision` (images, GPU-gated) and
-      # `embed-text` (always-on text). Unset here = koblem's defaults
+      # Embedding llama-servers: `embed-vision` (EmbeddingGemma-2, images and
+      # image-paired text, GPU-gated) and `embed-text` (jina v5 retrieval,
+      # always-on, /v1/text_embeddings only). Unset here = koblem's defaults
       # (http://embed-vision:8080, http://embed-text:8080), which only resolve
       # on a shared docker network — see the file header.
       VISION_SERVICE_URL: ${VISION_SERVICE_URL:-http://embed-vision:8080}
       TEXT_EMBED_SERVICE_URL: ${TEXT_EMBED_SERVICE_URL:-http://embed-text:8080}
-      TEXT_EMBED_MAX_TOKENS: ${TEXT_EMBED_MAX_TOKENS:-1024}
+      TEXT_EMBED_MAX_TOKENS: ${TEXT_EMBED_MAX_TOKENS:-2048}
       # Background removal. UNGATED — no GpuLock entry; the model is tiny and
       # idle-unloads itself.
       MATTING_SERVICE_URL: ${MATTING_SERVICE_URL:-}

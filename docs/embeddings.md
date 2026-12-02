@@ -1,20 +1,24 @@
-# Embeddings for LAN services (EmbeddingGemma-2)
+# Embeddings for LAN services
 
-koblem serves [EmbeddingGemma-2](https://huggingface.co/google/embeddinggemma-2) text and image
-embeddings to other services on your network. Text and images share one 768-d space, so a text query can be
-scored against image vectors as well as against other text.
+koblem serves two embedding models to other services on your network. **Their vectors are not
+comparable**: pick the route by what you compare against.
+
+| Route | Model | Use for |
+|---|---|---|
+| `POST /v1/text_embeddings` | [jina-embeddings-v5-text-nano-retrieval](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-retrieval) | text against text: search, retrieval, notes, email |
+| `POST /v1/embeddings`, `/v1/classify*` | [EmbeddingGemma-2](https://huggingface.co/google/embeddinggemma-2) | anything that pairs text with images (text and images share one space) |
 
 | | |
 |---|---|
 | Base URL | `http://<koblem-host>:8090` (koblem) |
 | Auth | none on `/v1/*`; `/api/v1/*` are the same routes behind `Authorization: Bearer <KOBLEM_API_KEY>` |
-| Model id | `google/embeddinggemma-2` (store it next to every vector) |
+| Model id | the response's `model` (store it next to every vector) |
 | Vectors | 768 floats, L2-normalised; compare with cosine (= dot product) |
-| Text limit | 1024 tokens per input, prefix included (≈ 4,500 characters of English) |
+| Text limit | `/v1/text_embeddings`: 2048 tokens per input, prefix included (`TEXT_EMBED_MAX_TOKENS`) |
 
 ## Text: `POST /v1/text_embeddings`
 
-The common case. koblem adds the model's task prefix for you; send plain text.
+The common case. koblem adds the model's task prefix for you; send plain text and a `task`.
 
 ```bash
 curl -s http://<koblem-host>:8090/v1/text_embeddings -H 'content-type: application/json' -d '{
@@ -26,12 +30,14 @@ curl -s http://<koblem-host>:8090/v1/text_embeddings -H 'content-type: applicati
 ```
 
 ```json
-{"embeddings": [[0.0123, -0.0456, ...], [...]], "model": "google/embeddinggemma-2", "dim": 768, "duration_ms": 9}
+{"embeddings": [[0.0123, -0.0456, ...], [...]], "model": "jinaai/jina-embeddings-v5-text-nano-retrieval", "dim": 768, "duration_ms": 9}
 ```
 
-The text is served by `embed-text`, an always-on instance (~0.5 GB of VRAM). It never waits on
-the GPU gate. One request costs a few milliseconds (about 4 ms for a short query, 2 ms per
-summary-sized document in a batch), so batching helps but isn't required.
+The text is served by `embed-text`, an always-on instance (~0.4 GB of VRAM). It never waits on
+the GPU gate. One request costs a few milliseconds (about 2.5 ms for a short query, 94 ms for a
+batch of 32 ~100-token documents), so batching helps but isn't required. When `embed-text` is
+down or held off by the gate the answer is a 503: there is no fallback, since `embed-vision`
+serves another model. Degrade (keyword search, retry later) rather than wait.
 
 | Field | Meaning |
 |---|---|
@@ -43,31 +49,28 @@ summary-sized document in a batch), so batching helps but isn't required.
 ### Pick the right `task`
 
 **Queries and the documents they search must use the matching pair.** Mixing conventions (e.g.
-embedding stored emails with `query`) quietly degrades retrieval; nothing errors.
+embedding stored emails with `query`) quietly degrades retrieval; nothing errors. The retrieval
+model has two prefixes; the other tasks map onto them, so a caller never changes when the model
+does.
 
 | `task` | Prefix koblem writes | Use for |
 |---|---|---|
-| `document` | `title: {title or none} \| text: …` | anything you store and search over: emails, summaries, notes |
-| `query` | `task: search result \| query: …` | search box input, matched against `document` vectors |
-| `question_answering` | `task: question answering \| query: …` | a question whose answer is in `document`s |
-| `fact_checking` | `task: fact checking \| query: …` | a claim to find evidence for |
-| `classification` | `task: classification \| query: …` | inputs to a classifier you train on the vectors |
-| `clustering` | `task: clustering \| query: …` | grouping texts with each other |
-| `similarity` | `task: sentence similarity \| query: …` | symmetric "are these two the same" comparisons |
-| `code_retrieval` | `task: code retrieval \| query: …` | natural-language query against code `document`s |
+| `document` | `Document: {title}\n…` (no title → `Document: …`) | anything you store and search over: emails, summaries, notes |
+| `query` | `Query: …` | search box input, matched against `document` vectors |
+| `question_answering`, `fact_checking`, `code_retrieval` | `Query: …` | a question, claim or code search against `document`s |
+| `classification`, `clustering`, `similarity` | `Document: …` | symmetric uses: embed both sides the same way |
 | *(omitted)* | none | you are writing the prefix yourself |
 
-A worked check (the example above plus a lunch note, then the query "when do I need to pay
-the hosting bill"): the invoice scores 0.73, the flight 0.58, the lunch 0.57. Absolute cosine
-values sit in a narrow band (about 0.5 to 0.85), so rank results, or calibrate a threshold on
-your own data. Don't reuse a number from another model.
+A worked check: `query` "how do I sign a release tag" scores 0.73 against the document "Release
+tags are signed with the project key" and -0.00 against "The cat sat on the mat". Rank results,
+or calibrate a threshold on your own data. Don't reuse a number from another model.
 
 ### Long text
 
-Anything over 1024 tokens is refused, so you never silently embed only the first part:
+Anything over 2048 tokens is refused, so you never silently embed only the first part:
 
 ```json
-413 {"error": "input is 5608 tokens; the limit is 1024 — shorten it or set `chunk`", "tokens": 5608, "max_tokens": 1024, "input_index": 0}
+413 {"error": "input is 5608 tokens; the limit is 2048 — shorten it or set `chunk`", "tokens": 5608, "max_tokens": 2048, "input_index": 0}
 ```
 
 With `chunk`, koblem splits on token boundaries and returns every piece:
@@ -76,7 +79,7 @@ With `chunk`, koblem splits on token boundaries and returns every piece:
 {"embeddings": [[...first chunk of input 0...]],
  "chunks": [{"input_index": 0, "chunk_index": 0, "char_start": 0,    "char_end": 2292, "embedding": [...]},
             {"input_index": 0, "chunk_index": 1, "char_start": 1999, "char_end": 4287, "embedding": [...]}, ...],
- "model": "google/embeddinggemma-2", "dim": 768}
+ "model": "jinaai/jina-embeddings-v5-text-nano-retrieval", "dim": 768}
 ```
 
 - `max_tokens` includes the prefix and title; `overlap_tokens` must be smaller than what's left.
@@ -91,6 +94,9 @@ trimmed of quoted replies and signatures. Most mail then fits in one chunk. Use
 `chunk: {"max_tokens": 1024, "overlap_tokens": 128}` for the rest.
 
 ## Images (and mixed input): `POST /v1/embeddings`
+
+EmbeddingGemma-2, for text that is compared with images (zero-shot labels, text-to-image search).
+Every request, text-only included, goes to the GPU-gated `embed-vision`.
 
 The OpenAI `/v1/embeddings` shape that llama-server speaks. Each `input` item is a string, or
 a `content` list holding an image as a data URL (or an http URL the server can fetch):
@@ -107,8 +113,10 @@ a `content` list holding an image as a data URL (or an http URL the server can f
  "model": "google/embeddinggemma-2", "usage": {"prompt_tokens": 70, "total_tokens": 70}}
 ```
 
-- **This route adds no prefixes.** Write them yourself on text items (same strings as the
-  table above), or embed the text through `/v1/text_embeddings` instead. Images take no prefix.
+- **This route adds no prefixes.** Write EmbeddingGemma-2's yourself on text items
+  (`task: search result | query: …`, `title: {title or none} | text: …`; the full list is
+  `eg2_text` in koblibs `koblem-client/src/embed.rs`). Images take no prefix.
+  `/v1/text_embeddings` is a different model: never mix its vectors with these.
 - Sort `data` by `index`; don't rely on its order.
 - Images go to `embed-vision`. It is GPU-gated: when it isn't loaded, the first
   request waits for it to load (1–4 s), and it can also wait behind a heavy job holding the
@@ -121,19 +129,20 @@ a `content` list holding an image as a data URL (or an http URL the server can f
 
 - Keep `model` with every vector. If the model ever changes, old vectors are meaningless
   against new ones and must be re-embedded, not compared.
-- Matryoshka: you may keep only the first 512, 256 or 128 floats to save space, **then
+- Matryoshka: you may keep only the first N floats to save space, **then
   re-normalise** (divide by the new length). Quality drops gradually; 256 is usually fine for
   search. Truncate queries and documents identically.
-- Vectors from the GPU and from a CPU llama-server agree to cosine ≥ 0.9998, so mixing them
-  is safe.
+- Matryoshka widths: EmbeddingGemma-2 512/256/128; jina v5 512/256/128/64/32.
+- EmbeddingGemma-2 vectors from the GPU and from a CPU llama-server agree to cosine ≥ 0.9998,
+  so mixing them is safe.
 - pgvector: `vector(768)` with `vector_cosine_ops`; Meilisearch: a `userProvided` embedder of
   768 dimensions (you send `_vectors` and query with `vector`).
 
 ## Talking to llama-server directly
 
-With kobbler's `docker-compose.gpu.yml`, `embed-text` is also published at
-`http://<gpu-host>:18895` and `embed-vision` at `:18894` (`EMBED_TEXT_PORT` /
-`EMBED_VISION_PORT`), both on the same `/v1/embeddings` shape. Prefer koblem. Going direct means:
+`embed-text` (jina) is also published at `http://<gpu-host>:18895` and `embed-vision`
+(EmbeddingGemma-2) at `:18894` (`EMBED_TEXT_PORT` / `EMBED_VISION_PORT`), both on the same
+`/v1/embeddings` shape. Prefer koblem. Going direct means:
 
 - no prefixes: write them yourself;
 - an over-long input is a 500 (`input (N tokens) is too large`), not a 413, and `truncate` does
@@ -142,8 +151,8 @@ With kobbler's `docker-compose.gpu.yml`, `embed-text` is also published at
 
 ## Operations
 
-- `embed-text` loads at boot and stays loaded (~0.5 GB). If it's down, koblem falls back to
-  `embed-vision`, and `gate_wait_ms` shows up in responses.
+- `embed-text` loads at boot and stays loaded (~0.4 GB). If it's down, `/v1/text_embeddings`
+  answers 503; nothing falls back to `embed-vision`.
 - To free its VRAM: `curl -X POST http://<gpu-host>:18895/unload`. The next request reloads
   it in about 1 s.
 - Health: `GET :18895/health` → `{"status":"ok","loaded":true,...}`.

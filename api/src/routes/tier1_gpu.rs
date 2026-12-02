@@ -29,7 +29,7 @@ use axum::{
     routing::post,
 };
 use bytes::Bytes;
-use koblem_client::embed::{EG2_MODEL, EmbedTask, EmbeddingsRequest};
+use koblem_client::embed::{EG2_MODEL, EmbedTask, EmbeddingsRequest, TEXT_MODEL};
 use koblem_client::types::{
     TextEmbeddingsRequest, TextEmbeddingsResponse, TextTooLongError,
     VisionClassifyFromEmbedRequest, VisionClassifyFromEmbedResponse, VisionClassifyResponse,
@@ -600,7 +600,7 @@ async fn do_text_embeddings(state: AppState, req: TextEmbeddingsRequest) -> Resp
         Ok(out) => axum::Json(TextEmbeddingsResponse {
             dim: out.embeddings.first().map(Vec::len).unwrap_or(0),
             embeddings: out.embeddings,
-            model: EG2_MODEL.to_string(),
+            model: TEXT_MODEL.to_string(),
             chunks: out.chunks,
             duration_ms: Some(start.elapsed().as_millis() as u64),
             gate_wait_ms: out.served.gate_wait_ms(),
@@ -681,7 +681,7 @@ pub(crate) fn embed_err(e: crate::vision::Error) -> Response {
         )
             .into_response(),
         E::BadRequest(msg) => bad_req(msg),
-        e @ (E::GateRefused | E::NotConfigured) => (
+        e @ (E::GateRefused | E::NotConfigured | E::TextUnavailable(_)) => (
             StatusCode::SERVICE_UNAVAILABLE,
             axum::Json(json!({"error": e.to_string()})),
         )

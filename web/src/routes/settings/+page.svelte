@@ -627,9 +627,9 @@
     },
     {
       key: 'text_embed',
-      // The always-on CPU/GPU text instance. Text requests never wait on the GPU gate; when it is
-      // down they fall back to the image server above.
-      label: 'Embeddings: text (EmbeddingGemma-2)',
+      // The always-on retrieval encoder behind /v1/text_embeddings. Never waits on the GPU gate;
+      // a different model from the image server, so there is no fallback between them.
+      label: 'Embeddings: text (jina v5 nano retrieval)',
       placeholder: 'http://embed-text:8080'
     },
     { key: 'tts', label: 'TTS (BreezeTTS 2)', placeholder: 'http://tts-breeze:8203' },

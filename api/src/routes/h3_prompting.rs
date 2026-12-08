@@ -3492,12 +3492,12 @@ mod tests {
         // The measured table's own offsets.
         assert!((plan.slices[0].song_offset_seconds - 0.0).abs() < 1e-6);
         let advance = f64::from(345 - H3_TRIM_JOIN) / f64::from(H3_FPS);
-        for i in 1..15 {
+        for (i, slice) in plan.slices.iter().enumerate().take(15).skip(1) {
             let want = advance * i as f64;
             assert!(
-                (plan.slices[i].song_offset_seconds - want).abs() < 1e-6,
+                (slice.song_offset_seconds - want).abs() < 1e-6,
                 "generation {i}: {} != {want}",
-                plan.slices[i].song_offset_seconds
+                slice.song_offset_seconds
             );
         }
         // …and NOT the delivered clock, which is the whole 345 frames and so runs `H3_TRIM_JOIN`

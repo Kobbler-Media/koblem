@@ -12,8 +12,9 @@
 //! come from that template and are enforced here rather than at the call sites:
 //!
 //! * a tool message's `content` MUST be a string — llama.cpp 400s on an object;
-//! * `arguments` are sent as an OBJECT when they parse, because the template
-//!   renders an object to exact Gemma DSL and brace-strips a string.
+//! * `arguments` go back as a JSON string, per the OpenAI spec — llama.cpp
+//!   re-parses them into an object itself for templates (Gemma 4's included)
+//!   that render arguments as a mapping, and 500s on a string that isn't JSON.
 //!
 //! Folding a result into a user turn instead is NOT an equivalent fallback: the
 //! same template emits a dangling `<|tool_response|>` when an assistant
@@ -38,13 +39,11 @@ impl ToolCall {
         serde_json::from_str(&self.arguments).unwrap_or_else(|_| json!({}))
     }
 
-    /// What goes back on the wire. An object when it parses — the template
-    /// renders that to exact Gemma DSL; a string is brace-stripped instead.
-    fn wire_arguments(&self) -> Value {
-        serde_json::from_str::<Value>(&self.arguments)
-            .ok()
-            .filter(Value::is_object)
-            .unwrap_or_else(|| Value::String(self.arguments.clone()))
+    fn wire_arguments(&self) -> String {
+        match serde_json::from_str::<Value>(&self.arguments) {
+            Ok(Value::Object(_)) => self.arguments.clone(),
+            _ => "{}".to_string(),
+        }
     }
 }
 
@@ -211,18 +210,29 @@ mod tests {
     }
 
     #[test]
-    fn arguments_go_back_as_an_object_when_they_parse() {
-        // The template renders an object to exact Gemma DSL; a string is
-        // brace-stripped instead.
+    fn arguments_go_back_as_the_json_string_the_model_emitted() {
         let mut msgs = Vec::new();
         append_tool_exchange(&mut msgs, &[call()], &[result()]);
-        let args = &msgs[0]["tool_calls"][0]["function"]["arguments"];
-        assert!(args.is_object(), "expected an object, got {args}");
-        assert_eq!(args["engine"], "krea2");
+        assert_eq!(
+            msgs[0]["tool_calls"][0]["function"]["arguments"],
+            call().arguments
+        );
     }
 
     #[test]
-    fn unparseable_arguments_go_back_verbatim_as_a_string() {
+    fn arguments_received_as_an_object_go_back_as_a_string() {
+        let resp = json!({"choices":[{"message":{"tool_calls":[{"id":"a","function":{
+            "name":"make_image","arguments":{"engine":"flux2"}}}]}}]});
+        let mut msgs = Vec::new();
+        append_tool_exchange(&mut msgs, &tool_calls_from(&resp), &[]);
+        assert_eq!(
+            msgs[0]["tool_calls"][0]["function"]["arguments"],
+            r#"{"engine":"flux2"}"#
+        );
+    }
+
+    #[test]
+    fn unparseable_arguments_go_back_as_an_empty_object_string() {
         let c = ToolCall {
             id: "c1".into(),
             name: "make_image".into(),
@@ -230,10 +240,7 @@ mod tests {
         };
         let mut msgs = Vec::new();
         append_tool_exchange(&mut msgs, &[c], &[result()]);
-        assert_eq!(
-            msgs[0]["tool_calls"][0]["function"]["arguments"],
-            "{not json"
-        );
+        assert_eq!(msgs[0]["tool_calls"][0]["function"]["arguments"], "{}");
     }
 
     #[test]

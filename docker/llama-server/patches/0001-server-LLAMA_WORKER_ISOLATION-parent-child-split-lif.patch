@@ -1,4 +1,4 @@
-From 9ee3f293025a9f701b8e996c89d7e07a76b35a2e Mon Sep 17 00:00:00 2001
+From f700c51e54e82bca1008eb744d057d32c7a51011 Mon Sep 17 00:00:00 2001
 From: Kobbler-Media <dev@kobbler.invalid>
 Date: Tue, 3 Nov 2026 23:20:46 +1100
 Subject: [PATCH] server: LLAMA_WORKER_ISOLATION parent/child split + lifecycle
@@ -33,31 +33,31 @@ a metadata poll does not spawn, /unload returns the card to baseline, reload
 1.0 s, drain 503s, idle reaper fires, /v1/gpu/status reports the UUID.
 ---
  tools/server/CMakeLists.txt       |   2 +
- tools/server/server.cpp           | 237 ++++++++++++++
+ tools/server/server.cpp           | 240 +++++++++++++++
  tools/server/worker_isolation.cpp | 497 ++++++++++++++++++++++++++++++
  tools/server/worker_isolation.h   | 186 +++++++++++
- 4 files changed, 922 insertions(+)
+ 4 files changed, 925 insertions(+)
  create mode 100644 tools/server/worker_isolation.cpp
  create mode 100644 tools/server/worker_isolation.h
 
 diff --git a/tools/server/CMakeLists.txt b/tools/server/CMakeLists.txt
-index 4f3fa2458..9734fa2df 100644
+index 055dab880..635152b27 100644
 --- a/tools/server/CMakeLists.txt
 +++ b/tools/server/CMakeLists.txt
-@@ -51,6 +51,8 @@ add_library(${TARGET}
-     server-models.h
-     server-models-sched.cpp
+@@ -56,6 +56,8 @@ add_library(${TARGET}
      server-models-sched.h
+     server-service.cpp
+     server-service.h
 +    worker_isolation.cpp
 +    worker_isolation.h
  )
  set_target_properties(${TARGET} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
  
 diff --git a/tools/server/server.cpp b/tools/server/server.cpp
-index 8b1d42650..04724d0e0 100644
+index 2c112c2e0..966a718ef 100644
 --- a/tools/server/server.cpp
 +++ b/tools/server/server.cpp
-@@ -5,6 +5,7 @@
+@@ -6,6 +6,7 @@
  #include "server-cors-proxy.h"
  #include "server-stream.h"
  #include "server-tools.h"
@@ -65,17 +65,17 @@ index 8b1d42650..04724d0e0 100644
  
  #include "arg.h"
  #include "build-info.h"
-@@ -15,7 +16,9 @@
- 
+@@ -17,7 +18,9 @@
+ #include <algorithm>
  #include <atomic>
  #include <clocale>
 +#include <cstdlib>
  #include <exception>
 +#include <memory>
+ #include <mutex>
  #include <signal.h>
  #include <thread> // for std::thread::hardware_concurrency
- 
-@@ -728,6 +731,229 @@ static int server_run_instance(common_params & params, server_role & role, commo
+@@ -951,6 +954,232 @@ static int server_run_instance(common_params & params, server_role & role, commo
      return 0;
  }
  
@@ -163,6 +163,7 @@ index 8b1d42650..04724d0e0 100644
 +    routes.post_responses_oai          = proxy_gated("POST");
 +    routes.post_transcriptions_oai     = proxy_gated("POST");
 +    routes.post_tts                    = proxy_gated("POST");
++    routes.post_speech_oai             = proxy_gated("POST");
 +    routes.post_anthropic_messages     = proxy_gated("POST");
 +    routes.post_infill                 = proxy_gated("POST");
 +    routes.post_embeddings             = proxy_gated("POST");
@@ -269,8 +270,10 @@ index 8b1d42650..04724d0e0 100644
 +        ctx_http.stop();
 +    };
 +
++    // after everything shutdown_handler uses, so its thread is joined before those are destroyed
++    server_signal_handlers sig_handlers;
 +    if (opts.install_signal_handlers) {
-+        server_install_signal_handlers();
++        sig_handlers.install();
 +    }
 +
 +    server_connect connect_proc;
@@ -305,7 +308,7 @@ index 8b1d42650..04724d0e0 100644
  //
  // entry points
  //
-@@ -751,6 +977,17 @@ static int server_run(common_params & params, int argc, char ** argv, server_rol
+@@ -974,6 +1203,17 @@ static int server_run(common_params & params, int argc, char ** argv, server_rol
  
      const server_role_type role_type = server_role_detect(params, role);
  
@@ -1019,5 +1022,5 @@ index 000000000..355171364
 +    mutable std::mutex gpu_mutex_; // guards worker_gpu_ writes against resident_gpu()
 +};
 -- 
-2.56.0
+2.56.1
 

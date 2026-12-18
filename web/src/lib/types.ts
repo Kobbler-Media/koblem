@@ -423,7 +423,7 @@ export interface UpsertGrammarRequest {
 export type SamplingPreset = 'deterministic' | 'qwen_instruct_general' | 'qwen_instruct_reasoning';
 
 // Thinking budget for the chat template (`chat_template_kwargs.reasoning_effort`).
-// 🔴 EXACTLY three values, and `'none'` is NOT one of them: Qwen3.8's chat template
+// 🔴 EXACTLY three values, and `'none'` is NOT one of them: Qwen's chat template
 // raises on `reasoning_effort: "none"` and llama-server answers HTTP 500 — measured.
 // To disable thinking use `enable_thinking: false`, which is measured working.
 export type ReasoningEffort = 'xhigh' | 'medium' | 'low';
@@ -441,7 +441,7 @@ export interface SamplingConfig {
    * endpoints baseline this to `false`; chat / proxy callers pick. */
   enable_thinking?: boolean;
   /** Thinking budget. Inert (and not sent) while thinking is off. `undefined`
-   * = inherit the template's own default (`xhigh` on Qwen3.8). */
+   * = inherit the template's own default (`high` on Qwen4). */
   reasoning_effort?: ReasoningEffort;
   /** Grammar mode: `"off"`, `"review"`, or any user-defined grammar name
    * from the `grammars` table. Wire key is `grammar_mode` to keep the
@@ -512,7 +512,7 @@ export interface ChatRequest {
    * Base64 data URLs (`data:audio/<mime>;base64,...`) for audio-capable models.
    *
    * 🔴 DROPPED, not rejected, when the loaded model has no audio encoder (Beefy
-   * LLM mode runs Qwen3.8, whose mmproj is vision-only). The turn still runs and
+   * LLM mode is vision-only). The turn still runs and
    * {@link ChatResponse.warnings} says what was lost. Pre-empt it with
    * `/health`'s `llama_audio_input` — see `audioInputAllowed` in the client.
    */

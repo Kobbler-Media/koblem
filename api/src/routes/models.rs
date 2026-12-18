@@ -3,7 +3,7 @@
 //! Reports what koblem is ACTUALLY talking to, by asking llama-server. It used to
 //! answer a hardcoded `"qwen-3.5-vl-9b"` with `context_length` from the
 //! `CONTEXT_SIZE` env, both of which drifted: the deployed model has been
-//! gemma-4-12b for months, and Beefy mode swaps it for Qwen3.8-27B at a different
+//! gemma-4-12b for months, and Beefy mode swaps it for a larger model at a different
 //! context length. A model id that was true two models ago is worse than no id at
 //! all, because callers route on it.
 //!

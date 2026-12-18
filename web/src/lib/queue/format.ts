@@ -138,7 +138,7 @@ export interface IndicatorView {
   /**
    * `blocked` is the overnight failure mode: stalled on something clearable.
    * `beefy` is the deliberate operator state that CAUSES it — the box is handed
-   * to the 27B and nothing else can be admitted at all.
+   * to the big model and nothing else can be admitted at all.
    */
   mode: 'idle' | 'active' | 'blocked' | 'beefy';
   text: string;

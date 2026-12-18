@@ -36,7 +36,7 @@ use crate::AppState;
 const MAX_CHOICE_OPTIONS: usize = 26;
 const SCORE_LEVELS: std::ops::RangeInclusive<usize> = 2..=10;
 const TOP_LOGPROBS: u32 = 20;
-/// Questions after the first run at most this many at once — exl3's `max_batch_size`.
+/// Emulated questions after the first run at most this many at once.
 const CONCURRENCY: usize = 2;
 /// How long a 404 from the native route is believed before it is probed again. The
 /// engine is about to grow the route, and a koblem restart must not be what notices.
@@ -53,7 +53,7 @@ pub(super) async fn systemone(
     if let Err(resp) = authenticate(&state.db, state.api_key.as_deref(), &headers).await {
         return resp;
     }
-    // Before `hold`: a bad request must neither wake the 27B nor reach tabby.
+    // Before `hold`: a bad request must neither wake the big model nor reach tabby.
     let request = match parse_request(&body) {
         Ok(r) => r,
         Err(rejection) => return rejection.into_response(),

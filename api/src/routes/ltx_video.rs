@@ -1570,7 +1570,7 @@ async fn prompt_from_llm(
     //
     // 🔴 AND the loaded model has to have an audio encoder. Verified soft-fail: the `Err` arm below
     // already drafts without the slice rather than failing the request, and this predicate joins it
-    // rather than replacing it — Beefy mode's Qwen3.8 mmproj is VISION-ONLY, so on that server the
+    // rather than replacing it — Beefy mode's model is VISION-ONLY, so on that server the
     // slice would be attached, silently ignored, and the clause below would tell the writer to
     // "listen to it" and write energy off a sound it never received. That is worse than no audio.
     let want_song_audio = h3 && !gist_only && state.config.h3_writer_song_audio;

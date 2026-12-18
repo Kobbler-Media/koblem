@@ -195,7 +195,7 @@ export function getHealth(): Promise<{
   ///
   /// 🔴 DERIVED SERVER-SIDE, never probed — `/v1/models` says nothing about the
   /// mmproj. The resident gemma has a unified vision+audio encoder; Beefy mode's
-  /// Qwen3.8 is VISION-ONLY. Images work either way.
+  /// model is VISION-ONLY. Images work either way.
   ///
   /// 🔴 May be absent on an older koblem, and absent means AUDIO WORKS (there was
   /// no Beefy mode before this field). Read it as `!== false`, never as truthy.
@@ -5546,12 +5546,12 @@ export function enableAllServices(): Promise<unknown> {
 
 // ── Beefy LLM (api/src/beefy.rs) ─────────────────────────────────────────────
 //
-// Qwen3.8-27B across BOTH cards, with only `BEEFY_ALLOW` admitted beside it, or the
-// one-card alternate, with everything that fits the other card beside it. The same idiom
+// A larger LLM in place of gemma, with only `BEEFY_ALLOW` admitted beside it, inside
+// the VRAM its reservation leaves free. The same idiom
 // as "Disable all except LLM" above plus a model swap — and it is a whole-box
 // eviction, so nothing here is ever wired straight to a click.
 
-/// One model Beefy can run. `alt` is the one-card alternate (`BEEFY_ALT_*`).
+/// One model Beefy can run. `alt` is the optional second one (`BEEFY_ALT_*`).
 export interface BeefyVariantInfo {
   id: string;
   label: string;
@@ -5576,7 +5576,7 @@ export interface BeefyStatus {
   /// The beefy server's `/health` says `{"loaded": true}`.
   /// 🔴 Reachability is NOT readiness: the worker-isolation parent answers
   /// `{"status":"ok"}` with no model loaded at all. This is the only proof the
-  /// 25 GiB is actually resident.
+  /// weights are actually resident.
   loaded: boolean;
   /// Leaf model id at `llm_url`, or null when unreachable.
   model?: string | null;
@@ -5584,7 +5584,7 @@ export interface BeefyStatus {
   since?: string | null;
   /// The gate's exclusive holder, e.g. `"llm"`.
   exclusive_for?: string | null;
-  /// Services still admitted beside the 27B (`BEEFY_ALLOW`), budgeted against the
+  /// Services still admitted beside the big model (`BEEFY_ALLOW`), budgeted against the
   /// per-card reservation. Empty = the box is locked whole.
   allow?: string[];
   /// `BEEFY_ALLOW` as configured — what `allow` will be once on. Use this while off.
@@ -5613,7 +5613,7 @@ export function getBeefyState(): Promise<BeefyStatus> {
 
 /**
  * Enter or leave Beefy mode. **Blocks for tens of seconds** (measured ~10–40 s):
- * the eviction sweep, the 27B load and the proof it is resident all happen inside
+ * the eviction sweep, the big model load and the proof it is resident all happen inside
  * this one request, and it answers with the FINAL state. There are no progress
  * phases to poll — do not build a stepper around it.
  *
@@ -5625,7 +5625,7 @@ export function getBeefyState(): Promise<BeefyStatus> {
  *   directly; `force` proceeds but that render keeps its VRAM), or a service could
  *   not prove it released its VRAM (the message names those; **nothing was
  *   flipped**).
- * - **502** the 27B did not come up. Already rolled back.
+ * - **502** the big model did not come up. Already rolled back.
  * - **500** a DB write failed.
  */
 export function setBeefyMode(opts: {
@@ -7178,7 +7178,7 @@ export interface QueueSnapshot {
   ///
   /// 🔴 This rides the snapshot ON PURPOSE. Every page already holds this feed
   /// open for the topbar indicator, so the whole-app "the box is handed to the
-  /// 27B" banner costs zero new requests. Do not add a `/api/v1/gpu/beefy` poll
+  /// big model" banner costs zero new requests. Do not add a `/api/v1/gpu/beefy` poll
   /// to get the same bit.
   box_locked?: string;
   /// Job kinds that still start while `box_locked` is set. Absent = none.

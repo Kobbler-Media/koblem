@@ -45,7 +45,7 @@ pub fn routes() -> Router<AppState> {
             put(upsert_engine),
         )
         .route("/api/v1/gpu/scheduler/occupancy", get(occupancy))
-        // Beefy LLM: hand the whole box to the 27B. See `crate::beefy`.
+        // Beefy LLM: hand the whole box to the big model. See `crate::beefy`.
         .route("/api/v1/gpu/beefy", get(beefy_status).post(beefy_set))
 }
 
@@ -360,7 +360,7 @@ struct BeefyBody {
     force: bool,
 }
 
-/// `GET /api/v1/gpu/beefy` — is the box handed to the 27B, and is it actually up?
+/// `GET /api/v1/gpu/beefy` — is the box handed to the big model, and is it actually up?
 async fn beefy_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(resp) = auth_gate(&state, &headers).await {
         return resp;

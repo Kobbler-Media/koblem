@@ -347,7 +347,7 @@ async fn main() {
     let gpu = GpuLock::new();
     // 🔴 DB-backed like every other engine URL (`resolve_gpu_url` below), NOT read
     // straight off the env. Beefy mode rewrites this settings row to point at the
-    // both-cards Qwen3.8 container; without the DB read the flip silently
+    // beefy container; without the DB read the flip silently
     // evaporates on the next koblem restart and this process talks to a gemma
     // that Beefy has DRAINED — 503 on every chat, while the settings page still
     // shows the beefy URL. The env value stays the fallback for a fresh install.
@@ -436,7 +436,7 @@ async fn main() {
     // `resolve_gpu_url`.
     beefy::apply_at_boot(&db, &gpu, &llama, &config).await;
 
-    // Beefy weights watcher: while the box is held for the 27B and beefy mode
+    // Beefy weights watcher: while the box is held for the big model and beefy mode
     // is on, keep the weights resident in the background. A beefy container
     // restart (a runtime update) self-heals within one interval instead of
     // making the next request pay the ~40 s load inline; the request path is

@@ -17,8 +17,8 @@
     max_tokens: number | null;
     /** Tri-state: `null` = inherit, `false` = thinking off, `true` = on. */
     enable_thinking: boolean | null;
-    /** Thinking budget. `null` = inherit (the template's own default, `xhigh`
-     * on Qwen3.8). 🔴 There is no `'none'`: that value makes the template raise
+    /** Thinking budget. `null` = inherit (the template's own default, `high`
+     * on Qwen4). 🔴 There is no `'none'`: that value makes the template raise
      * and llama-server answers 500 — turn thinking off with `enable_thinking`
      * instead. Inert, and not sent, while thinking is off. */
     reasoning_effort: ReasoningEffort | null;
@@ -239,7 +239,7 @@
   }
 
   // 🔴 No 'none' entry, ever. `chat_template_kwargs.reasoning_effort = "none"`
-  // makes Qwen3.8's chat template raise and llama-server answers HTTP 500
+  // makes Qwen's chat template raise and llama-server answers HTTP 500
   // (measured). "No thinking" is the Thinking selector's Off, not an effort level.
   const EFFORT_OPTIONS: { id: '' | ReasoningEffort; name: string }[] = [
     { id: '', name: 'Inherit (xhigh)' },

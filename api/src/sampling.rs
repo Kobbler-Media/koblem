@@ -5,7 +5,7 @@
 //! sampling inline — a raw `"chat_template_kwargs": {"enable_thinking": false}`
 //! literal plus, sometimes, a temperature. That left `presence_penalty` (and
 //! everything else) unset on essentially every structured call, so whatever the
-//! llama-server CLI was started with won. Fine under gemma; wrong under Qwen3.8,
+//! llama-server CLI was started with won. Fine under gemma; wrong under Qwen,
 //! whose non-thinking recipe wants `presence_penalty 1.5`.
 //!
 //! The fix is not another per-surface copy of the same eight lines: it is

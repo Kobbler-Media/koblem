@@ -55,7 +55,7 @@ pub enum Error {
     Disabled,
     #[error(
         "buffered synthesis is refused while Beefy holds the box — its peak grows with output \
-         length and will not fit beside the 27B; use stream_format \"sse\" or \"audio\""
+         length and will not fit beside the big model; use stream_format \"sse\" or \"audio\""
     )]
     BufferedDuringBeefy,
 }
@@ -253,11 +253,11 @@ impl BreezeTtsClient {
     /// `speed_applied = 1.0`. A 400 for any other reason survives the retry and
     /// is returned with the engine's own message.
     pub async fn synthesize_stream(&self, req: &SpeechRequest) -> Result<StreamHandle, Error> {
-        // 🔴 Beefy admits TTS beside the 27B against `tts`'s reservation (2600 MiB,
+        // 🔴 Beefy admits TTS beside the big model against `tts`'s reservation (2600 MiB,
         // 0051), sized on the STREAMED peak: two concurrent 400-word streams with
         // the aligner on the CPU, 2,408 MiB on the 3060 / 2,508 on the 5060 Ti.
         // Buffered was measured at 4,309 and grows with output length — admitting
-        // it would overrun the 3060 the 27B shares.
+        // it would overrun the 3060 the big model shares.
         // Every call funnels through here; only the playground ever goes buffered.
         // An alternate Beefy that leaves the other card alone does not share it, so
         // there buffered keeps working.

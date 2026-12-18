@@ -47,7 +47,7 @@
   /// One sentence, used by the picker tooltip, the drop/paste rejection and the
   /// notice under the prompt, so the three never drift apart.
   const NO_AUDIO_REASON =
-    'the loaded model has no audio encoder (Beefy LLM runs Qwen3.8, whose mmproj is vision-only). Images still work.';
+    'the loaded model has no audio encoder (Beefy LLM is vision-only). Images still work.';
 
   const DEFAULT_SYSTEM_PROMPT = `You are a helpful, friendly assistant. Answer clearly and concisely. If a question is ambiguous, ask for clarification. When you don't know something, say so instead of guessing.`;
 

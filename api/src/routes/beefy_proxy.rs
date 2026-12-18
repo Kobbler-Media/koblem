@@ -3,18 +3,18 @@
 //! `POST /api/v1/beefy/chat/completions`, `GET /api/v1/beefy/models` and
 //! `GET /api/v1/beefy/props`. pi's `baseUrl` is `http://<host>:8090/api/v1/beefy`;
 //! it appends the rest itself. The model behind it depends on the Beefy variant
-//! (the 27B or the alternate): `models` and `props` answer for whichever is
+//! (main or alternate): `models` and `props` answer for whichever is
 //! serving, which is how a client (muffit's `follow_served`) tells them apart.
 //! `POST /api/v1/beefy/systemone` shares the gate below; see `beefy_systemone.rs`.
 //!
 //! Why neither existing path will do:
-//! - **`:8103` directly bypasses the gate.** With Beefy off, the first POST makes the
-//!   exl3 supervisor load 21.7 GiB across both cards on top of whatever is running.
+//! - **The engine's own port bypasses the gate.** With Beefy off, a load there puts the
+//!   weights on top of whatever is running.
 //! - **`/api/v1/chat/completions` follows koblem's ONE LLM URL**, so with Beefy off
 //!   an agent silently gets gemma-4-12b at 73k context. It also writes every body to
 //!   `llm_logs`, buffers tool-call deltas until the end, and rewrites thinking.
 //!
-//! This one answers 503 unless the box is held for the 27B, and is otherwise a byte
+//! This one answers 503 unless the box is held for the big model, and is otherwise a byte
 //! pipe: no body rewriting, no `llm_logs` row (a 190k-token prompt a turn would
 //! bloat it), no request timeout (a cold 195k prefill is ~590 s to the first token;
 //! TabbyAPI's 15 s SSE pings keep the socket warm meanwhile). One tracing line per
@@ -23,7 +23,7 @@
 //!
 //! 🔴 It does NOT take `LlamaClient`'s semaphore(1). That serialises koblem's own
 //! calls, and an agent's ten-minute prefill queued behind it would stall the media
-//! library; exl3 runs `max_batch_size: 2`. It does hold an LLM gate guard, so the
+//! library; the engine batches requests itself. It does hold an LLM gate guard, so the
 //! scheduler page shows the LLM busy while an agent is using it.
 
 use std::sync::OnceLock;
@@ -87,7 +87,7 @@ pub(super) fn oai_error(status: StatusCode, kind: &str, message: &str) -> Respon
         .into_response()
 }
 
-/// Auth, then "is the box held for the 27B", then the LLM gate guard. `Err` is the
+/// Auth, then "is the box held for the big model", then the LLM gate guard. `Err` is the
 /// response to send as-is.
 async fn admit(state: &AppState, headers: &HeaderMap) -> Result<(String, Acquisition), Response> {
     authenticate(&state.db, state.api_key.as_deref(), headers).await?;
@@ -123,7 +123,7 @@ pub(super) async fn hold(state: &AppState) -> Result<(String, Acquisition), Resp
             .insert(header::RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER_S));
         return Err(resp);
     };
-    // The box is held but the 27B may not be resident: a beefy container restart
+    // The box is held but the big model may not be resident: a beefy container restart
     // (a runtime update) leaves the supervisor honest at `loaded:false` while
     // koblem's persisted mode survives. Make it resident here rather than pass
     // the 503 to pi and let its retry loop be the layer that pays for a ~40 s
@@ -198,7 +198,7 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> Response {
 }
 
 /// The serving model's llama.cpp-shaped `/props` (chat template, slot count);
-/// both the exl3 and the Basalt supervisor answer it.
+/// every beefy supervisor answers it.
 async fn props(State(state): State<AppState>, headers: HeaderMap) -> Response {
     relay_get(&state, &headers, "/props", "props").await
 }

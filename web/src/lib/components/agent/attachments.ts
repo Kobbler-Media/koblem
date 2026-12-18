@@ -48,10 +48,10 @@ export type FileVerdict = { kind: AttachmentKind } | { reason: string };
 ///
 /// 🔴 The capability is DERIVED server-side from which llama-server koblem is
 /// pointed at (`/health`'s `llama_audio_input`) — it cannot be probed, because
-/// `/v1/models` reports nothing about the mmproj. Beefy mode's Qwen3.8 is
+/// `/v1/models` reports nothing about the mmproj. Beefy mode's model is
 /// vision-only; the resident gemma is vision+audio.
 export const NO_AUDIO_REASON =
-  'the loaded model has no audio encoder (Beefy LLM runs Qwen3.8, whose mmproj is vision-only). Images still work.';
+  'the loaded model has no audio encoder (Beefy LLM is vision-only). Images still work.';
 
 /**
  * @param audioSupported false when the loaded LLM has no audio encoder. Audio is

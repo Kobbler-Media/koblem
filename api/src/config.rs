@@ -273,9 +273,8 @@ pub struct BeefyVariant {
     /// Its footprint per card UUID (`<uuid>=<MiB>,<uuid>=<MiB>`). 🔴 A card left
     /// out is reserved WHOLE, so a typo'd UUID locks that card rather than opening
     /// it; a card it does not use at all needs an explicit `=0`. Give the text
-    /// embedder's card an entry that leaves its 600 MiB line (measured for the 27B:
-    /// ~15,250 on a 16 GiB 5060 Ti after a cold 195k-token request), or Beefy
-    /// unloads it on entry.
+    /// embedder's card an entry that leaves its 600 MiB line (at most ~15,711 on a
+    /// 16 GiB card), or Beefy unloads it on entry.
     pub reserve_mb: HashMap<String, u32>,
 }
 
@@ -349,7 +348,7 @@ impl Config {
             llama_server_url: std::env::var("LLAMA_SERVER_URL")
                 .unwrap_or_else(|_| "http://localhost:8080".to_string()),
             beefy: [
-                beefy_variant("main", "BEEFY", "Qwen3.8-27B"),
+                beefy_variant("main", "BEEFY", "Beefy LLM"),
                 beefy_variant("alt", "BEEFY_ALT", "Alternate"),
             ]
             .into_iter()

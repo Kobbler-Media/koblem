@@ -5,7 +5,7 @@
   // state (the disable side-effect is a SIGKILL on heavy services, so VRAM
   // does clear when the row flips).
   //
-  // Plus the Beefy LLM card at the top — Qwen3.8-27B across both cards, with
+  // Plus the Beefy LLM card at the top — the box handed to a larger LLM, with
   // only the `BEEFY_ALLOW` services still admitted beside it. That is "Disable
   // all except LLM" plus a model swap, so it lives here rather than growing a
   // page of its own.
@@ -121,7 +121,7 @@
   // ── Beefy LLM ──────────────────────────────────────────────────────────────
   //
   // 🔴 The POST is ONE blocking call of tens of seconds (measured ~10–40 s): the
-  // eviction sweep, the 27B load and the proof it is resident all happen inside
+  // eviction sweep, the big model load and the proof it is resident all happen inside
   // it, and it answers with the FINAL state. There are no phases to poll and no
   // stepper to build — the backend does not publish one.
 
@@ -167,7 +167,7 @@
 
   onMount(loadBeefy);
 
-  /// What Beefy still admits beside the 27B, from the SERVER's allow-list — it
+  /// What Beefy still admits beside the big model, from the SERVER's allow-list — it
   /// is `BEEFY_ALLOW` in the environment, so hardcoding it here would drift the
   /// first time someone edits compose. While on, the gate's live list; while off
   /// (the enter dialog) the gate holds none, so the configured one.
@@ -181,7 +181,6 @@
   const beefyAllow = $derived(
     (confirmOpen || !beefy?.on ? target?.allow : beefy.allow) ?? beefy?.configured_allow ?? []
   );
-  const targetIsMain = $derived(target?.id === 'main');
   /// Off: every variant. On: the ones it can switch to.
   const choices = $derived(
     (beefy?.variants ?? []).filter((v) => !beefy?.on || v.id !== beefy.variant)
@@ -237,7 +236,7 @@
     if (b.on !== (exclusive === 'llm')) {
       out.push(
         b.on
-          ? `the flag says ON but the GPU gate is not locked (exclusive: ${exclusive ?? 'none'}) — other services can admit on top of the 27B`
+          ? `the flag says ON but the GPU gate is not locked (exclusive: ${exclusive ?? 'none'}) — other services can admit on top of the big model`
           : `the flag says OFF but the GPU gate is still locked for ${exclusive} — nothing else can run`
       );
     }
@@ -333,8 +332,6 @@
               <strong>Still running beside it:</strong>
               {beefyAllow.map(label).join(', ')}. They share the VRAM it leaves free, so they can
               unload each other and take turns.
-              {#if current?.id === 'main' && beefyAllow.includes('tts')}Only <em>streaming</em> TTS works
-                — buffered TTS is refused while Beefy is on.{/if}
             </li>
           {/if}
           <li>
@@ -463,12 +460,7 @@
   <Modal title="Hand the box to the big LLM?" width="620px" onClose={() => (confirmOpen = false)}>
     <div class="confirm">
       <p class="lead">
-        {#if targetIsMain}
-          Qwen3.8-27B loads across <strong>both cards</strong> (ExLlamaV3, tensor parallel), taking
-          <strong>~21 GB of the box's 28.6 GB</strong>.
-        {:else}
-          {target?.label} loads on one card and leaves the other to everything that fits there.
-        {/if}
+        {target?.label} loads in place of gemma and holds its reserved VRAM until it is turned off.
         {#if beefy?.on}The current model is unloaded first, which ends its running requests.{/if}
         While it is on, the GPU gate refuses every
         {beefyAllow.length > 0 ? 'service not listed under “What keeps running”' : 'other service'}.
@@ -484,8 +476,6 @@
         <p class="note">
           These share the VRAM it leaves free, so they can't all be loaded at once and will unload
           each other to take turns.
-          {#if targetIsMain && beefyAllow.includes('tts')}TTS works <em>streaming</em> only; buffered
-            TTS is refused while Beefy is on.{/if}
         </p>
       {/if}
 
@@ -507,18 +497,11 @@
           <strong>Audio input is lost.</strong> Gemma's mmproj is unified vision+audio; this one's is
           vision-only. Images still work in chat and the agent.
         </li>
-        {#if targetIsMain}
-          <li>
-            <strong>A cold long prompt is slow.</strong> The first turn of a ~195k-token context takes
-            about ten minutes to prefill, and decode falls from ~85 t/s on short turns to ~31 t/s at that
-            depth.
-          </li>
-        {/if}
       </ul>
       <p class="note">
-        You gain {targetIsMain ? 'ctx 200,704' : 'a longer context'} (gemma: 73,728), prefix reuse — later
-        turns of the same conversation answer in seconds rather than re-reading the whole window — and
-        vision that still works.
+        You gain a longer context (gemma: 73,728), prefix reuse — later turns of the same
+        conversation answer in seconds rather than re-reading the whole window — and vision that
+        still works.
       </p>
 
       <h4>The queue</h4>

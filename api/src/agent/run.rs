@@ -458,7 +458,7 @@ async fn replay(state: &AppState, m: &store::MessageRow, inline: bool) -> Value 
     // 🔴 Same drop-and-continue rule as the raw chat route, for the same reason and through the
     // same helper: with Beefy mode on the LLM's mmproj is vision-only, and a stored turn that
     // carried a voice note must still REPLAY — a session recorded on gemma would otherwise become
-    // unusable the moment the 27B is loaded. The warning is discarded here rather than surfaced:
+    // unusable the moment the big model is loaded. The warning is discarded here rather than surfaced:
     // this is a replay of history, not a new send, and re-warning about the same attachment on
     // every round of every turn would bury the one that matters. `agent_chat`'s send path is where
     // the user is told, via `/health`'s `llama_audio_input`.

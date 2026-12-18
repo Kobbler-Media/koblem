@@ -7,10 +7,9 @@
 //! prompts". Quality wins over latency here: each call is one render's document, and a bad one costs
 //! a GPU render to discover.
 //!
-//! **Effort follows the model, not the call site.** Beefy (Qwen3.8-27B on exl3) runs at `xhigh`,
-//! the owner's standing choice; the resident 12B runs at its template's default. Beefy's template
-//! already defaults to `xhigh` (`template_vars_default`), but it is sent explicitly so a template
-//! swap cannot quietly drop it. The 12B gets no effort key at all.
+//! **Effort follows the model, not the call site.** Beefy runs at `xhigh`, the owner's
+//! standing choice; the resident 12B runs at its template's default. It is sent explicitly because
+//! a template's own default differs per model (`high` on Qwen4). The 12B gets no effort key at all.
 //!
 //! ⚠️ **The budget is the other half and it is not optional.** At `xhigh` one reply measured ~11k
 //! reasoning tokens, and a `max_tokens` sized for the answer alone returns NOTHING once the

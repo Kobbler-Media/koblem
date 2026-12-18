@@ -1,6 +1,6 @@
 <script lang="ts">
   /*
-   * "The box is handed to the 27B" on every page.
+   * "The box is handed to the big model" on every page.
    *
    * 🔴 ZERO new network traffic. It reads `box_locked` off the queue snapshot,
    * which `QueueIndicator` already holds open for the whole session — so this is

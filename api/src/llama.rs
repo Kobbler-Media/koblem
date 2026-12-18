@@ -26,13 +26,13 @@ pub struct LlamaClient {
     gate: Arc<Semaphore>,
     gpu: GpuLock,
     /// 🔴 True when the server behind `base_url` is a Beefy one, whose placement
-    /// koblem must not choose: the 27B spans BOTH cards (`-sm tensor -ts 37,63`),
-    /// the alternate is pinned by its container. Suppresses the `X-Worker-Gpu`
+    /// koblem must not choose: its container pins it to a card, or splits it
+    /// across both. Suppresses the `X-Worker-Gpu`
     /// header.
     ///
     /// That header reaches `worker_isolation::resolve_target_gpu`, which feeds
     /// `ensure_loaded(target)` and re-execs the worker child with a SINGLE-card
-    /// `CUDA_VISIBLE_DEVICES`. 16.7 GiB of weights do not fit on one card, and
+    /// `CUDA_VISIBLE_DEVICES`. A split model's weights do not fit on one card, and
     /// `llama_params_fit` is unimplemented for SPLIT_MODE_TENSOR (it aborts
     /// rather than shrinking), so the child fails its health poll and every
     /// request 503s. Owned by `beefy.rs`; moves with the URL.
@@ -129,7 +129,7 @@ impl LlamaClient {
     /// the URL, so "both cards" and "the beefy server" are the same bit today.
     ///
     /// - normal (gemma-4-12b): unified vision **+ audio** mmproj → `true`
-    /// - Beefy (Qwen3.8-27B): `clip.has_audio_encoder = false`, VISION ONLY →
+    /// - Beefy (Qwen4-35B-A3B): no audio encoder, VISION ONLY →
     ///   `false`. Images still work.
     ///
     /// 🔴 If a third llama-server ever joins that is multi-card AND audio-capable
@@ -166,11 +166,11 @@ impl LlamaClient {
             .await
             .expect("semaphore closed");
 
-        // 🔴 Beefy mode: this process believes the box is handed to the 27B —
+        // 🔴 Beefy mode: this process believes the box is handed to the big model —
         // `multi_gpu` moves with the URL and is owned by `beefy.rs` (enter/exit/
-        // apply_at_boot) — but the 27B may not be resident. A beefy container
+        // apply_at_boot) — but the big model may not be resident. A beefy container
         // restart (a runtime update) resets the supervisor to `loaded:false` while
-        // every persisted half of the mode survives, and exl3 does NOT lazy-load
+        // every persisted half of the mode survives, and it need not lazy-load
         // on a bare inference POST. Without this, the first chat after every beefy
         // update dies with 503 `model_not_loaded` and the mode reads stuck.
         //
@@ -666,12 +666,12 @@ impl LlamaClient {
     /// The context length llama-server is actually running, from `/props`.
     ///
     /// 🔴 Needed because koblem's `CONTEXT_SIZE` env describes neither model once
-    /// Beefy can swap them (gemma 73728, Qwen3.8 131072), and `/v1/models` must
+    /// Beefy can swap them (gemma 73728, Qwen4 262144), and `/v1/models` must
     /// not advertise a number the server will reject.
     ///
     /// Like `model_name`, this rides `proxy_get_no_drain` on the worker-isolation
     /// parent, so it NEVER spawns the child — and returns `None` while the child
-    /// is unloaded rather than loading 25 GiB to answer a metadata question.
+    /// is unloaded rather than loading the weights to answer a metadata question.
     pub async fn context_length(&self) -> Option<u32> {
         let resp = self
             .http

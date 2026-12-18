@@ -1,14 +1,14 @@
-//! Beefy LLM mode: hand the whole box to Qwen3.8-27B.
+//! Beefy LLM mode: hand the box to a larger LLM (`BEEFY_*`).
 //!
-//! Or to the ALTERNATE model (`BEEFY_ALT_*`, [`BeefyVariant`]): the same mode, the
+//! Or to an ALTERNATE model (`BEEFY_ALT_*`, [`BeefyVariant`]): the same mode, the
 //! same endpoint and keys, another supervisor. Only one is ever resident: the
 //! one koblem's LLM URL points at. [`ensure_loaded_url`] refuses to load any other
-//! and unloads the others first. An alternate that lives on one card reserves the
-//! other as `0`, so every service that fits there keeps running beside it.
+//! and unloads the others first.
 //!
-//! Swaps the resident gemma-4-12b for a 27B model split across BOTH cards
-//! (`-sm tensor -ts 37,63`, ~25 GiB of the box's 28.6 GiB). While it is on,
-//! essentially no other GPU work can run.
+//! Swaps out the resident gemma-4-12b. What can still run beside the big model is
+//! its reservation's business: a model that lives on one card reserves the other as
+//! `0`, so every service that fits there keeps running; one split across both cards
+//! leaves room for almost nothing.
 //!
 //! ## Why this shape
 //!
@@ -23,7 +23,7 @@
 //! exactly one `card_uuid`, so a both-cards reservation cannot be written into
 //! the ledger at all. Instead `GpuLock::set_exclusive_with` refuses admission to
 //! every service outside `BEEFY_ALLOW`, and budgets the ones inside it against a
-//! STATIC per-card reservation (`BEEFY_RESERVE_MB`, the 27B's measured peak) that
+//! STATIC per-card reservation (`BEEFY_RESERVE_MB`, the model's measured peak) that
 //! stands in for the LLM's ledger row. Static on purpose: the live measured-free
 //! clamp is blind between the load and the first deep prefill, when the model has
 //! claimed only part of what it will hold — the window the 2026-09-03 breeze
@@ -40,11 +40,10 @@
 //! ## The restart bridge
 //!
 //! The mode's persisted halves (flag, URL, gate lock) survive a beefy container
-//! restart — a runtime update — but the 21.7 GiB does not: the supervisor comes
-//! back honest at `loaded:false`, and exl3 does NOT lazy-load on a bare inference
-//! POST (`LAZY_SPAWN` is off by design, so a stray client can never pull 21.7 GiB
-//! through the 127.0.0.1-published port). Without a bridge, every beefy update
-//! left the mode `on: true, loaded: false` with every request 503ing until an
+//! restart — a runtime update — but the weights do not: the supervisor comes
+//! back honest at `loaded:false`, and need not lazy-load on a bare inference
+//! POST (so a stray client can never pull the weights in). Without a bridge,
+//! every beefy update left the mode `on: true, loaded: false` with every request 503ing until an
 //! operator noticed.
 //!
 //! The bridge is [`ensure_loaded`]: one local `/health` GET per request, and a
@@ -100,7 +99,7 @@ pub enum BeefyError {
     /// One or more services could not prove they released their VRAM. Nothing
     /// was flipped; their reservations are retained.
     EvictFailed(Vec<String>),
-    /// The 27B did not come up. Already rolled back.
+    /// The big model did not come up. Already rolled back.
     LoadFailed(String),
     Db(String),
 }
@@ -152,7 +151,7 @@ pub struct BeefyStatus {
     pub loaded: bool,
     /// `gpu.exclusive()`, as a wire string.
     pub exclusive_for: Option<String>,
-    /// Kinds still admitted beside the 27B (`BEEFY_ALLOW`), as the gate holds them
+    /// Kinds still admitted beside the big model (`BEEFY_ALLOW`), as the gate holds them
     /// right now — empty when off, or when the box is locked whole.
     pub allow: Vec<String>,
     /// `BEEFY_ALLOW` as configured — what `allow` WILL be once the mode is on.
@@ -162,9 +161,9 @@ pub struct BeefyStatus {
     pub multi_gpu: bool,
     pub live_jobs: usize,
     /// The model id llama-server reports at the CURRENT url, leaf-only
-    /// (`Qwen3.8-27B-UD-Q4_K_XL`). `None` when the server is unreachable.
+    /// (`Qwen4-35B-A3B`). `None` when the server is unreachable.
     /// 🔴 Off `/v1/models`, which the worker-isolation parent answers itself
-    /// without spawning a child — so reading it does NOT load 25 GiB of weights,
+    /// without spawning a child — so reading it does NOT load the weights,
     /// and it is NOT evidence the weights are resident. `loaded` is.
     pub model: Option<String>,
     /// RFC3339 wall clock of when the mode was entered, if it is on. The UI
@@ -405,11 +404,11 @@ async fn release_others(keep: &str) -> Result<(), BeefyError> {
 }
 
 /// The URL an external client (pi, via `routes/beefy_proxy.rs`) should be piped
-/// to — `None` unless the box is actually held for the 27B.
+/// to — `None` unless the box is actually held for the big model.
 ///
 /// 🔴 BOTH halves: the persisted flag AND the gate's lock. A flag that survived a
 /// half-finished `exit` is not a held box, and piping a request there would load
-/// 21.7 GiB onto cards the scheduler thinks are free.
+/// the weights onto cards the scheduler thinks are free.
 pub async fn serving_url(state: &AppState) -> Option<String> {
     let url = state.llama.base_url();
     let is_variant = state.config.beefy.iter().any(|v| v.url == url);
@@ -428,7 +427,7 @@ static LOAD_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
 /// `still_current` says koblem is still pointed there once the load lock is ours.
 ///
 /// The restart bridge: the persisted halves of the mode (flag, URL, gate) survive
-/// a beefy container restart, but the 21.7 GiB does not — the supervisor comes
+/// a beefy container restart, but the weights do not — the supervisor comes
 /// back honest at `loaded:false`, and until someone calls `/v1/admin/load` every
 /// inference is a 503. This is that someone: re-check, load, prove.
 ///
@@ -473,7 +472,7 @@ pub async fn ensure_loaded_url(
     Ok(())
 }
 
-/// [`ensure_loaded_url`], gated on the box actually being held for the 27B.
+/// [`ensure_loaded_url`], gated on the box actually being held for the big model.
 /// `None` from [`serving_url`] means "not Beefy traffic" — nothing to do, no
 /// error: an accidental load is exactly what the supervisor's off-by-default
 /// `LAZY_SPAWN` exists to prevent.
@@ -637,8 +636,8 @@ pub async fn enter(
     //    eviction just freed. The allow-list's co-tenants are evicted below like
     //    everything else and re-admit against the reservation afterwards — except
     //    a standing one (the text embedder), which stays put when the reservation
-    //    leaves its card room: it would only reload beside the 27B, and reloading
-    //    after the 27B has claimed the card is the order that can OOM.
+    //    leaves its card room: it would only reload beside the big model, and reloading
+    //    after the big model has claimed the card is the order that can OOM.
     hold_box(&state.gpu, target);
     // Undo the hold: back to the outgoing model's, or to an open box.
     let unhold = || match outgoing {
@@ -748,8 +747,7 @@ async fn flip_and_load(state: &AppState, target: &BeefyVariant) -> Result<(), Be
     state.llama.set_multi_gpu(true);
     state.llama.set_base_url(Some(url.to_string()));
     release_others(url).await?;
-    // Measured 7 s for the 27B, 16 s for the alternate; the worker's internal
-    // health ceiling is 120 s.
+    // Measured 10-20 s; the worker's internal health ceiling is 120 s.
     let ok = admin_post(url, "/v1/admin/load", Duration::from_secs(300)).await;
     if !ok || !is_loaded(url).await {
         return Err(BeefyError::LoadFailed(
@@ -837,10 +835,9 @@ pub async fn exit(state: &AppState, _force: bool) -> Result<BeefyStatus, BeefyEr
 /// 🔴 Deliberately does NOT block on the weights. A boot that blocks on a GPU load
 /// is wrong (the container may be down, and the worker's health poll runs to 120 s).
 /// What changed since this comment was first written: "the lazy path covers it" was
-/// only true of the llama.cpp runtime — exl3's supervisor answers a bare inference
-/// POST with 503 `model_not_loaded` (its `LAZY_SPAWN` is off by design, so a stray
-/// client can never pull 21.7 GiB). A restarted beefy container therefore left the
-/// mode `on: true, loaded: false` with nothing to close the gap.
+/// only true of the llama.cpp runtime — another supervisor may answer a bare inference
+/// POST with 503 `model_not_loaded` (so a stray client can never pull the weights
+/// in). A restarted beefy container therefore left the mode `on: true, loaded: false` with nothing to close the gap.
 ///
 /// So a standing watcher ([`watch_weights`], spawned in `main.rs`) keeps the
 /// weights resident for the life of the process, and every request path
@@ -871,7 +868,7 @@ pub async fn apply_at_boot(
 }
 
 /// How often [`watch_weights`] re-checks residency while the box is held for
-/// the 27B: one local /health GET per pass, and a load only ever happens when
+/// the big model: one local /health GET per pass, and a load only ever happens when
 /// the weights are actually gone (a beefy container restart).
 const WEIGHTS_WATCH_INTERVAL: Duration = Duration::from_secs(30);
 /// Failure backoff cap. A down beefy container is retried until
@@ -880,7 +877,7 @@ const WEIGHTS_WATCH_INTERVAL: Duration = Duration::from_secs(30);
 const WEIGHTS_WATCH_BACKOFF_MAX: Duration = Duration::from_secs(300);
 
 /// The standing half of the restart bridge: for the life of the process, while
-/// the box is held for the 27B and the persisted mode is on, keep the weights
+/// the box is held for the big model and the persisted mode is on, keep the weights
 /// resident. This is what makes a beefy container restart (a runtime update)
 /// self-heal in the background within one interval, so the next real request
 /// does not pay the ~40 s load inline; the request path (`llama.rs`,
@@ -891,7 +888,7 @@ const WEIGHTS_WATCH_BACKOFF_MAX: Duration = Duration::from_secs(300);
 ///
 /// Gated on BOTH halves, exactly like [`serving_url`]: a held gate with the
 /// flag off (a half-finished `exit` that crashed before its last write) is a
-/// state whose intent is unknown, and spending 21.7 GiB on a guess is exactly
+/// state whose intent is unknown, and loading weights on a guess is exactly
 /// what `LAZY_SPAWN` exists to prevent. `exit` releases the gate BEFORE it
 /// clears the flag, and `enter` loads the weights BEFORE it sets the flag, so
 /// the watcher can never race a mode flip.
@@ -920,7 +917,7 @@ pub async fn watch_weights(
 
 /// The two halves [`serving_url`] checks, without an `AppState`. The gate is
 /// checked first so the DB read only happens while the box is actually held
-/// for the 27B.
+/// for the big model.
 async fn held_and_on(db: &PgPool, gpu: &GpuLock) -> bool {
     gpu.exclusive() == Some(ServiceKind::Llm) && get_bool(db, MODE_KEY).await
 }
@@ -941,7 +938,7 @@ mod tests {
     use super::{BeefyError, allowed_beside, ensure_loaded_url, hold_box, spared};
     use crate::config::BeefyVariant;
 
-    /// A fake exl3 supervisor: `/health` reports `loaded` only after
+    /// A fake beefy supervisor: `/health` reports `loaded` only after
     /// `/v1/admin/load` has completed, and the counter proves how many load
     /// POSTs actually went out.
     async fn fake_supervisor() -> (String, Arc<AtomicUsize>, Arc<AtomicBool>) {

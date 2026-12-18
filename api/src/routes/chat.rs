@@ -208,7 +208,7 @@ pub(crate) fn audio_input_supported(state: &AppState) -> bool {
 pub(crate) fn audio_dropped_warning(n: usize) -> String {
     format!(
         "{n} audio attachment{} dropped: the loaded model has no audio encoder (Beefy LLM mode \
-         runs Qwen3.8, whose mmproj is vision-only). The message was sent without it; images are \
+         is vision-only). The message was sent without it; images are \
          unaffected. Turn Beefy off on the GPU Services page to get audio back.",
         if n == 1 { "" } else { "s" }
     )

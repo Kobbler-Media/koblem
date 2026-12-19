@@ -2,7 +2,7 @@
 name = "kob"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 description = "CLI for koblem — call image/rmbg/tts/stt/music/video/chat endpoints from scripts"
 license = "AGPL-3.0-only"
 

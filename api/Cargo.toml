@@ -2,7 +2,7 @@
 name = "koblem"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 description = "Local LLM service for Kobbler — wraps llama-server with domain-specific endpoints"
 license = "AGPL-3.0-only"
 

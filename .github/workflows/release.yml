@@ -50,7 +50,7 @@ jobs:
       # `make docker-push-koblem` refreshes the koblibs entries in Cargo.lock first.
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.99"
+          toolchain: "1.100"
       - name: docker login
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: build + push :sha-<short>-${{ matrix.arch }}

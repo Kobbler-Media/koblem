@@ -332,6 +332,7 @@ mod tests {
 
     fn ep(num: &str, season: &str, title: Option<&str>, air_date: Option<&str>) -> EpisodeRef {
         EpisodeRef {
+            runtime_minutes: None,
             absolute: None,
             season: season.to_string(),
             episode: num.to_string(),
@@ -345,6 +346,7 @@ mod tests {
 
     fn ep_sorted(num: &str, season: &str, sort_order: i32) -> EpisodeRef {
         EpisodeRef {
+            runtime_minutes: None,
             absolute: None,
             season: season.to_string(),
             episode: num.to_string(),

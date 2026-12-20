@@ -938,7 +938,10 @@ async fn main() {
     }
 
     info!("koblem listening on {}", state.config.bind_address);
-    axum::serve(listener, app).await.expect("server error");
+    // A bare Router is rebuilt for every connection, and nginx opens one per request.
+    axum::serve(listener, app.into_make_service())
+        .await
+        .expect("server error");
 }
 
 /// Build the TTS-service registry from the configured engine URL. The

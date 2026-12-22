@@ -111,7 +111,7 @@
     songgen: 'Music: SongGen (LeVo2)',
     ltx: 'Video (LTX-2.5)',
     minimax_h3: 'Video + audio (MiniMax-H3)',
-    spar3d: '3D (SPAR3D + RigAnything)',
+    flito: '3D (flito)',
     pixal3d: '3D (Pixal3D / longcat-rig)'
   };
   function label(name: string): string {

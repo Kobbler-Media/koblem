@@ -64,7 +64,7 @@ Expect real work here.
 |---|---|
 | `LTX25_SERVICE_URL`, `MUSIC3_SERVICE_URL`, `UPSCALE_SERVICE_URL` | An HTTP shim in front of [ComfyUI](https://github.com/comfyanonymous/ComfyUI). The shim is not published. |
 | `MINIMAX_H3_SERVICE_URL` | MiniMax H3 through [Wan2GP](https://github.com/deepbeepmeep/Wan2GP) |
-| `SPAR3D_SERVICE_URL` | [SPAR3D](https://github.com/Stability-AI/stable-point-aware-3d) plus [RigAnything](https://github.com/Isabella98Liu/RigAnything) behind an HTTP worker. The worker is not published. |
+| `FLITO_SERVICE_URL` | A native port of Apple's FLiTo plus [RigAnything](https://github.com/Isabella98Liu/RigAnything) behind an HTTP server. Not published. |
 | `BEEFY_LLM_SERVICE_URL`, `BEEFY_ALT_LLM_SERVICE_URL`, `DIRECTOR_LLM_SERVICE_URL` | Any OpenAI-compatible chat endpoint, for example a second llama-server |
 
 Whatever you run, register your GPUs and assign each engine a card on the **GPU

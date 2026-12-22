@@ -3,30 +3,30 @@
    * The 3D page. Two engines that solve the same problem and share no implementation, so they are
    * two tabs rather than one merged form:
    *
-   *   SPAR3D   one synchronous call, tens of seconds, a textured rigged GLB. Props and game assets.
+   *   flito    one synchronous call, a few seconds, a textured rigged GLB. Props and game assets.
    *   Pixal3D  longcat-rig: a ~450 s character pipeline, an LOD ladder on one skeleton, and a ~12 s
    *            prompt→animation loop on the far side.
    *
-   * ⚠️ They are also separate GPU budget lines and separate settings. SPAR3D reserves 2.6 GB;
+   * ⚠️ They are also separate GPU budget lines and separate settings. flito reserves 0.7 GiB;
    * Pixal3D refuses to start below 11 GB free and is pinned to the 3060. One being down says
    * nothing about the other, which is why each tab reports its own engine health.
    *
    * `?tab=pixal3d` deep-links the second tab.
    */
   import { onMount } from 'svelte';
-  import Spar3dPanel from '#lib/components/three_d/Spar3dPanel.svelte';
+  import FlitoPanel from '#lib/components/three_d/FlitoPanel.svelte';
   import Pixal3dPanel from '#lib/components/three_d/Pixal3dPanel.svelte';
 
-  type Tab = 'spar3d' | 'pixal3d';
+  type Tab = 'flito' | 'pixal3d';
 
   let tab = $state<Tab>('pixal3d');
   /** Mounted lazily and then kept mounted: both panels hold real state (a WebGL context and a
    *  poll loop here, an in-flight upload there) that must survive a tab switch. */
-  let visited = $state<Record<Tab, boolean>>({ spar3d: false, pixal3d: true });
+  let visited = $state<Record<Tab, boolean>>({ flito: false, pixal3d: true });
 
   onMount(() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
-    if (requested === 'spar3d' || requested === 'pixal3d') select(requested);
+    if (requested === 'flito' || requested === 'pixal3d') select(requested);
   });
 
   function select(next: Tab) {
@@ -45,8 +45,8 @@
     <button class={['tab', { on: tab === 'pixal3d' }]} onclick={() => select('pixal3d')}>
       Pixal3D
     </button>
-    <button class={['tab', { on: tab === 'spar3d' }]} onclick={() => select('spar3d')}>
-      SPAR3D
+    <button class={['tab', { on: tab === 'flito' }]} onclick={() => select('flito')}>
+      flito
     </button>
   </div>
 
@@ -55,8 +55,8 @@
   {#if visited.pixal3d}
     <div hidden={tab !== 'pixal3d'}><Pixal3dPanel /></div>
   {/if}
-  {#if visited.spar3d}
-    <div hidden={tab !== 'spar3d'}><Spar3dPanel /></div>
+  {#if visited.flito}
+    <div hidden={tab !== 'flito'}><FlitoPanel /></div>
   {/if}
 </div>
 

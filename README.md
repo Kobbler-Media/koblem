@@ -179,7 +179,7 @@ you get things running, then re-measure your own engines (`nvidia-smi` during a
 worst-case job) before tightening them. Some are deliberately large so two
 heavy engines never share a card.
 
-Two engines (`spar3d` and `pixal3d`) are pinned to a single card by their own
+Two engines (`flito` and `pixal3d`) are pinned to a single card by their own
 deployment. Give each of them a `candidate_gpus` naming exactly the card its
 service is pinned to, or its reservations will describe a card the render cannot
 reach.

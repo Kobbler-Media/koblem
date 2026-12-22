@@ -1,7 +1,7 @@
 //! Typed client for **Pixal3D** — the `longcat-rig` `avatar_server` on :8102.
 //!
 //! Photo → a rigged LOD ladder → prompted animation, as three separately re-runnable stages behind
-//! one process. Overlaps `spar3d` in purpose and shares nothing with it in implementation, which is
+//! one process. Overlaps `flito` in purpose and shares nothing with it in implementation, which is
 //! why it is its own client, its own budget line and its own tab.
 //!
 //! # The shape that decides everything above this file
@@ -149,7 +149,7 @@ impl Health {
     }
 
     /// The cards this service can run on, preferring the set a relocating supervisor publishes and
-    /// falling back to the single default it replaced. Mirrors `spar3d::Health::supported_gpus`.
+    /// falling back to the single default it replaced.
     pub fn supported_gpus(&self) -> Vec<&str> {
         if self.gpus.is_empty() {
             self.gpu_uuid.as_deref().into_iter().collect()

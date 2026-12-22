@@ -72,7 +72,7 @@ async fn engine_live(state: &AppState, kind: ServiceKind) -> bool {
         ServiceKind::Sa3 => state.sa3.is_configured(),
         ServiceKind::Songgen => state.songgen.is_configured(),
         ServiceKind::Matting => state.matting.is_configured(),
-        ServiceKind::Spar3d => state.spar3d.is_configured(),
+        ServiceKind::Flito => state.flito.is_configured(),
         ServiceKind::Pixal3d => state.pixal3d.is_configured(),
         // TTS/STT/Vision clients carry their URL in the gate's service table
         // rather than an is_configured() flag; the health probe is the whole
@@ -97,15 +97,15 @@ async fn healthy(state: &AppState, kind: ServiceKind) -> bool {
         ServiceKind::Sa3 => state.sa3.healthy().await,
         ServiceKind::Songgen => state.songgen.healthy().await,
         ServiceKind::Matting => state.matting.health().await.is_ok(),
-        // The supervisor answers /v1/health without initialising CUDA, so this costs nothing
+        // The service answers /v1/health without initialising CUDA, so this costs nothing
         // and is honest about whether a render could actually start.
-        ServiceKind::Spar3d => state
-            .spar3d
+        ServiceKind::Flito => state
+            .flito
             .health()
             .await
             .map(|h| h.status == "ok")
             .unwrap_or(false),
-        // Same property as spar3d's: longcat-rig answers /health without initialising CUDA and
+        // Same property as flito's: longcat-rig answers /health without initialising CUDA and
         // while its weights are unloaded, so this is honest about whether a rig could start.
         ServiceKind::Pixal3d => state.pixal3d.healthy().await,
         ServiceKind::Vision => state.vision.health().await.unwrap_or(false),

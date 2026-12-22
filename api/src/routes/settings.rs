@@ -260,12 +260,12 @@ async fn update_settings(
                     .filter(|s| !s.is_empty());
                 state.matting.set_base_url(url);
             }
-            "spar3d_service_url" => {
+            "flito_service_url" => {
                 let url = value
                     .as_str()
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
-                state.spar3d.set_base_url(url);
+                state.flito.set_base_url(url);
             }
             "pixal3d_server_url" => {
                 // Nothing to re-register on the gate: `pixal3d` is an acquire-only budget line
@@ -342,7 +342,7 @@ async fn resolve_service_url(state: &AppState, key: &str) -> Option<String> {
         "upscale_server_url" => state.config.upscale_url.clone(),
         "minimax_h3_server_url" => state.config.minimax_h3_url.clone(),
         "matting_service_url" => state.config.matting_url.clone(),
-        "spar3d_service_url" => state.config.spar3d_url.clone(),
+        "flito_service_url" => state.config.flito_url.clone(),
         "pixal3d_server_url" => state.config.pixal3d_url.clone(),
         "depth_service_url" => state.config.depth_url.clone(),
         "llama_server_url" => Some(state.config.llama_server_url.clone()),
@@ -401,7 +401,7 @@ async fn test_library_provider(
 struct TestGpuServiceRequest {
     /// "llm" | "vision" | "text_embed" | "tts" | "stt" | "music" | "sa3"
     /// | "music3" | "upscale" | "songgen" | "flux2" | "krea2" | "ltx"
-    /// | "minimax_h3" | "matting" | "spar3d" | "depth"
+    /// | "minimax_h3" | "matting" | "flito" | "depth"
     ///
     /// `"ltx"` is the request-side key the web settings page has always sent; it now resolves to
     /// `ltx25_server_url`, LTX-2.5 being the only LTX engine.
@@ -446,7 +446,7 @@ async fn test_gpu_service(
         "ltx" => "ltx25_server_url",
         "minimax_h3" => "minimax_h3_server_url",
         "matting" => "matting_service_url",
-        "spar3d" => "spar3d_service_url",
+        "flito" => "flito_service_url",
         // longcat-rig answers `/health` (which the probe below appends) without initialising CUDA
         // and while its weights are unloaded, so this is a real liveness check.
         "pixal3d" => "pixal3d_server_url",
@@ -456,7 +456,7 @@ async fn test_gpu_service(
             return Json(TestGpuServiceResponse {
                 success: false,
                 message:
-                    "unknown service (expected llm/vision/text_embed/tts/stt/music/sa3/music3/upscale/songgen/flux2/krea2/ltx/minimax_h3/matting/spar3d/pixal3d/depth)"
+                    "unknown service (expected llm/vision/text_embed/tts/stt/music/sa3/music3/upscale/songgen/flux2/krea2/ltx/minimax_h3/matting/flito/pixal3d/depth)"
                         .to_string(),
                 model: None,
             })

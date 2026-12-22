@@ -1,11 +1,10 @@
 <script lang="ts">
   /*
-   * 3D → SPAR3D. The original image-to-rig path: one synchronous call, tens of seconds, a textured
-   * and rigged GLB out.
+   * 3D → flito. One synchronous call, a few seconds, a textured and optionally rigged GLB out.
    *
    * ⚠️ It overlaps Pixal3D in purpose and shares NOTHING with it in implementation — different
-   * service, different budget line, different appetite (2.6 GB against a rig that refuses to start
-   * below 11). Neither replaces the other: this one is fast, synchronous and aimed at props and
+   * service, different budget line, different appetite (0.7 GiB against a rig that refuses to
+   * start below 11). Neither replaces the other: this one is fast, synchronous and aimed at props and
    * game assets; Pixal3D is a ~450 s character pipeline with an animation loop on the far side.
    *
    * The viewer is `RigWorkbench`, the same editor Pixal3D uses. The two engines are unrelated but
@@ -66,13 +65,11 @@
    *  below can say plainly that they are not one of them. */
   let repairsSaved = $state(0);
   let removeBackground = $state(true);
+  let addSkeleton = $state(true);
   // Whole-GLB LODs are directly usable by Bevy's normal glTF loader. Keep
   // them on for a game bundle; callers can opt out when latency matters.
   let generateLods = $state(true);
-  // Adaptive source-camera projection preserves the visible character artwork
-  // while depth-gating it against the reconstructed mesh.
   let textureMode = $state<RigTextureMode>('project_front');
-  let sourceTextureResolution = $state<512 | 1024>(1024);
   let useSeed = $state(false);
   let seed = $state(777);
 
@@ -90,10 +87,7 @@
       .catch(() => {
         props = {
           configured: false,
-          healthy: false,
-          supports_project_front: false,
-          supports_two_sided_mirror: false,
-          source_texture_resolutions: []
+          healthy: false
         };
       });
   });
@@ -118,7 +112,7 @@
       const result = await imageToRig(file, {
         remove_background: removeBackground,
         texture_mode: textureMode,
-        source_texture_resolution: sourceTextureResolution,
+        rig: addSkeleton,
         generate_lods: generateLods,
         seed: useSeed ? seed : undefined
       });
@@ -135,10 +129,9 @@
   }
 </script>
 
-<div class="spar3d">
+<div class="flito">
   <p class="muted panel-status">
-    SPAR3D + RigAnything · a self-contained textured, rigged GLB for Paperworld or another glTF
-    runtime ·
+    flito · a self-contained textured, rigged GLB for Paperworld or another glTF runtime ·
     {#if props}
       {#if props.healthy}<span class="ok">engine up</span>{:else}<span class="down">
           engine offline
@@ -148,8 +141,7 @@
 
   {#if props && (!props.configured || !props.healthy)}
     <div class="error">
-      SPAR3D + RigAnything is not available. Configure <code>spar3d_service_url</code> in Settings, then
-      test it there.
+      flito is not available. Configure <code>flito_service_url</code> in Settings, then test it there.
     </div>
   {/if}
   {#if error}<div class="error">{error}</div>{/if}
@@ -173,10 +165,12 @@
       {/if}
       <div class="toggles">
         <label class="toggle">
-          <input type="checkbox" bind:checked={removeBackground} /> Remove background with RMBG-2.0
+          <input type="checkbox" bind:checked={removeBackground} /> Remove background
         </label>
       </div>
-      <p class="hint">Recommended — the matte is what keeps the background out of the mesh.</p>
+      <p class="hint">
+        Untick to keep the transparency an image already has. A photo without any is always cut out.
+      </p>
     </section>
 
     <section class="card">
@@ -189,16 +183,6 @@
               Project source onto front — recommended for characters
             </option>
             <option value="generated">Generated material only</option>
-            <option value="two_sided_mirror">
-              Two-sided mirror — explicitly symmetric props only
-            </option>
-          </select>
-        </label>
-        <label>
-          Source detail
-          <select bind:value={sourceTextureResolution}>
-            <option value={1024}>1024 px (recommended)</option>
-            <option value={512}>512 px</option>
           </select>
         </label>
         {#if useSeed}
@@ -207,14 +191,8 @@
       </div>
       {#if textureMode === 'project_front'}
         <p class="hint">
-          Adaptive depth-safe projection keeps the source image sharp on the visible front. Small
-          gaps or a little conservative overdraw near occlusion boundaries are expected.
-        </p>
-      {/if}
-      {#if textureMode === 'two_sided_mirror'}
-        <p class="warn">
-          Use only for intentionally symmetric, side-on props. It mirrors text, faces, and
-          asymmetric markings.
+          The source image stays sharp on the visible front; the back and sides are colour-matched
+          to it.
         </p>
       {/if}
       <div class="toggles">
@@ -225,6 +203,9 @@
     <section class="card">
       <h3>Game bundle</h3>
       <div class="toggles">
+        <label class="toggle">
+          <input type="checkbox" bind:checked={addSkeleton} /> Add a skeleton
+        </label>
         <label class="toggle">
           <input type="checkbox" bind:checked={generateLods} /> Generate LOD1 + LOD2 sidecar GLBs
         </label>
@@ -238,12 +219,12 @@
 
   <div class="actions">
     <button class="btn-primary" disabled={running || !props?.healthy} onclick={submit}>
-      {running ? 'Building rig…' : 'Generate GLB'}
+      {running ? 'Building model…' : 'Generate GLB'}
     </button>
     <span class="muted">
       {running
-        ? 'This normally takes tens of seconds; keep this page open until the GLB is saved.'
-        : 'The rig is built server-side, but this page has to stay open to receive it.'}
+        ? 'This normally takes under ten seconds; keep this page open until the GLB is saved.'
+        : 'The model is built server-side, but this page has to stay open to receive it.'}
     </span>
   </div>
 
@@ -252,12 +233,14 @@
       <h3>Game asset ready</h3>
       <p class="hint">
         Drag to orbit; pick a mode in the canvas to repair the asset — delete a stray shell, prune a
-        skin-weight leak, name an anonymous joint, grade the texture. The blue skeleton is what
-        RigAnything detected. This GLB carries <strong>no animation clips</strong>: nothing moves
-        until a runtime drives it, and every repair tool here depends on it staying at rest.
+        skin-weight leak, name an anonymous joint, grade the texture. The blue skeleton, if you
+        asked for one, is what the engine detected. This GLB carries <strong
+          >no animation clips</strong
+        >: nothing moves until a runtime drives it, and every repair tool here depends on it staying
+        at rest.
       </p>
       <!-- No `onSave`, so the workbench downloads the patched GLB itself — right for a service that
-           stores nothing. `characterId`, `tiers` and `baseTier` all stay empty: SPAR3D has no tier
+           stores nothing. `characterId`, `tiers` and `baseTier` all stay empty: flito has no tier
            ladder and nothing to file a repair against, so tier propagation never appears and the
            workbench's copy calls the delivered model "source" rather than naming a tier. -->
       <RigWorkbench
@@ -281,9 +264,9 @@
         </a>
       </div>
       <p class="hint">
-        The GLB includes mesh, texture, skin weights and skeleton; runtime does not need the source
-        image. These links always serve what the engine produced — this service stores no edits, so
-        a repair can never overwrite them.
+        The GLB includes mesh, texture and any skeleton with its skin weights; runtime does not need
+        the source image. These links always serve what the engine produced — this service stores no
+        edits, so a repair can never overwrite them.
       </p>
       <p class="hint">
         Saving a repair writes a <strong>separate</strong> GLB straight to your browser's downloads,
@@ -321,7 +304,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
     gap: 16px;
-    /* Texture grows when a seed field or a mode warning appears; without this the other two
+    /* Texture grows when a seed field appears; without this the other two
        stretch to match and their hints float in dead space. */
     align-items: start;
     margin-bottom: 16px;
@@ -354,12 +337,6 @@
     font-weight: normal;
     font-size: 11px;
     margin: 8px 0 0;
-    line-height: 1.45;
-  }
-  .warn {
-    margin: 8px 0 0;
-    color: var(--warning, #d9952d);
-    font-size: 11px;
     line-height: 1.45;
   }
   .ok {

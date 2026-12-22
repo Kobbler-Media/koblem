@@ -160,16 +160,16 @@ pub struct Config {
     /// URL. Optional — the background-removal tab is disabled when unset.
     /// Ungated (no GpuLock): the model is tiny and idle-unloads on its own.
     pub matting_url: Option<String>,
-    /// SPAR3D + RigAnything image-to-rig supervisor. DB settings override this
-    /// optional URL so operators can relocate the isolated 3D worker.
-    pub spar3d_url: Option<String>,
+    /// flito, the image-to-rig service. DB settings override this optional URL
+    /// so operators can relocate it.
+    pub flito_url: Option<String>,
     /// **Pixal3D** — the `longcat-rig` `avatar_server` (photo → rigged LOD ladder → prompted
     /// animation). DB settings override this. Empty ⇒ the 3D → Pixal3D tab reports "not
     /// configured".
     ///
-    /// 🔴 Its own service and its own budget line, NOT a second `spar3d_url`. The two solve the
-    /// same problem, share nothing in implementation, and have very different appetites: spar3d
-    /// reserves 2.6 GB, a Pixal3D rig peaks near 8.7 and refuses to start below an 11 GB floor
+    /// 🔴 Its own service and its own budget line, NOT a second `flito_url`. The two solve the
+    /// same problem, share nothing in implementation, and have very different appetites: flito
+    /// reserves 0.7 GiB, a Pixal3D rig peaks near 8.7 and refuses to start below an 11 GB floor
     /// rather than degrading to fit. It is pinned to the 3060 by UUID in compose.
     ///
     /// ⚠️ What it does NOT do: return in a browser's patience. The first tier is ~450 s. Every
@@ -440,7 +440,7 @@ impl Config {
             matting_url: std::env::var("MATTING_SERVICE_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),
-            spar3d_url: std::env::var("SPAR3D_SERVICE_URL")
+            flito_url: std::env::var("FLITO_SERVICE_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),
             pixal3d_url: Some(

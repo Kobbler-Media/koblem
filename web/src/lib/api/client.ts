@@ -261,7 +261,7 @@ export type GpuServiceKind =
   | 'ltx'
   | 'minimax_h3'
   | 'matting'
-  | 'spar3d'
+  | 'flito'
   | 'pixal3d';
 
 export function testGpuService(
@@ -6375,11 +6375,11 @@ export async function mattingRemoveBatch(
 
 // ── Image → 3D rig ──────────────────────────────────────────────────────
 
-export type RigTextureMode = 'generated' | 'project_front' | 'two_sided_mirror';
+export type RigTextureMode = 'generated' | 'project_front';
 export interface ImageToRigRequest {
   seed?: number;
   texture_mode?: RigTextureMode;
-  source_texture_resolution?: 512 | 1024;
+  rig?: boolean;
   remove_background?: boolean;
   /** Separate plain GLBs for application-selected distance LOD. */
   generate_lods?: boolean;
@@ -6387,9 +6387,6 @@ export interface ImageToRigRequest {
 export interface ImageToRigProps {
   configured: boolean;
   healthy: boolean;
-  supports_project_front: boolean;
-  supports_two_sided_mirror: boolean;
-  source_texture_resolutions: number[];
 }
 export interface ImageToRigResponse {
   generation_id: string;
@@ -6398,8 +6395,6 @@ export interface ImageToRigResponse {
   lod_urls: string[];
   generate_lods: boolean;
   texture_mode: RigTextureMode;
-  source_texture_resolution?: number;
-  matting_elapsed_seconds?: number;
   worker_wall_seconds?: number;
   metadata: Record<string, unknown>;
 }

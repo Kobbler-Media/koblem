@@ -1,6 +1,6 @@
-//! Game-asset image → rig route. The uploaded image is optionally cut out with
-//! RMBG-2.0, then sent to SPAR3D + RigAnything. Koblem persists the resulting
-//! self-contained skinned GLB in the normal generation gallery.
+//! Game-asset image → rig route. flito cuts the subject out where needed and
+//! returns a self-contained, optionally skinned GLB, which Koblem persists in
+//! the normal generation gallery.
 
 use axum::{
     Json, Router,
@@ -18,7 +18,7 @@ use crate::routes::depth;
 use crate::routes::tier2_helpers::{
     OutputBytes, extract_caller, generation_file_url_by_kind, generations_root, persist_generation,
 };
-use crate::{AppState, matting::RemoveOptions};
+use crate::{AppState, flito::Asset};
 
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
 
@@ -48,17 +48,14 @@ async fn props(State(state): State<AppState>, headers: HeaderMap) -> Response {
         return resp;
     }
     let healthy = state
-        .spar3d
+        .flito
         .health()
         .await
         .map(|h| h.status == "ok")
         .unwrap_or(false);
     Json(ImageToRigProps {
-        configured: state.spar3d.is_configured(),
+        configured: state.flito.is_configured(),
         healthy,
-        supports_project_front: true,
-        supports_two_sided_mirror: true,
-        source_texture_resolutions: vec![512, 1024],
     })
     .into_response()
 }
@@ -78,74 +75,27 @@ async fn generate(State(state): State<AppState>, request: Request) -> Response {
         Ok(mp) => mp,
         Err(e) => return err(StatusCode::BAD_REQUEST, &format!("bad multipart: {e}")),
     };
-    let (req, filename, image) = match parse_multipart(mp).await {
+    let (req, image) = match parse_multipart(mp).await {
         Ok(v) => v,
         Err(msg) => return err(StatusCode::BAD_REQUEST, &msg),
     };
-    let original_image = image.clone();
-    if let Some(res) = req.source_texture_resolution
-        && !matches!(res, 512 | 1024)
-    {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "source_texture_resolution must be 512 or 1024",
-        );
-    }
-    if let Some(parts) = &req.semantic_parts
-        && (parts.is_empty()
-            || parts.iter().any(|part| {
-                part.name.trim().is_empty()
-                    || part.motion.trim().is_empty()
-                    || !(1..=8).contains(&part.count)
-            }))
-    {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "semantic_parts requires non-empty name/motion and count 1 through 8",
-        );
-    }
-    let (input, matting_elapsed_seconds) = if req.remove_background {
-        if !state.matting.is_configured() {
-            return err(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "background removal is enabled but RMBG-2.0 is not configured",
-            );
-        }
-        // Raw PNG, not `png_base64` (§5a-a). Both ends of this hop are ours, and an
-        // image-to-rig call with cutout enabled used to encode and decode the same picture
-        // twice — once here and once on the way to SPAR3D.
-        match state
-            .matting
-            .remove_single_raw(&filename, image, &RemoveOptions::default())
-            .await
-        {
-            Ok(cutout) if cutout.png.is_empty() => {
-                return err(StatusCode::BAD_GATEWAY, "RMBG-2.0 returned no cutout");
-            }
-            Ok(cutout) => (cutout.png, cutout.elapsed_seconds),
-            Err(e) => {
-                return err(
-                    StatusCode::BAD_GATEWAY,
-                    &format!("background removal failed: {e}"),
-                );
-            }
-        }
-    } else {
-        (image, None)
-    };
-    let processed_image = input.clone();
     let texture_mode = req.texture_mode;
-    match state.spar3d.image_to_rig(input, &req).await {
-        Ok((glb, lods, worker_wall_seconds, metadata)) => {
+    match state.flito.image_to_rig(image.clone(), &req).await {
+        Ok(Asset {
+            glb,
+            lods,
+            cutout,
+            worker_wall_seconds,
+            metadata,
+        }) => {
             let lod_count = lods.len();
+            let background_removed = cutout.is_some();
+            let processed_image = cutout.unwrap_or_else(|| image.clone());
             let meta = json!({
                 "seed": req.seed, "texture_mode": texture_mode,
-                "source_texture_resolution": req.source_texture_resolution,
                 "rig": req.rig,
-                "remove_background": req.remove_background,
+                "remove_background": background_removed,
                 "generate_lods": req.generate_lods,
-                "semantic_parts": req.semantic_parts,
-                "matting_elapsed_seconds": matting_elapsed_seconds,
                 "worker_wall_seconds": worker_wall_seconds,
                 "worker_metadata": metadata.clone(),
             });
@@ -163,7 +113,7 @@ async fn generate(State(state): State<AppState>, request: Request) -> Response {
                     ext: "png".into(),
                     mime: "image/png".into(),
                     kind: "source".into(),
-                    bytes: original_image,
+                    bytes: image,
                 },
                 OutputBytes {
                     ext: "png".into(),
@@ -200,8 +150,7 @@ async fn generate(State(state): State<AppState>, request: Request) -> Response {
                 200,
                 json!({
                     "generation_id": &generation_id,
-                    "matting_elapsed_seconds": matting_elapsed_seconds,
-                    "wire": state.spar3d.wire().as_meta(),
+                    "wire": state.flito.wire().as_meta(),
                 }),
             );
             // §5a-c: addressed by what each output IS. The old `0` / `3 + i` / `files.len()`
@@ -216,9 +165,7 @@ async fn generate(State(state): State<AppState>, request: Request) -> Response {
                     .collect(),
                 generation_id,
                 texture_mode,
-                source_texture_resolution: req.source_texture_resolution,
                 generate_lods: req.generate_lods,
-                matting_elapsed_seconds,
                 worker_wall_seconds,
                 metadata,
             })
@@ -248,7 +195,6 @@ fn manifest(
     lod_files: &[String],
 ) -> serde_json::Value {
     let remove_background = meta["remove_background"].as_bool().unwrap_or(false);
-    let semantic_parts = meta.get("semantic_parts").cloned().unwrap_or(json!(null));
     json!({
         "format": "paperworld-game-asset-v1",
         "model": "model.glb",
@@ -257,26 +203,18 @@ fn manifest(
         "source_original_sha256": original_sha,
         "source_processed_sha256": processed_sha,
         "texture_mode": meta.get("texture_mode").cloned().unwrap_or(json!(null)),
-        "source_texture_resolution": meta.get("source_texture_resolution").cloned().unwrap_or(json!(null)),
         "rig": meta["rig"].as_bool().unwrap_or(false),
         "remove_background": remove_background,
-        "semantic_parts": semantic_parts,
         "lod": {
             "included": !lod_files.is_empty(),
             "files": lod_files,
             "selection": "load a whole plain GLB by application distance; do not expect MSFT_lod or compression extensions",
         },
-        "animation": if !semantic_parts.is_null() { "SAM3 matched confident named bones and emitted procedural motion recipes; when two swing parts map, the GLB also carries the loopable PaperworldWalk candidate clip." } else { "RigAnything skeleton included; animations are not authored by this pipeline." },
+        "animation": "The skeleton is included when `rig` is true; this pipeline authors no clips.",
     })
 }
 
-fn readme(has_semantic_parts: bool) -> &'static str {
-    if has_semantic_parts {
-        "# Image-to-rig asset bundle\n\n`model.glb` is a self-contained textured, skinned GLB. SAM3 matched the supplied character-part declarations against visible skin weights and renamed only confident joints, taking each label from the noun you declared: a part declared once becomes `Head`, one declared twice becomes `<Part>.L` and `<Part>.R`. The suffix is assigned from the joint's position across the model, so it is consistent with the geometry and, for a front-facing character, with the source image; it is still not asserted anatomy. Each entry in the GLB's `asset.extras.paperworld_asset.rig.semantic_mappings` also carries the far end of its bone chain as `tip`, which is where to attach something a character holds. `motion_recipes` beside it gives one procedural hint per mapped bone, each with a measured unit `axis` — rotate about it for a swing, translate along it for a bob — expressed in the frame named by `space`. When two swing parts mapped, the GLB also contains a small looping `PaperworldWalk` candidate clip driving those same bones about those same axes; it is intentionally not a foot-plant or universal-gait claim. When present, `model.lod1.glb` and `model.lod2.glb` are independently loadable, skinned plain-glTF reductions for application-selected distance LOD, and carry the clip too. `asset-manifest.json` records the declarations and resulting mapping.\n"
-    } else {
-        "# Image-to-rig asset bundle\n\n`model.glb` is a self-contained textured, skinned GLB. When present, `model.lod1.glb` and `model.lod2.glb` are independently loadable, skinned plain-glTF reductions for application-selected distance LOD; do not rely on a GLB extension to select them. The files deliberately contain no MeshOpt, Draco, or mesh-quantization extensions for Bevy 0.19 portability. The RigAnything skeleton uses the generic `Bone_<joint_index>` naming contract and has no authored walk/fly/swim clips; attach your runtime's generic animation or retargeting system. `source-original` is the submitted image; `source-cutout.png` is the actual RMBG-2.0 input passed to SPAR3D when background removal was enabled. `asset-manifest.json` records names, hashes and processing choices.\n"
-    }
-}
+const README: &str = "# Image-to-rig asset bundle\n\n`model.glb` is a self-contained textured GLB, skinned when a rig was requested. When present, `model.lod1.glb` and `model.lod2.glb` are independently loadable plain-glTF reductions for application-selected distance LOD; do not rely on a GLB extension to select them. The files deliberately contain no MeshOpt, Draco, or mesh-quantization extensions for Bevy 0.19 portability. The skeleton uses the generic `Bone_<joint_index>` naming contract. Where its shape tells arms, legs, head and tail apart, `asset.extras.paperworld_asset.rig.semantic_mappings` names the first bone of each and `motion_recipes` gives one procedural hint per bone. `source-original` is the submitted image; `source-cutout.png` is the same image after background removal, when that ran. `asset-manifest.json` records names, hashes and processing choices.\n";
 
 /// Rebuild an image-to-rig generation's asset bundle from its persisted outputs (§5a-b).
 ///
@@ -325,11 +263,6 @@ pub(crate) async fn bundle_for_generation(
         .collect();
     let meta = &row.request_meta;
     let manifest = manifest(meta, &sha256(&original), &sha256(&processed), &lod_files);
-    let has_parts = !meta
-        .get("semantic_parts")
-        .cloned()
-        .unwrap_or(json!(null))
-        .is_null();
     let remove_background = meta["remove_background"].as_bool().unwrap_or(false);
     build_bundle(
         &glb,
@@ -338,7 +271,6 @@ pub(crate) async fn bundle_for_generation(
         &processed,
         remove_background,
         &manifest,
-        readme(has_parts),
     )
 }
 
@@ -349,7 +281,6 @@ fn build_bundle(
     processed: &Bytes,
     has_cutout: bool,
     manifest: &serde_json::Value,
-    readme: &str,
 ) -> Result<Vec<u8>, String> {
     use std::io::Write as _;
     let mut out = std::io::Cursor::new(Vec::new());
@@ -374,7 +305,7 @@ fn build_bundle(
         ("source-original", original.as_ref()),
         (processed_name, processed.as_ref()),
         ("asset-manifest.json", manifest_json.as_bytes()),
-        ("README.md", readme.as_bytes()),
+        ("README.md", README.as_bytes()),
     ] {
         zip.start_file(name, opts).map_err(|e| e.to_string())?;
         zip.write_all(bytes).map_err(|e| e.to_string())?;
@@ -387,7 +318,7 @@ fn sha256(bytes: &Bytes) -> String {
     crate::media_sign::hex(&Sha256::digest(bytes))
 }
 
-async fn parse_multipart(mut mp: Multipart) -> Result<(ImageToRigRequest, String, Bytes), String> {
+async fn parse_multipart(mut mp: Multipart) -> Result<(ImageToRigRequest, Bytes), String> {
     let mut req = None;
     let mut image = None;
     while let Some(field) = mp.next_field().await.map_err(|e| e.to_string())? {
@@ -401,17 +332,16 @@ async fn parse_multipart(mut mp: Multipart) -> Result<(ImageToRigRequest, String
                 )
             }
             Some("image") => {
-                let filename = field.file_name().unwrap_or("input.png").to_string();
-                image = Some((filename, field.bytes().await.map_err(|e| e.to_string())?));
+                image = Some(field.bytes().await.map_err(|e| e.to_string())?);
             }
             _ => {}
         }
     }
-    let (filename, bytes) = image.ok_or_else(|| "missing `image` part".to_string())?;
+    let bytes = image.ok_or_else(|| "missing `image` part".to_string())?;
     if bytes.is_empty() {
         return Err("image is empty".into());
     }
-    Ok((req.unwrap_or_default(), filename, bytes))
+    Ok((req.unwrap_or_default(), bytes))
 }
 
 /// Telemetry row for one image-to-rig, mirroring `log_krea2` / `log_flux`.
@@ -433,7 +363,6 @@ fn log_rig(
             endpoint: "image_to_rig".to_string(),
             request_meta: json!({
                 "texture_mode": req.texture_mode,
-                "source_texture_resolution": req.source_texture_resolution,
                 "rig": req.rig,
                 "remove_background": req.remove_background,
                 "generate_lods": req.generate_lods,
@@ -533,9 +462,8 @@ mod tests {
             std::fs::write(dir.path.join(name), bytes).expect("write");
         }
         let meta = json!({
-            "seed": 7, "texture_mode": "project_front", "source_texture_resolution": 1024,
+            "seed": 7, "texture_mode": "project_front",
             "rig": true, "remove_background": true, "generate_lods": true,
-            "semantic_parts": [{"name": "leg", "motion": "swing", "count": 2}],
         });
 
         // What the route used to store, built inline from the bytes it had in hand.
@@ -547,7 +475,6 @@ mod tests {
             &processed,
             true,
             &manifest(&meta, &sha256(&original), &sha256(&processed), &lod_files),
-            readme(true),
         )
         .expect("inline build");
 
@@ -580,7 +507,7 @@ mod tests {
         }
         let meta = json!({
             "texture_mode": "generated", "rig": false,
-            "remove_background": false, "generate_lods": false, "semantic_parts": null,
+            "remove_background": false, "generate_lods": false,
         });
         let zip = bundle_for_generation(
             &dir.path,

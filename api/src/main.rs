@@ -7,6 +7,7 @@ mod depth;
 mod director_assets;
 mod director_think;
 mod fixtures;
+mod flito;
 mod flux2;
 mod jobs;
 mod krea2;
@@ -34,7 +35,6 @@ mod routes;
 mod sa3;
 mod sampling;
 mod songgen;
-mod spar3d;
 mod strict_json;
 mod stt;
 mod think;
@@ -235,12 +235,12 @@ pub struct AppState {
     /// budget line as `matting`/`depth`, so it is built from the depth URL and
     /// shares that gate line (see `parts.rs`).
     pub parts: parts::PartsClient,
-    /// SPAR3D + RigAnything image-to-rig service. Its worker is isolated and
-    /// scheduled under its own tested VRAM budget line.
-    pub spar3d: spar3d::Spar3dClient,
+    /// flito, the image-to-rig service. Scheduled under its own tested VRAM
+    /// budget line.
+    pub flito: flito::FlitoClient,
     /// **Pixal3D** — the longcat-rig `avatar_server`. Its own client, its own store and its own
-    /// budget line beside `spar3d`: the two solve the same problem, share no implementation, and a
-    /// rig here peaks near 8.7 GB against spar3d's 2.6 GB reservation.
+    /// budget line beside `flito`: the two solve the same problem, share no implementation, and a
+    /// rig here peaks near 8.7 GB against flito's 0.7 GiB reservation.
     pub pixal3d: pixal3d::Pixal3dClient,
     /// The character catalogue: rigs, the motion-clip library, animation takes and browser edits.
     /// 🔴 No TTL — a rigged character is ~10 minutes of GPU and the only copy. See
@@ -546,8 +546,8 @@ async fn main() {
     let minimax_h3 = minimax_h3::MinimaxH3Client::new(minimax_h3_url, gpu.clone());
     // Gated under the budget scheduler as `matting` (self-registers its URL).
     let matting = matting::MattingClient::new(matting_url.clone(), gpu.clone());
-    let spar3d_url = resolve_gpu_url(&db, "spar3d_service_url", &config.spar3d_url).await;
-    let spar3d = spar3d::Spar3dClient::new(spar3d_url, gpu.clone());
+    let flito_url = resolve_gpu_url(&db, "flito_service_url", &config.flito_url).await;
+    let flito = flito::FlitoClient::new(flito_url, gpu.clone());
     // Pixal3D (longcat-rig). Same resolution order as every other engine — the DB `settings` row
     // wins, the env var is the fallback — and an acquire-only gate line: the service idle-unloads
     // its own weights after 300 s and a gate-driven unload racing a job it cannot see would kill a
@@ -712,7 +712,7 @@ async fn main() {
         matting,
         depth,
         parts,
-        spar3d,
+        flito,
         pixal3d,
         pixal3d_jobs,
         pixal3d_staging_dir: Arc::new(pixal3d_staging_dir),

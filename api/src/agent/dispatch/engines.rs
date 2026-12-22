@@ -447,7 +447,6 @@ pub(super) async fn make_3d_asset(ctx: &Ctx, args: &Value) -> ToolOutcome {
     let request = json!({
         "rig": args.get("rig").and_then(Value::as_bool).unwrap_or(false),
         "texture_mode": str_arg(args, "texture_mode").unwrap_or_else(|| "project_front".to_string()),
-        // The cutout is what SPAR3D conditions best on, and the route chains it for us.
         "remove_background": true,
         "generate_lods": false,
     });

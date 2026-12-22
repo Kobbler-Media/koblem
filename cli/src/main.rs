@@ -102,7 +102,7 @@ enum Command {
         #[command(subcommand)]
         cmd: commands::h3::H3Cmd,
     },
-    /// Turn an image into a rigged 3D asset (SPAR3D + RigAnything).
+    /// Turn an image into a rigged 3D asset.
     Rig {
         #[command(subcommand)]
         cmd: commands::rig::RigCmd,

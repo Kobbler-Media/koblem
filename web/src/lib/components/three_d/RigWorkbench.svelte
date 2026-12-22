@@ -49,7 +49,7 @@
    *
    * This component builds a patched GLB and hands it to `onSave`. It does not know about characters,
    * tiers or edit records — `savePixal3dEdit` wants a character id and a base tier, and an engine
-   * like SPAR3D has neither. With no handler the GLB downloads, which is the honest answer for a
+   * like flito has neither. With no handler the GLB downloads, which is the honest answer for a
    * host with nowhere to put it. Tier propagation stays behind the props that make it possible.
    */
   import { onDestroy, untrack } from 'svelte';
@@ -182,7 +182,7 @@
      *
      * 🔴 With no handler the workbench DOWNLOADS the file instead. That is deliberate: the endpoint
      * this used to call directly is Pixal3D-specific — it wants a character id and a `base_tier` and
-     * stores an edit against a character record — and a host with no such record (SPAR3D returns
+     * stores an edit against a character record — and a host with no such record (flito returns
      * URLs and nothing else) can still produce bytes. A silent no-op would be the alternative.
      *
      * `animatable: false` means the host produced bytes but nothing downstream can animate them;
@@ -774,7 +774,7 @@
       );
     // 🔴 `baseTier` is NOT "is this editable" — it is "which tier does a save get FILED against",
     // and those two came apart the moment the save became pluggable. A host with no persistence
-    // (SPAR3D: `POST /api/v1/3d/generate` returns URLs, there is no edit endpoint and no asset
+    // (flito: `POST /api/v1/3d/generate` returns URLs, there is no edit endpoint and no asset
     // record) takes the download fallback, and a download needs no tier. Refusing on `!baseTier`
     // alone closed every rig tool on exactly the assets these tools exist for, and forced that panel
     // to pass a fake tier string to get its own editor back.
@@ -3295,7 +3295,7 @@
   //:
   //: 🔴 And it is PIXAL3D-ONLY, gated on the props that make it possible rather than on a service
   //: name: it fetches sibling tiers by `pixal3dModelPath` and posts each one back to the edits
-  //: endpoint. A host with no character id and no tier ladder simply never sees this block. (SPAR3D's
+  //: endpoint. A host with no character id and no tier ladder simply never sees this block. (flito's
   //: LOD GLBs might share a skeleton and be propagable, but nothing verifies that — do not assume it.)
   /** The joint edits captured at save time, replayed onto the rest of the ladder. Held rather than
    *  recomputed because the rename list is cleared once the save lands. */

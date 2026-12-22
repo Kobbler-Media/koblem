@@ -1,4 +1,4 @@
-//! `kob rig` — image → rigged 3D asset (SPAR3D + RigAnything).
+//! `kob rig` — image → rigged 3D asset.
 //!
 //! The two newest pipelines were browser-only, so none of the
 //! CLI's transport properties — streamed uploads, resumable downloads — reached them. The bundle
@@ -10,10 +10,10 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::{Args, Subcommand, ValueEnum};
 use koblem_client::types::{
-    ImageToRigProps, ImageToRigRequest, ImageToRigResponse, RigSemanticPart, RigTextureMode,
+    ImageToRigProps, ImageToRigRequest, ImageToRigResponse, RigTextureMode,
 };
 use reqwest::multipart;
 
@@ -34,8 +34,6 @@ pub enum TextureMode {
     Generated,
     /// Project the source image onto the visible front (lossless where it is visible).
     ProjectFront,
-    /// Project the front and mirror it onto the back.
-    TwoSidedMirror,
 }
 
 impl From<TextureMode> for RigTextureMode {
@@ -43,7 +41,6 @@ impl From<TextureMode> for RigTextureMode {
         match mode {
             TextureMode::Generated => RigTextureMode::Generated,
             TextureMode::ProjectFront => RigTextureMode::ProjectFront,
-            TextureMode::TwoSidedMirror => RigTextureMode::TwoSidedMirror,
         }
     }
 }
@@ -63,42 +60,17 @@ pub struct GenerateArgs {
     pub lods: bool,
     #[arg(long, value_enum, default_value = "project-front")]
     pub texture_mode: TextureMode,
-    /// 512 or 1024. Applies to the projection modes only.
-    #[arg(long, value_name = "PX")]
-    pub source_texture_resolution: Option<u32>,
     #[arg(long, value_name = "N")]
     pub seed: Option<u64>,
     /// Emit glTF skin data (a skeleton). Off by default, as on the API.
     #[arg(long)]
     pub rig: bool,
-    /// Skip the RMBG-2.0 cutout — pass this only when the image already has an alpha channel.
+    /// Keep the image's own alpha channel. An image without one is cut out regardless.
     #[arg(long)]
     pub no_remove_background: bool,
     /// Skip LOD generation server-side.
     #[arg(long)]
     pub no_lods: bool,
-    /// Character parts to name in the rig, as `name:motion:count` (e.g. `arm:swing:2`).
-    /// Repeatable. Requires `--rig`.
-    #[arg(long = "part", value_name = "NAME:MOTION:COUNT")]
-    pub parts: Vec<String>,
-}
-
-fn parse_part(spec: &str) -> Result<RigSemanticPart> {
-    let bits: Vec<&str> = spec.split(':').collect();
-    let [name, motion, count] = bits.as_slice() else {
-        bail!("--part wants NAME:MOTION:COUNT (e.g. arm:swing:2), got `{spec}`");
-    };
-    let count: u32 = count
-        .parse()
-        .map_err(|_| anyhow::anyhow!("--part count must be 1-8, got `{count}`"))?;
-    if name.trim().is_empty() || motion.trim().is_empty() || !(1..=8).contains(&count) {
-        bail!("--part wants a non-empty name and motion and a count of 1-8, got `{spec}`");
-    }
-    Ok(RigSemanticPart {
-        name: name.trim().to_string(),
-        motion: motion.trim().to_string(),
-        count,
-    })
 }
 
 fn glb_name(input: &Path) -> PathBuf {
@@ -122,40 +94,17 @@ async fn props(ctx: &Ctx) -> Result<()> {
     if ctx.json {
         return output::print_json(&props);
     }
-    println!(
-        "configured={} healthy={} project_front={} two_sided_mirror={} texture_res={:?}",
-        props.configured,
-        props.healthy,
-        props.supports_project_front,
-        props.supports_two_sided_mirror,
-        props.source_texture_resolutions,
-    );
+    println!("configured={} healthy={}", props.configured, props.healthy);
     Ok(())
 }
 
 async fn generate(ctx: &Ctx, args: GenerateArgs) -> Result<()> {
-    let semantic_parts = if args.parts.is_empty() {
-        None
-    } else {
-        Some(
-            args.parts
-                .iter()
-                .map(|s| parse_part(s))
-                .collect::<Result<Vec<_>>>()?,
-        )
-    };
-    if semantic_parts.is_some() && !args.rig {
-        bail!("--part requires --rig (parts name joints in a skeleton)");
-    }
-
     let req = ImageToRigRequest {
         seed: args.seed,
         texture_mode: args.texture_mode.into(),
-        source_texture_resolution: args.source_texture_resolution,
         rig: args.rig,
         remove_background: !args.no_remove_background,
         generate_lods: !args.no_lods,
-        semantic_parts,
     };
     // `request` as JSON text, the picture as a streamed binary part — the shape every other media
     // command here uses, and the one the whole media-transport plan is about.
@@ -197,12 +146,9 @@ async fn generate(ctx: &Ctx, args: GenerateArgs) -> Result<()> {
     }
 
     eprintln!(
-        "generation={} texture_mode={:?}{}{}",
+        "generation={} texture_mode={:?}{}",
         body.generation_id,
         body.texture_mode,
-        body.matting_elapsed_seconds
-            .map(|s| format!(" matting={s:.2}s"))
-            .unwrap_or_default(),
         body.worker_wall_seconds
             .map(|s| format!(" worker={s:.2}s"))
             .unwrap_or_default(),
@@ -213,21 +159,6 @@ async fn generate(ctx: &Ctx, args: GenerateArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The spec is positional and easy to get wrong, and a silently-misparsed part changes the
-    /// rig rather than failing — so every rejection path is worth pinning.
-    #[test]
-    fn part_specs_parse_or_say_why() {
-        let ok = parse_part("arm:swing:2").expect("valid");
-        assert_eq!(ok.name, "arm");
-        assert_eq!(ok.motion, "swing");
-        assert_eq!(ok.count, 2);
-        assert!(parse_part("arm:swing").is_err());
-        assert!(parse_part("arm:swing:0").is_err());
-        assert!(parse_part("arm:swing:9").is_err());
-        assert!(parse_part(":swing:2").is_err());
-        assert!(parse_part("arm:swing:many").is_err());
-    }
 
     #[test]
     fn the_default_output_name_follows_the_input() {

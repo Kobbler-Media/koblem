@@ -152,7 +152,7 @@
     songgen: 'Music: SongGen (LeVo2)',
     ltx: 'Video (LTX-2.5)',
     matting: 'Matting (RMBG-2.0)',
-    spar3d: '3D (SPAR3D + RigAnything)'
+    flito: '3D (flito)'
   };
   function serviceLabel(name: string): string {
     return SERVICE_LABELS[name] ?? name;

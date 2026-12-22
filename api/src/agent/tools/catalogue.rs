@@ -333,8 +333,8 @@ pub fn catalogue() -> &'static [ToolDef] {
                           subject on a plain background; the background is cut out first \
                           automatically.",
             engines: &[EngineOption {
-                id: "spar3d",
-                service: Some(ServiceKind::Spar3d),
+                id: "flito",
+                service: Some(ServiceKind::Flito),
                 blurb: "",
             }],
             extra_properties: || {
@@ -346,11 +346,11 @@ pub fn catalogue() -> &'static [ToolDef] {
                     },
                     "texture_mode": {
                         "type": "string",
-                        "enum": ["generated", "project_front", "two_sided_mirror"],
+                        "enum": ["generated", "project_front"],
                         "description": "How the texture is made. `project_front` (the default) \
                                         paints the source image onto the visible front and is the \
                                         most faithful to the picture; `generated` invents a full \
-                                        texture; `two_sided_mirror` mirrors the front onto the back.",
+                                        texture.",
                     },
                 })
             },

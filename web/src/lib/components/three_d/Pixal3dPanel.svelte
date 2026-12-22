@@ -535,7 +535,7 @@
 
   /**
    * Where a repair's bytes go. The workbench builds the patched GLB and knows nothing about how this
-   * host stores things — which is what lets the same editor serve SPAR3D, whose assets have no record
+   * host stores things — which is what lets the same editor serve flito, whose assets have no record
    * to attach an edit to and which therefore takes the workbench's download fallback instead.
    *
    * 🔴 `base_tier` cannot be derived inside the workbench: a take has no tier at all, and a repair of

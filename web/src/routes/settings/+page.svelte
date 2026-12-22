@@ -200,7 +200,7 @@
   let ltx25ServerUrl = $state('');
   let minimaxH3ServerUrl = $state('');
   let mattingServiceUrl = $state('');
-  let spar3dServiceUrl = $state('');
+  let flitoServiceUrl = $state('');
   let pixal3dServerUrl = $state('');
 
   /** The services this page renders a row for. Narrowed from the client's union rather than
@@ -221,7 +221,7 @@
     | 'ltx'
     | 'minimax_h3'
     | 'matting'
-    | 'spar3d'
+    | 'flito'
     | 'pixal3d'
   >;
   type ServiceTest = { loading: boolean; ok: boolean; message: string };
@@ -245,7 +245,7 @@
     ltx: initialTest(),
     minimax_h3: initialTest(),
     matting: initialTest(),
-    spar3d: initialTest(),
+    flito: initialTest(),
     pixal3d: initialTest()
   });
   // Only the core engines report a model name via /health; the rest render an
@@ -265,7 +265,7 @@
     ltx: '',
     minimax_h3: '',
     matting: '',
-    spar3d: '',
+    flito: '',
     pixal3d: ''
   });
 
@@ -336,7 +336,7 @@
       ltx25ServerUrl = (settings.ltx25_server_url as string) || '';
       minimaxH3ServerUrl = (settings.minimax_h3_server_url as string) || '';
       mattingServiceUrl = (settings.matting_service_url as string) || '';
-      spar3dServiceUrl = (settings.spar3d_service_url as string) || '';
+      flitoServiceUrl = (settings.flito_service_url as string) || '';
       pixal3dServerUrl = (settings.pixal3d_server_url as string) || '';
       retentionMaxEntries = Number(settings.gpu_log_retention_max_entries) || 1000;
       retentionMaxAgeDays = Number(settings.gpu_log_retention_max_age_days) || 7;
@@ -492,7 +492,7 @@
         ltx25_server_url: ltx25ServerUrl,
         minimax_h3_server_url: minimaxH3ServerUrl,
         matting_service_url: mattingServiceUrl,
-        spar3d_service_url: spar3dServiceUrl,
+        flito_service_url: flitoServiceUrl,
         pixal3d_server_url: pixal3dServerUrl,
         gpu_log_retention_max_entries: retentionMaxEntries,
         gpu_log_retention_max_age_days: retentionMaxAgeDays,
@@ -686,13 +686,13 @@
       placeholder: 'http://matting:8898'
     },
     {
-      key: 'spar3d',
-      label: '3D (SPAR3D + RigAnything)',
-      placeholder: 'http://spar3d-riganything:8098'
+      key: 'flito',
+      label: '3D (flito)',
+      placeholder: 'http://flito:8098'
     },
     {
       key: 'pixal3d',
-      // longcat-rig. Its OWN entry beside spar3d rather than a replacement for it: the two solve
+      // longcat-rig. Its OWN entry beside flito rather than a replacement for it: the two solve
       // the same problem, share no implementation, and sit on separate budget lines — this one
       // refuses to start below 11 GB free and is pinned to the 3060.
       label: '3D (Pixal3D / longcat-rig)',
@@ -729,8 +729,8 @@
         return minimaxH3ServerUrl;
       case 'matting':
         return mattingServiceUrl;
-      case 'spar3d':
-        return spar3dServiceUrl;
+      case 'flito':
+        return flitoServiceUrl;
       case 'pixal3d':
         return pixal3dServerUrl;
     }
@@ -782,8 +782,8 @@
       case 'pixal3d':
         pixal3dServerUrl = v;
         break;
-      case 'spar3d':
-        spar3dServiceUrl = v;
+      case 'flito':
+        flitoServiceUrl = v;
         break;
     }
   }

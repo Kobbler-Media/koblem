@@ -40,7 +40,6 @@ mounted.
 
 | koblem URL | Engine | Source | Server target | Weights |
 |---|---|---|---|---|
-| `MATTING_SERVICE_URL`, `DEPTH_SERVICE_URL` | Background removal, Depth Anything | [hbd-vision.cpp](https://github.com/dbrain/hbd-vision.cpp) @ `324c84d` (fork of [vision.cpp](https://github.com/Acly/vision.cpp)) | `vision-server`, port 8898 | [gobeldan/RMBG-2.0-GGUF](https://huggingface.co/gobeldan/RMBG-2.0-GGUF), [Acly/Depth-Anything-V2-GGUF](https://huggingface.co/Acly/Depth-Anything-V2-GGUF) |
 | `ACE_SERVER_URL` | ACE-Step 1.5 music | [hbd-acestep.cpp](https://github.com/dbrain/hbd-acestep.cpp) @ `de08e84` (fork of [acestep.cpp](https://github.com/ServeurpersoCom/acestep.cpp)) | `ace-server --models <dir>`, port 8088 | [Serveurperso/ACE-Step-1.5-GGUF](https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF), or the fork's `models.sh` |
 | `SONGGEN_SERVER_URL`, `SA3_SERVER_URL` | Song generation, Stable Audio 3 | same fork and commit | `songgen-server` (8097), `sa3-server` (8104) | see the fork's README |
 
@@ -64,7 +63,7 @@ Expect real work here.
 |---|---|
 | `LTX25_SERVICE_URL`, `MUSIC3_SERVICE_URL`, `UPSCALE_SERVICE_URL` | An HTTP shim in front of [ComfyUI](https://github.com/comfyanonymous/ComfyUI). The shim is not published. |
 | `MINIMAX_H3_SERVICE_URL` | MiniMax H3 through [Wan2GP](https://github.com/deepbeepmeep/Wan2GP) |
-| `FLITO_SERVICE_URL` | A native port of Apple's FLiTo plus [RigAnything](https://github.com/Isabella98Liu/RigAnything) behind an HTTP server. Not published. |
+| `FLITO_SERVICE_URL` | Background removal and image to 3D: a native port of BEN3, RMBG-2.0 and Apple's FLiTo plus [RigAnything](https://github.com/Isabella98Liu/RigAnything) behind an HTTP server. Not published. |
 | `BEEFY_LLM_SERVICE_URL`, `BEEFY_ALT_LLM_SERVICE_URL`, `DIRECTOR_LLM_SERVICE_URL` | Any OpenAI-compatible chat endpoint, for example a second llama-server |
 
 Whatever you run, register your GPUs and assign each engine a card on the **GPU

@@ -44,7 +44,7 @@
     type ImageBackgroundRemoval,
     type MattingRemoveRequest,
     type MattingHealth,
-    type MattingBackend,
+    type MattingModel,
     type MattingBgMode
   } from '#lib/api/client.ts';
   import { blockedSummary } from '#lib/queue/format.ts';
@@ -135,14 +135,12 @@
   let removeBackground = $state(false);
   let bgMode = $state<MattingBgMode>('alpha');
   let bgColor = $state('#ffffff');
-  let mattingBackend = $state<MattingBackend>('gpu');
+  let mattingModel = $state<MattingModel>('ben3');
   let sensitivity = $state(1.0);
   let maskBlur = $state(0);
   let maskOffset = $state(0);
-  let refine = $state(false);
+  let refine = $state(true);
   let invert = $state(false);
-  let overrideRes = $state(false);
-  let processRes = $state(1024);
   let mattingAvailable = $state(true);
   let recutting = $state<number | null>(null);
 
@@ -482,13 +480,12 @@
     const k: MattingRemoveRequest = { bg_mode: bgMode };
     if (bgMode === 'color') k.bg_color = bgColor;
     if (showAdvanced) {
-      k.backend = mattingBackend;
+      k.model = mattingModel;
       k.sensitivity = sensitivity;
       k.mask_blur = maskBlur;
       k.mask_offset = maskOffset;
       k.refine = refine;
       k.invert = invert;
-      if (overrideRes) k.process_res = processRes;
     }
     return k;
   }
@@ -685,8 +682,8 @@
       if (bm !== undefined) bgMode = bm as MattingBgMode;
       const bc = str(bg, 'bg_color');
       if (bc !== undefined) bgColor = bc;
-      const be = str(bg, 'backend');
-      if (be !== undefined) mattingBackend = be as MattingBackend;
+      const net = str(bg, 'model');
+      if (net !== undefined) mattingModel = net as MattingModel;
       const se = num(bg, 'sensitivity');
       if (se !== undefined) sensitivity = se;
       const mb = num(bg, 'mask_blur');
@@ -697,11 +694,6 @@
       if (rf !== undefined) refine = rf;
       const iv = bool(bg, 'invert');
       if (iv !== undefined) invert = iv;
-      const pr = num(bg, 'process_res');
-      if (pr !== undefined) {
-        overrideRes = true;
-        processRes = pr;
-      }
     } else {
       removeBackground = false;
     }
@@ -1155,10 +1147,10 @@
           </label>
         {/if}
         <label>
-          Backend
-          <select bind:value={mattingBackend}>
-            <option value="gpu">GPU</option>
-            <option value="cpu">CPU</option>
+          Model
+          <select bind:value={mattingModel}>
+            <option value="ben3">BEN3 (crisp edges, sees through glass)</option>
+            <option value="rmbg">RMBG-2.0 (keeps loose hairs)</option>
           </select>
         </label>
         <label>
@@ -1176,20 +1168,11 @@
         </label>
         <label class="toggle">
           <input type="checkbox" bind:checked={refine} /> Refine edges
-          <span class="hint">(edge decontamination)</span>
+          <span class="hint">(remove the background’s colour)</span>
         </label>
         <label class="toggle">
           <input type="checkbox" bind:checked={invert} /> Invert mask
         </label>
-        <label class="toggle">
-          <input type="checkbox" bind:checked={overrideRes} /> Override resolution
-        </label>
-        {#if overrideRes}
-          <label>
-            Process res <span class="hint">(256–2048; native 1024)</span>
-            <input type="number" min="256" max="2048" step="64" bind:value={processRes} />
-          </label>
-        {/if}
       </div>
     {/if}
   </details>

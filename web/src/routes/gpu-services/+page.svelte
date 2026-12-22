@@ -107,11 +107,10 @@
     stt: 'STT (parakeet)',
     flux: 'Images (FLUX.2)',
     krea2: 'Images (Krea 2)',
-    matting: 'Matting (RMBG)',
     songgen: 'Music: SongGen (LeVo2)',
     ltx: 'Video (LTX-2.5)',
     minimax_h3: 'Video + audio (MiniMax-H3)',
-    flito: '3D (flito)',
+    flito: 'Bg removal + 3D (flito)',
     pixal3d: '3D (Pixal3D / longcat-rig)'
   };
   function label(name: string): string {

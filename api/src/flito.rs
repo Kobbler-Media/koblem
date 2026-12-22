@@ -1,6 +1,9 @@
-//! Typed client for flito, the image-to-rig service. It owns its single-worker
-//! queue; Koblem owns admission to the fleet-wide VRAM scheduler and durable
-//! gallery storage.
+//! Typed client for flito, which cuts objects out of photos and makes rigged
+//! models of them. It owns its single-worker queue; Koblem owns admission to the
+//! fleet-wide VRAM scheduler and durable gallery storage.
+//!
+//! flito keeps its weights loaded between jobs, so the client registers it with
+//! the gate, which bills it while it idles and can take the card back.
 
 use std::sync::{Arc, RwLock};
 
@@ -95,15 +98,55 @@ struct Submit<'a> {
     gpu: Option<&'a str>,
 }
 
+/// The knobs of a cut-out. `None` leaves flito's own default in place.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct MatteOptions {
+    /// "ben3" | "rmbg".
+    #[serde(rename = "matting", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Less drops what the network is unsure about, 0..1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<f32>,
+    /// Softens the mask, px.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask_blur: Option<i32>,
+    /// Grows (+) or shrinks (-) the mask, px.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask_offset: Option<i32>,
+    /// Remove the background's colour from soft edges. On unless switched off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refine: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invert: Option<bool>,
+    /// "alpha" (RGBA cut-out) | "color" (flattened onto `bg_color`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bg_mode: Option<String>,
+    /// "#rrggbb".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bg_color: Option<String>,
+    /// The greyscale mask instead of the cut-out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask_only: Option<bool>,
+}
+
+/// Cut-outs, one per input image and in the same order.
+#[derive(Debug)]
+pub struct Cutouts {
+    pub pngs: Vec<Bytes>,
+    /// Which network made them.
+    pub model: Option<String>,
+    pub elapsed_seconds: f64,
+}
+
 impl FlitoClient {
     pub fn new(base_url: Option<String>, gate: GpuLock) -> Self {
+        let base_url = base_url.map(|s| s.trim_end_matches('/').to_string());
+        gate.set_flito_url(base_url.clone());
         Self {
             http: reqwest::Client::builder()
                 .build()
                 .expect("flito HTTP client"),
-            base_url: Arc::new(RwLock::new(
-                base_url.map(|s| s.trim_end_matches('/').to_string()),
-            )),
+            base_url: Arc::new(RwLock::new(base_url)),
             gate,
             wire: WireMeter::new(),
         }
@@ -115,8 +158,9 @@ impl FlitoClient {
     }
 
     pub fn set_base_url(&self, base_url: Option<String>) {
-        *self.base_url.write().expect("flito base_url poisoned") =
-            base_url.map(|s| s.trim_end_matches('/').to_string());
+        let base_url = base_url.map(|s| s.trim_end_matches('/').to_string());
+        self.gate.set_flito_url(base_url.clone());
+        *self.base_url.write().expect("flito base_url poisoned") = base_url;
     }
 
     pub fn is_configured(&self) -> bool {
@@ -146,6 +190,79 @@ impl FlitoClient {
         Ok(resp.json().await?)
     }
 
+    async fn check_card(&self, scheduled: Option<&str>) -> Result<(), Error> {
+        let Some(scheduled) = scheduled else {
+            return Ok(());
+        };
+        let supported = self.health().await?.gpus;
+        if supported.is_empty() {
+            return Err(Error::MissingGpuIdentity {
+                scheduled: scheduled.to_string(),
+            });
+        }
+        if !supported.iter().any(|gpu| gpu == scheduled) {
+            return Err(Error::GpuMismatch {
+                scheduled: scheduled.to_string(),
+                actual: supported.join(", "),
+            });
+        }
+        Ok(())
+    }
+
+    /// Cut the object out of every image under one admission, all or nothing.
+    pub async fn matte(&self, images: &[Bytes], opts: &MatteOptions) -> Result<Cutouts, Error> {
+        let permit = self
+            .gate
+            .acquire(ServiceKind::Flito)
+            .await
+            .ok_or(Error::Disabled)?;
+        self.check_card(permit.chosen_gpu()).await?;
+        let request = serde_json::to_value(opts).unwrap_or(serde_json::Value::Null);
+        let mut out = Cutouts {
+            pngs: Vec::with_capacity(images.len()),
+            model: None,
+            elapsed_seconds: 0.0,
+        };
+        for image in images {
+            let form = WireForm::new()
+                .json("request", &request)
+                .bytes(
+                    "image",
+                    "input.png",
+                    "application/octet-stream",
+                    image.to_vec(),
+                )
+                .map_err(Error::Request)?;
+            self.wire.submitted("flito", "matte", form.size());
+            let resp = self
+                .http
+                .post(self.url("/v1/matte")?)
+                .multipart(form.into_form())
+                .send()
+                .await?;
+            if !resp.status().is_success() {
+                return Err(Error::Upstream(
+                    resp.status().as_u16(),
+                    resp.text().await.unwrap_or_default(),
+                ));
+            }
+            let header = |name: &str| {
+                resp.headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string)
+            };
+            out.elapsed_seconds += header("x-seconds")
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or_default();
+            out.model = header("x-matting");
+            let png = resp.bytes().await?;
+            self.wire.fetched_raw("flito", png.len() as u64);
+            out.pngs.push(png);
+        }
+        Ok(out)
+    }
+
     /// Submit and wait. Holding the scheduler acquisition for the service's
     /// queue wait is intentional: it prevents another Koblem workload from
     /// being admitted onto the card while this job is about to load.
@@ -160,20 +277,7 @@ impl FlitoClient {
             .await
             .ok_or(Error::Disabled)?;
         let gpu = permit.chosen_gpu();
-        if let Some(scheduled) = gpu {
-            let supported = self.health().await?.gpus;
-            if supported.is_empty() {
-                return Err(Error::MissingGpuIdentity {
-                    scheduled: scheduled.to_string(),
-                });
-            }
-            if !supported.iter().any(|gpu| gpu == scheduled) {
-                return Err(Error::GpuMismatch {
-                    scheduled: scheduled.to_string(),
-                    actual: supported.join(", "),
-                });
-            }
-        }
+        self.check_card(gpu).await?;
         let body = Submit {
             seed: req.seed,
             texture_mode: req.texture_mode,

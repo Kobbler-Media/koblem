@@ -33,8 +33,8 @@ and even then only by proxying. Everything is split three ways:
 1. **llama-server** — llama.cpp with a small patch series, built from
    `docker/llama-server/`. This is the one engine koblem's compose files start
    for you. It is the always-resident occupant of the GPU gate.
-2. **The other engines** — image, music, TTS, STT, vision, matting,
-   depth, video, 3D. koblem **does not run these**. They are separate GPU
+2. **The other engines** — image, music, TTS, STT, vision,
+   video, background removal and 3D. koblem **does not run these**. They are separate GPU
    services; koblem calls them over HTTP at URLs you configure.
    [`docs/engines.md`](docs/engines.md) lists where each server and its weights
    come from. If you do not run one, set no URL and the corresponding feature
@@ -114,7 +114,7 @@ parts you have hardware for. Combine them with repeated `-f`:
 | `docker-compose.yml` | Core: the API, the web UI, PostgreSQL. Starts no engines, needs no GPU. |
 | `docker-compose.gpu-visibility.yml` | Gives koblem-api `nvidia-smi` access so the scheduler sees real VRAM use. Only if the API is co-located with the GPUs. |
 | `docker-compose.llm.yml` | llama-server — the only engine this repo builds and runs. |
-| `docker-compose.vision.yml` | URLs for classification, matting and depth. |
+| `docker-compose.vision.yml` | URLs for classification and text embeddings. |
 | `docker-compose.tts.yml` | URL for the Breeze TTS engine. |
 | `docker-compose.stt.yml` | URL for the Parakeet STT engine. |
 | `docker-compose.media.yml` | URLs for the image and music engines. |
@@ -204,7 +204,6 @@ There are well over a hundred routes; these are the load-bearing ones.
 | `POST /api/v1/images/generate` | FLUX.2 text-to-image / edit |
 | `POST /api/v1/krea2/generate` | Krea-2-Turbo text-to-image |
 | `POST /api/v1/matting/remove` | Background removal |
-| `POST /api/v1/depth` | Depth estimation |
 | `POST /api/v1/3d/generate` | Image → textured, rigged GLB bundle |
 | `POST /api/v1/tts/generate` | Text-to-speech |
 | `POST /api/v1/stt/transcribe` | Speech-to-text |

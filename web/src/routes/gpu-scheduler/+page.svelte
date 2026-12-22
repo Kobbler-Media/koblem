@@ -151,8 +151,7 @@
     krea2: 'Images (Krea 2)',
     songgen: 'Music: SongGen (LeVo2)',
     ltx: 'Video (LTX-2.5)',
-    matting: 'Matting (RMBG-2.0)',
-    flito: '3D (flito)'
+    flito: 'Bg removal + 3D (flito)'
   };
   function serviceLabel(name: string): string {
     return SERVICE_LABELS[name] ?? name;

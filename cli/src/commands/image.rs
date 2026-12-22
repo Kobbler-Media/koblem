@@ -434,12 +434,11 @@ mod tests {
     }
 
     #[test]
-    fn chained_rmbg_carries_all_ten_matting_knobs() {
+    fn chained_rmbg_carries_every_matting_knob() {
         let mut a = args();
         a.rmbg = true;
         a.bg = BgArgs {
-            backend: Some("birefnet".into()),
-            process_res: Some(2048),
+            model: Some("rmbg".into()),
             sensitivity: Some(0.4),
             mask_blur: Some(3),
             mask_offset: Some(-1),
@@ -450,8 +449,7 @@ mod tests {
         };
         let bg = build_flux_request(&a, &ctx()).remove_background.unwrap();
         assert!(bg.enabled);
-        assert_eq!(bg.backend.as_deref(), Some("birefnet"));
-        assert_eq!(bg.process_res, Some(2048));
+        assert_eq!(bg.model.as_deref(), Some("rmbg"));
         assert_eq!(bg.sensitivity, Some(0.4));
         assert_eq!(bg.mask_blur, Some(3));
         assert_eq!(bg.mask_offset, Some(-1));
@@ -462,7 +460,7 @@ mod tests {
 
         // The same knobs must reach krea2's chained step.
         let bg2 = build_krea2_request(&a, &ctx()).remove_background.unwrap();
-        assert_eq!(bg2.process_res, Some(2048));
+        assert_eq!(bg2.model.as_deref(), Some("rmbg"));
         assert_eq!(bg2.mask_offset, Some(-1));
         assert_eq!(bg2.invert, Some(true));
     }

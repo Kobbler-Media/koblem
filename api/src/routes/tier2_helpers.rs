@@ -574,20 +574,6 @@ pub async fn collect_multipart_images(
     Ok(images)
 }
 
-/// Derive a filename (extension matters to nothing downstream, but a sensible
-/// default keeps logs readable) from a raw-body Content-Type.
-pub fn image_filename_for(content_type: &str) -> String {
-    let ext = match content_type.split(';').next().unwrap_or("").trim() {
-        "image/png" => "png",
-        "image/jpeg" | "image/jpg" => "jpg",
-        "image/webp" => "webp",
-        "image/gif" => "gif",
-        "image/bmp" => "bmp",
-        _ => "img",
-    };
-    format!("image.{ext}")
-}
-
 /// Return a URL the STT Python worker can poll mid-transcription to check for
 /// preemption. Uses the request's `Host` header if present, otherwise localhost.
 pub fn stt_cancel_url(headers: &axum::http::HeaderMap) -> String {

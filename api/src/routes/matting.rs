@@ -1,10 +1,9 @@
 //! Background-removal (matting) routes. Auth-gated `/remove`, ungated
-//! `/health`. Thin proxy onto `matting-server` (Acly/vision.cpp BiRefNet /
-//! RMBG-2.0) via `crate::matting::MattingClient`.
+//! `/health`. flito does the work, via `crate::flito::FlitoClient`.
 //!
 //! `/remove` accepts EITHER a single raw image body (Content-Type image/*) OR a
 //! multipart body with one-or-more repeated `images` file parts (batch). All the
-//! tuning knobs ride as query-string params and are forwarded to the upstream.
+//! tuning knobs ride as query-string params.
 //! The response is JSON `{ count, results:[{ url }], generation_id, backend,
 //! elapsed_seconds }`: the cutouts are written to the gallery and served from
 //! `/api/v1/generations/{id}/file/{n}`, never inlined as base64.
@@ -12,9 +11,6 @@
 //! That makes gallery storage a hard requirement here, not an option — an id
 //! pointing at nothing is worse than a loud 503, so `/remove` refuses before it
 //! touches the engine when `generations_dir` is unset.
-//!
-//! Mirrors routes/images.rs for the request-shape detection + multipart parsing,
-//! but without the GPU-gate / heavy-slot dance (matting is ungated).
 
 use axum::{
     Json, Router,
@@ -24,7 +20,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use base64::Engine as _;
 use bytes::Bytes;
 use koblem_client::types::{MattingRemoveResponse, MattingResultImage};
 use serde::{Deserialize, Serialize};
@@ -32,10 +27,10 @@ use serde_json::json;
 
 use crate::AppState;
 use crate::auth::require_auth;
-use crate::matting::RemoveOptions;
+use crate::flito::{self, MatteOptions};
 use crate::routes::tier2_helpers::{
     OutputBytes, collect_multipart_images, generation_file_url, generations_root,
-    image_filename_for, persist_generation,
+    persist_generation,
 };
 
 /// 64 MB body cap — covers a handful of large source images in one batch.
@@ -49,11 +44,10 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// Query knobs for `/remove`, parsed from the URL. Every field is optional and
-/// maps 1:1 onto `RemoveOptions`.
+/// maps 1:1 onto `MatteOptions`.
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct RemoveQuery {
-    backend: Option<String>,
-    process_res: Option<u32>,
+    model: Option<String>,
     sensitivity: Option<f32>,
     mask_blur: Option<i32>,
     mask_offset: Option<i32>,
@@ -64,11 +58,10 @@ struct RemoveQuery {
     mask_only: Option<bool>,
 }
 
-impl From<RemoveQuery> for RemoveOptions {
+impl From<RemoveQuery> for MatteOptions {
     fn from(q: RemoveQuery) -> Self {
-        RemoveOptions {
-            backend: q.backend,
-            process_res: q.process_res,
+        MatteOptions {
+            model: q.model,
             sensitivity: q.sensitivity,
             mask_blur: q.mask_blur,
             mask_offset: q.mask_offset,
@@ -91,10 +84,10 @@ async fn remove(
     if let Some(resp) = auth_gate(&state, &headers).await {
         return resp;
     }
-    if !state.matting.is_configured() {
+    if !state.flito.is_configured() {
         return err(
             StatusCode::SERVICE_UNAVAILABLE,
-            "matting service not configured (set MATTING_SERVICE_URL)",
+            "flito service not configured (set FLITO_SERVICE_URL)",
         );
     }
     // The cutouts are delivered as gallery URLs, so refuse now rather than
@@ -107,13 +100,13 @@ async fn remove(
         );
     }
 
-    // Snapshot the restorable knobs before `query` is consumed into RemoveOptions.
+    // Snapshot the restorable knobs before `query` is consumed into MatteOptions.
     // The image itself rides in the body and can't be replayed into the form.
     let restore_meta = crate::routes::tier2_helpers::meta_from_request(
         &query,
         &[("had_image_inputs", json!(true))],
     );
-    let opts: RemoveOptions = query.into();
+    let opts: MatteOptions = query.into();
 
     let content_type = headers
         .get(header::CONTENT_TYPE)
@@ -124,13 +117,13 @@ async fn remove(
 
     // Collect the input images: a multipart batch (repeated `images`/`image`
     // file parts) or a single raw body.
-    let images: Vec<(String, Bytes)> = if is_multipart {
+    let images: Vec<Bytes> = if is_multipart {
         let mp = match Multipart::from_request(request, &state).await {
             Ok(mp) => mp,
             Err(e) => return err(StatusCode::BAD_REQUEST, &format!("bad multipart: {e}")),
         };
         match collect_multipart_images(mp).await {
-            Ok(imgs) if !imgs.is_empty() => imgs,
+            Ok(imgs) if !imgs.is_empty() => imgs.into_iter().map(|(_, bytes)| bytes).collect(),
             Ok(_) => return err(StatusCode::BAD_REQUEST, "no image parts in multipart body"),
             Err(e) => return err(StatusCode::BAD_REQUEST, &e),
         }
@@ -142,38 +135,22 @@ async fn remove(
         if bytes.is_empty() {
             return err(StatusCode::BAD_REQUEST, "empty image body");
         }
-        vec![(image_filename_for(&content_type), bytes)]
+        vec![bytes]
     };
 
-    match state.matting.remove_batch(&images, &opts).await {
-        Ok(r) => {
-            // One file per result, in order — `results[i]` is `outputs[i]`, so a
-            // single undecodable entry fails the request rather than silently
-            // shifting every url after it onto the wrong cutout.
-            let b64 = base64::engine::general_purpose::STANDARD;
-            let mut files: Vec<OutputBytes> = Vec::with_capacity(r.results.len());
-            for x in &r.results {
-                match b64.decode(&x.png_base64) {
-                    Ok(bytes) => files.push(OutputBytes {
-                        ext: "png".to_string(),
-                        mime: "image/png".to_string(),
-                        kind: "image".to_string(),
-                        bytes: Bytes::from(bytes),
-                    }),
-                    Err(e) => {
-                        return err(
-                            StatusCode::BAD_GATEWAY,
-                            &format!("matting-server returned an undecodable cutout: {e}"),
-                        );
-                    }
-                }
-            }
-            if files.is_empty() {
-                return err(
-                    StatusCode::BAD_GATEWAY,
-                    "matting-server returned no cutouts",
-                );
-            }
+    match state.flito.matte(&images, &opts).await {
+        Ok(cutouts) => {
+            // One file per result, in order — `results[i]` is `outputs[i]`.
+            let files: Vec<OutputBytes> = cutouts
+                .pngs
+                .into_iter()
+                .map(|bytes| OutputBytes {
+                    ext: "png".to_string(),
+                    mime: "image/png".to_string(),
+                    kind: "image".to_string(),
+                    bytes,
+                })
+                .collect();
             let Some(generation_id) =
                 persist_generation(&state, "matting", "remove", restore_meta, &files).await
             else {
@@ -184,58 +161,37 @@ async fn remove(
                 );
             };
             Json(MattingRemoveResponse {
-                count: r.count,
+                count: files.len() as u32,
                 results: (0..files.len())
                     .map(|i| MattingResultImage {
                         url: generation_file_url(&generation_id, i),
                     })
                     .collect(),
-                backend: r.backend,
-                elapsed_seconds: r.elapsed_seconds,
+                backend: cutouts.model,
+                elapsed_seconds: Some(cutouts.elapsed_seconds),
                 generation_id,
             })
             .into_response()
         }
-        Err(crate::matting::Error::NotConfigured) => err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "matting service not configured",
-        ),
-        Err(crate::matting::Error::Upstream(status, body)) => {
-            let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
-            err(code, &format!("matting-server: {body}"))
+        Err(e @ (flito::Error::NotConfigured | flito::Error::Disabled)) => {
+            err(StatusCode::SERVICE_UNAVAILABLE, &e.to_string())
         }
-        Err(e) => err(StatusCode::BAD_GATEWAY, &format!("matting-server: {e}")),
+        Err(flito::Error::Upstream(status, body)) => {
+            let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+            err(code, &format!("flito: {body}"))
+        }
+        Err(e) => err(StatusCode::BAD_GATEWAY, &format!("flito: {e}")),
     }
 }
 
 /// `GET /api/v1/matting/health` — ungated liveness probe (UI bootstrap).
 async fn health(State(state): State<AppState>) -> Response {
-    if !state.matting.is_configured() {
-        return Json(json!({
-            "healthy": false,
-            "worker_alive": false,
-            "configured": false,
-        }))
-        .into_response();
-    }
-    match state.matting.health().await {
-        Ok(h) => Json(json!({
-            "healthy": h.healthy,
-            "status": h.status,
-            "worker_alive": h.worker_alive,
-            "backend": h.backend,
-            "native_size": h.native_size,
-            "in_flight": h.in_flight,
-            "configured": true,
-        }))
-        .into_response(),
-        Err(_) => Json(json!({
-            "healthy": false,
-            "worker_alive": false,
-            "configured": true,
-        }))
-        .into_response(),
-    }
+    let healthy = state.flito.health().await.is_ok_and(|h| h.status == "ok");
+    Json(json!({
+        "healthy": healthy,
+        "configured": state.flito.is_configured(),
+    }))
+    .into_response()
 }
 
 async fn auth_gate(state: &AppState, headers: &HeaderMap) -> Option<Response> {

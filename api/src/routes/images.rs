@@ -38,7 +38,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use base64::Engine as _;
 use bytes::Bytes;
 use serde_json::{Value, json};
 use tracing::warn;
@@ -52,7 +51,7 @@ use koblem_client::types::{
 use crate::AppState;
 use crate::auth::require_auth;
 use crate::director_assets::{self, AssetJson};
-use crate::matting::RemoveOptions;
+use crate::flito::MatteOptions;
 use crate::repositories::gpu_jobs as queue_store;
 use crate::repositories::gpu_logs::CreateLog;
 use crate::routes::engine_cancel;
@@ -77,12 +76,10 @@ pub fn routes() -> Router<AppState> {
 
 // Request/response wire types live in `koblem_client::types` (imported above,
 // shared with the `kob` CLI). The conversion of the chained background-removal
-// params into the matting client's `RemoveOptions` stays server-side because
-// `RemoveOptions` carries the upstream query-building logic.
-fn bg_to_remove_options(bg: &BackgroundRemoval) -> RemoveOptions {
-    RemoveOptions {
-        backend: bg.backend.clone(),
-        process_res: bg.process_res,
+// params into `MatteOptions` stays server-side because that is flito's spelling.
+fn matte_options(bg: &BackgroundRemoval) -> MatteOptions {
+    MatteOptions {
+        model: bg.model.clone(),
         sensitivity: bg.sensitivity,
         mask_blur: bg.mask_blur,
         mask_offset: bg.mask_offset,
@@ -95,7 +92,7 @@ fn bg_to_remove_options(bg: &BackgroundRemoval) -> RemoveOptions {
 }
 
 /// Outcome of the chained matting step — the cutouts, a non-fatal error and/or
-/// the matting service's reported backend + wall time. Shared with
+/// the network that made them + wall time. Shared with
 /// `routes::krea2`, which chains the identical post-render step onto its own
 /// images.
 #[derive(Default)]
@@ -679,11 +676,10 @@ pub(crate) fn image_ext_mime(format: Option<&str>) -> (&'static str, &'static st
     }
 }
 
-/// Batch-pass every rendered image through the matting service and hand back one
-/// cutout per input, in order. Any shortfall — a short result set, an
-/// undecodable cutout — drops the whole set and reports the failure instead:
-/// this step is non-fatal (the render already succeeded), but a partial set
-/// would pair a cutout with the wrong render, so it is all or nothing.
+/// Pass every rendered image through flito and hand back one cutout per input,
+/// in order. One failure drops the whole set and is reported instead: this step
+/// is non-fatal (the render already succeeded), but a partial set would pair a
+/// cutout with the wrong render, so it is all or nothing.
 ///
 /// Engine-agnostic (it only ever sees decoded image bytes), so `routes::krea2`
 /// reuses it verbatim for its own chained background removal.
@@ -695,50 +691,20 @@ pub(crate) async fn run_background_removal(
     if images.is_empty() {
         return BgRemovalOutcome::default();
     }
-    if !state.matting.is_configured() {
+    if !state.flito.is_configured() {
         return BgRemovalOutcome::failed("background-removal service not configured".to_string());
     }
-
-    let batch: Vec<(String, Bytes)> = images
-        .iter()
-        .enumerate()
-        .map(|(i, bytes)| (format!("image-{i}.png"), bytes.clone()))
-        .collect();
-
-    let r = match state
-        .matting
-        .remove_batch(&batch, &bg_to_remove_options(bg))
-        .await
-    {
-        Ok(r) => r,
+    match state.flito.matte(images, &matte_options(bg)).await {
+        Ok(r) => BgRemovalOutcome {
+            cutouts: r.pngs,
+            error: None,
+            backend: r.model,
+            elapsed_seconds: Some(r.elapsed_seconds),
+        },
         Err(e) => {
             warn!(error = %e, "background removal after render failed");
-            return BgRemovalOutcome::failed(format!("background removal failed: {e}"));
+            BgRemovalOutcome::failed(format!("background removal failed: {e}"))
         }
-    };
-    if r.results.len() != images.len() {
-        return BgRemovalOutcome::failed(format!(
-            "background removal returned {} cutouts for {} images",
-            r.results.len(),
-            images.len()
-        ));
-    }
-    let b64 = base64::engine::general_purpose::STANDARD;
-    let cutouts: Result<Vec<Bytes>, _> = r
-        .results
-        .iter()
-        .map(|res| b64.decode(&res.png_base64).map(Bytes::from))
-        .collect();
-    match cutouts {
-        Ok(cutouts) => BgRemovalOutcome {
-            cutouts,
-            error: None,
-            backend: r.backend,
-            elapsed_seconds: r.elapsed_seconds,
-        },
-        Err(e) => BgRemovalOutcome::failed(format!(
-            "background removal returned an undecodable cutout: {e}"
-        )),
     }
 }
 

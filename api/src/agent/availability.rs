@@ -71,7 +71,6 @@ async fn engine_live(state: &AppState, kind: ServiceKind) -> bool {
         ServiceKind::Music => state.music.is_configured(),
         ServiceKind::Sa3 => state.sa3.is_configured(),
         ServiceKind::Songgen => state.songgen.is_configured(),
-        ServiceKind::Matting => state.matting.is_configured(),
         ServiceKind::Flito => state.flito.is_configured(),
         ServiceKind::Pixal3d => state.pixal3d.is_configured(),
         // TTS/STT/Vision clients carry their URL in the gate's service table
@@ -96,7 +95,6 @@ async fn healthy(state: &AppState, kind: ServiceKind) -> bool {
         ServiceKind::Music => state.music.healthy().await,
         ServiceKind::Sa3 => state.sa3.healthy().await,
         ServiceKind::Songgen => state.songgen.healthy().await,
-        ServiceKind::Matting => state.matting.health().await.is_ok(),
         // The service answers /v1/health without initialising CUDA, so this costs nothing
         // and is honest about whether a render could actually start.
         ServiceKind::Flito => state

@@ -981,14 +981,14 @@ fn matting_remove_json() {
             results: vec![MattingResultImage {
                 url: "/api/v1/generations/gid/file/0".to_string(),
             }],
-            backend: Some("rmbg".to_string()),
+            backend: Some("ben3".to_string()),
             elapsed_seconds: Some(0.25),
             generation_id: "gid".to_string(),
         },
         json!({
             "count": 1,
             "results": [{ "url": "/api/v1/generations/gid/file/0" }],
-            "backend": "rmbg",
+            "backend": "ben3",
             "elapsed_seconds": 0.25,
             "generation_id": "gid",
         }),
@@ -1008,184 +1008,6 @@ fn matting_result_urls_index_the_generation_row() {
         generation_file_url("gid", 3),
         "/api/v1/generations/gid/file/3"
     );
-}
-
-// ── depth (route-local; pinned so the /depth reply can't drift) ─────────────
-
-/// The min/max are the ONLY way to denormalise the 16-bit PNGs, so dropping one
-/// turns the reply into a picture rather than data. Pinned fully populated.
-#[test]
-fn depth_response_json() {
-    use crate::routes::depth::{DepthMaps, DepthResultOut, DepthRouteResponse};
-    eq(
-        &DepthRouteResponse {
-            count: 1,
-            results: vec![DepthResultOut {
-                width: 512,
-                height: 512,
-                maps: DepthMaps::Stored {
-                    depth_url: "/api/v1/generations/gid/file/0".to_string(),
-                    confidence_url: Some("/api/v1/generations/gid/file/1".to_string()),
-                },
-                depth_min: 0.7608,
-                depth_max: 2.6982,
-                confidence_min: Some(0.927),
-                confidence_max: Some(4.5383),
-            }],
-            model: Some("depth-anything-3".to_string()),
-            depth_polarity: Some("distance".to_string()),
-            backend: Some("vulkan".to_string()),
-            elapsed_seconds: Some(0.381),
-            generation_id: Some("gid".to_string()),
-        },
-        json!({
-            "count": 1,
-            "results": [{
-                "width": 512,
-                "height": 512,
-                "depth_url": "/api/v1/generations/gid/file/0",
-                "confidence_url": "/api/v1/generations/gid/file/1",
-                "depth_min": 0.7608,
-                "depth_max": 2.6982,
-                "confidence_min": 0.927,
-                "confidence_max": 4.5383,
-            }],
-            "model": "depth-anything-3",
-            "depth_polarity": "distance",
-            "backend": "vulkan",
-            "elapsed_seconds": 0.381,
-            "generation_id": "gid",
-        }),
-    );
-}
-
-/// The DEFAULT model, Depth-Anything V2, has no confidence head. Its absence is
-/// the shape — no url, no bounds, no fabricated constant — and `depth_polarity`
-/// flips with it, because V2 emits disparity (larger is NEARER) where DA3 emits
-/// distance.
-#[test]
-fn depth_response_without_confidence_json() {
-    use crate::routes::depth::{DepthMaps, DepthResultOut, DepthRouteResponse};
-    eq(
-        &DepthRouteResponse {
-            count: 1,
-            results: vec![DepthResultOut {
-                width: 512,
-                height: 512,
-                maps: DepthMaps::Stored {
-                    depth_url: "/api/v1/generations/gid/file/0".to_string(),
-                    confidence_url: None,
-                },
-                depth_min: 0.0,
-                depth_max: 1.0,
-                confidence_min: None,
-                confidence_max: None,
-            }],
-            model: Some("depth-anything-v2".to_string()),
-            depth_polarity: Some("disparity".to_string()),
-            backend: Some("vulkan".to_string()),
-            elapsed_seconds: Some(0.12),
-            generation_id: Some("gid".to_string()),
-        },
-        json!({
-            "count": 1,
-            "results": [{
-                "width": 512,
-                "height": 512,
-                "depth_url": "/api/v1/generations/gid/file/0",
-                "depth_min": 0.0,
-                "depth_max": 1.0,
-            }],
-            "model": "depth-anything-v2",
-            "depth_polarity": "disparity",
-            "backend": "vulkan",
-            "elapsed_seconds": 0.12,
-            "generation_id": "gid",
-        }),
-    );
-}
-
-/// `?inline=true`: the same bounds, the pixels instead of a place to find them,
-/// and no `generation_id` — nothing was filed, so there is nothing to name.
-#[test]
-fn depth_inline_response_json() {
-    use crate::routes::depth::{DepthMaps, DepthResultOut, DepthRouteResponse};
-    eq(
-        &DepthRouteResponse {
-            count: 1,
-            results: vec![DepthResultOut {
-                width: 512,
-                height: 512,
-                maps: DepthMaps::Inline {
-                    depth_png_base64: "iVBORw0=".to_string(),
-                    confidence_png_base64: Some("iVBORw1=".to_string()),
-                },
-                depth_min: 0.7608,
-                depth_max: 2.6982,
-                confidence_min: Some(0.927),
-                confidence_max: Some(4.5383),
-            }],
-            model: Some("depth-anything-3".to_string()),
-            depth_polarity: Some("distance".to_string()),
-            backend: Some("vulkan".to_string()),
-            elapsed_seconds: Some(0.381),
-            generation_id: None,
-        },
-        json!({
-            "count": 1,
-            "results": [{
-                "width": 512,
-                "height": 512,
-                "depth_png_base64": "iVBORw0=",
-                "confidence_png_base64": "iVBORw1=",
-                "depth_min": 0.7608,
-                "depth_max": 2.6982,
-                "confidence_min": 0.927,
-                "confidence_max": 4.5383,
-            }],
-            "model": "depth-anything-3",
-            "depth_polarity": "distance",
-            "backend": "vulkan",
-            "elapsed_seconds": 0.381,
-        }),
-    );
-}
-
-/// The maps are filed consecutively in the order they are pushed — depth, then
-/// confidence only when the model produced one. A drift here hands a client the
-/// wrong image's map.
-#[test]
-fn depth_result_urls_index_the_generation_row_in_push_order() {
-    use crate::routes::tier2_helpers::generation_file_url;
-    for i in 0..6usize {
-        assert_eq!(
-            generation_file_url("gid", i),
-            format!("/api/v1/generations/gid/file/{i}")
-        );
-    }
-}
-
-/// Pins the upstream `/depth` contract this client deserialises.
-#[test]
-fn depth_upstream_response_parses() {
-    let raw = json!({
-        "count": 1,
-        "results": [{
-            "width": 512, "height": 512,
-            "depth_png_base64": "AA==", "confidence_png_base64": "AQ==",
-            "depth_min": 0.7608, "depth_max": 2.6982,
-            "confidence_min": 0.927, "confidence_max": 4.5383,
-        }],
-        "elapsed_seconds": 0.381,
-        "backend": "vulkan",
-    });
-    let parsed: crate::depth::DepthResponse = serde_json::from_value(raw).unwrap();
-    assert_eq!(parsed.count, 1);
-    assert_eq!(parsed.backend.as_deref(), Some("vulkan"));
-    let r = &parsed.results[0];
-    assert_eq!((r.width, r.height), (512, 512));
-    assert_eq!(r.confidence_png_base64.as_deref(), Some("AQ=="));
-    assert!((r.depth_max - 2.6982).abs() < f64::EPSILON);
 }
 
 // ── character sheet (route-local; paperworld deserialises it by hand) ────────
@@ -1303,8 +1125,6 @@ fn summon_stage_event_names() {
         (Stage::Sheet, "sheet"),
         (Stage::Image, "image"),
         (Stage::Sound, "sound"),
-        (Stage::Depth, "depth"),
-        (Stage::Parts, "parts"),
         (Stage::Ready, "ready"),
     ] {
         assert_eq!(stage.name(), name);
@@ -1359,260 +1179,6 @@ fn summon_sound_stage_json() {
     );
 }
 
-/// `depth` — the `?inline=true` result shape for the one sprite, flattened, plus
-/// how long it took. The bounds are the only way to denormalise the 16-bit PNGs,
-/// so they are pinned alongside the maps.
-#[test]
-fn summon_depth_stage_json() {
-    use crate::routes::depth::{DepthMaps, DepthResultOut};
-    use crate::routes::summon::DepthStage;
-    eq(
-        &DepthStage {
-            maps: DepthResultOut {
-                width: 1024,
-                height: 1024,
-                maps: DepthMaps::Inline {
-                    depth_png_base64: "iVBORw0=".to_string(),
-                    confidence_png_base64: Some("iVBORw1=".to_string()),
-                },
-                depth_min: 0.7608,
-                depth_max: 2.6982,
-                confidence_min: Some(0.927),
-                confidence_max: Some(4.5383),
-            },
-            render_ms: 96,
-        },
-        json!({
-            "width": 1024,
-            "height": 1024,
-            "depth_png_base64": "iVBORw0=",
-            "confidence_png_base64": "iVBORw1=",
-            "depth_min": 0.7608,
-            "depth_max": 2.6982,
-            "confidence_min": 0.927,
-            "confidence_max": 4.5383,
-            "render_ms": 96,
-        }),
-    );
-}
-
-/// `parts` — the masks for the sheet's moving parts, over the same pixels the
-/// `image` event carried. `name` is the SHEET's own part name, not the singular
-/// phrase that found it, so the consumer pairs masks onto parts by name.
-#[test]
-fn summon_parts_stage_json() {
-    use crate::routes::parts::{PartMaskRef, PartOut};
-    use crate::routes::summon::PartsStage;
-    eq(
-        &PartsStage {
-            width: 1024,
-            height: 1024,
-            parts: vec![
-                PartOut {
-                    name: "wings".to_string(),
-                    score: 0.6,
-                    bbox: [10.0, 20.0, 110.0, 220.0],
-                    area: 4096,
-                    mask: PartMaskRef::Inline {
-                        mask_png_base64: "iVBORw0=".to_string(),
-                    },
-                },
-                PartOut {
-                    name: "legs".to_string(),
-                    score: 0.79,
-                    bbox: [1.0, 2.0, 3.0, 4.0],
-                    area: 512,
-                    mask: PartMaskRef::Inline {
-                        mask_png_base64: "iVBORw1=".to_string(),
-                    },
-                },
-            ],
-            render_ms: 6300,
-        },
-        json!({
-            "width": 1024,
-            "height": 1024,
-            "parts": [
-                {
-                    "name": "wings",
-                    "score": 0.6,
-                    "box": [10.0, 20.0, 110.0, 220.0],
-                    "area": 4096,
-                    "mask_png_base64": "iVBORw0=",
-                },
-                {
-                    "name": "legs",
-                    "score": 0.79,
-                    "box": [1.0, 2.0, 3.0, 4.0],
-                    "area": 512,
-                    "mask_png_base64": "iVBORw1=",
-                },
-            ],
-            "render_ms": 6300,
-        }),
-    );
-}
-
-// ── parts (route-local; pinned so the /parts reply can't drift) ─────────────
-
-/// A mask PNG is only usable against the pixels it indexes and the phrase that
-/// found it, so the dimensions, the phrases and each box travel with the urls.
-#[test]
-fn parts_response_json() {
-    use crate::routes::parts::{PartMaskRef, PartOut, PartsRouteResponse};
-    eq(
-        &PartsRouteResponse {
-            width: 1024,
-            height: 1024,
-            prompts: vec!["arm".to_string(), "leg".to_string()],
-            count: 2,
-            parts: vec![
-                PartOut {
-                    name: "arm".to_string(),
-                    score: 0.6,
-                    bbox: [10.0, 20.0, 110.0, 220.0],
-                    area: 4096,
-                    mask: PartMaskRef::Stored {
-                        mask_url: "/api/v1/generations/gid/file/0".to_string(),
-                    },
-                },
-                PartOut {
-                    name: "leg".to_string(),
-                    score: 0.79,
-                    bbox: [1.0, 2.0, 3.0, 4.0],
-                    area: 512,
-                    mask: PartMaskRef::Stored {
-                        mask_url: "/api/v1/generations/gid/file/1".to_string(),
-                    },
-                },
-            ],
-            model: Some("sam3".to_string()),
-            encode_seconds: Some(4.2),
-            decode_seconds: vec![1.01, 0.98],
-            elapsed_seconds: Some(6.3),
-            backend: Some("vulkan".to_string()),
-            generation_id: Some("gid".to_string()),
-        },
-        json!({
-            "width": 1024,
-            "height": 1024,
-            "prompts": ["arm", "leg"],
-            "count": 2,
-            "parts": [
-                {
-                    "name": "arm",
-                    "score": 0.6,
-                    "box": [10.0, 20.0, 110.0, 220.0],
-                    "area": 4096,
-                    "mask_url": "/api/v1/generations/gid/file/0",
-                },
-                {
-                    "name": "leg",
-                    "score": 0.79,
-                    "box": [1.0, 2.0, 3.0, 4.0],
-                    "area": 512,
-                    "mask_url": "/api/v1/generations/gid/file/1",
-                },
-            ],
-            "model": "sam3",
-            "encode_seconds": 4.2,
-            "decode_seconds": [1.01, 0.98],
-            "elapsed_seconds": 6.3,
-            "backend": "vulkan",
-            "generation_id": "gid",
-        }),
-    );
-}
-
-/// `?inline=true` — the pixels themselves, and no evidence they were ever filed.
-#[test]
-fn parts_inline_response_json() {
-    use crate::routes::parts::{PartMaskRef, PartOut, PartsRouteResponse};
-    eq(
-        &PartsRouteResponse {
-            width: 512,
-            height: 512,
-            prompts: vec!["arm".to_string()],
-            count: 1,
-            parts: vec![PartOut {
-                name: "arm".to_string(),
-                score: 0.41,
-                bbox: [0.0, 0.0, 8.0, 8.0],
-                area: 64,
-                mask: PartMaskRef::Inline {
-                    mask_png_base64: "iVBORw0=".to_string(),
-                },
-            }],
-            model: Some("sam3".to_string()),
-            encode_seconds: Some(4.2),
-            decode_seconds: vec![1.01],
-            elapsed_seconds: Some(5.3),
-            backend: Some("cpu".to_string()),
-            generation_id: None,
-        },
-        json!({
-            "width": 512,
-            "height": 512,
-            "prompts": ["arm"],
-            "count": 1,
-            "parts": [{
-                "name": "arm",
-                "score": 0.41,
-                "box": [0.0, 0.0, 8.0, 8.0],
-                "area": 64,
-                "mask_png_base64": "iVBORw0=",
-            }],
-            "model": "sam3",
-            "encode_seconds": 4.2,
-            "decode_seconds": [1.01],
-            "elapsed_seconds": 5.3,
-            "backend": "cpu",
-        }),
-    );
-}
-
-/// Pins the upstream `/parts` contract this client deserialises — `box` is the
-/// wire name and a Rust keyword, so a rename here silently drops every box.
-#[test]
-fn parts_upstream_response_parses() {
-    let raw = json!({
-        "width": 1024, "height": 1024,
-        "prompts": ["arm", "leg"],
-        "count": 1,
-        "parts": [{
-            "name": "arm", "score": 0.48, "box": [10.0, 20.0, 110.0, 220.0],
-            "area": 4096, "mask_png_base64": "iVBORw0=",
-        }],
-        "model": "sam3", "encode_seconds": 4.2, "decode_seconds": [1.01, 0.98],
-        "elapsed_seconds": 6.3, "backend": "vulkan",
-    });
-    let parsed: crate::parts::PartsResponse = serde_json::from_value(raw).unwrap();
-    assert_eq!(parsed.parts[0].bbox, [10.0, 20.0, 110.0, 220.0]);
-    assert_eq!(parsed.parts[0].area, 4096);
-    assert_eq!(parsed.parts[0].name, "arm");
-}
-
-/// The masks are registered against the consumer's own alpha crop
-/// PROPORTIONALLY, so an event without the frame they are at is one it cannot
-/// use — and a missing key is invisible from this side of the stream. Pinned as
-/// an exact field SET, not a subset.
-#[test]
-fn summon_parts_stage_carries_the_frame_the_masks_are_at() {
-    use crate::routes::summon::PartsStage;
-    let v = serde_json::to_value(PartsStage {
-        width: 512,
-        height: 288,
-        parts: vec![],
-        render_ms: 6300,
-    })
-    .unwrap();
-    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
-    keys.sort_unstable();
-    assert_eq!(keys, ["height", "parts", "render_ms", "width"]);
-    assert_eq!(v["width"], 512);
-    assert_eq!(v["height"], 288);
-}
-
 /// `error` — one stage failing is an event, not the end of the stream, so it has
 /// to say which stage it was about in the same spelling as that stage's event.
 #[test]
@@ -1636,8 +1202,6 @@ fn summon_ready_stage_json() {
             sheet_ok: true,
             image_ok: true,
             sound_ok: false,
-            depth_ok: true,
-            parts_ok: true,
             render_ms: 12_400,
             gate_wait_ms: 4200,
         },
@@ -1645,8 +1209,6 @@ fn summon_ready_stage_json() {
             "sheet_ok": true,
             "image_ok": true,
             "sound_ok": false,
-            "depth_ok": true,
-            "parts_ok": true,
             "render_ms": 12_400,
             "gate_wait_ms": 4200,
         }),

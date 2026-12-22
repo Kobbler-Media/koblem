@@ -4700,30 +4700,27 @@ async fn prepare_reference_bytes(
     let cutout: Bytes = if skip_matte {
         body.clone()
     } else {
-        if !state.matting.is_configured() {
+        if !state.flito.is_configured() {
             return Err((
                 StatusCode::SERVICE_UNAVAILABLE,
                 json!({"error": "matting service not configured — supply a reference already cut out on white, or skip preparation"}),
             ));
         }
-        let opts = crate::matting::RemoveOptions {
+        let opts = crate::flito::MatteOptions {
             bg_mode: Some("alpha".to_string()),
             refine: Some(true),
             ..Default::default()
         };
-        // Raw PNG rather than `png_base64`: one image, and the caller wants bytes (§5a-a).
-        match state
-            .matting
-            .remove_single_raw("reference.png", body, &opts)
-            .await
-        {
-            Ok(cutout) if cutout.png.is_empty() => {
-                return Err((
-                    StatusCode::BAD_GATEWAY,
-                    json!({"error": "matting returned no image"}),
-                ));
-            }
-            Ok(cutout) => cutout.png,
+        match state.flito.matte(&[body], &opts).await {
+            Ok(mut cutouts) => match cutouts.pngs.pop() {
+                Some(png) if !png.is_empty() => png,
+                _ => {
+                    return Err((
+                        StatusCode::BAD_GATEWAY,
+                        json!({"error": "matting returned no image"}),
+                    ));
+                }
+            },
             Err(e) => {
                 warn!(error = %e, "reference matting failed");
                 return Err((

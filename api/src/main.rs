@@ -3,7 +3,6 @@ mod auth;
 mod beefy;
 mod config;
 mod context;
-mod depth;
 mod director_assets;
 mod director_think;
 mod fixtures;
@@ -14,14 +13,12 @@ mod krea2;
 mod llama;
 mod ltx_jobs;
 mod ltx_video;
-mod matting;
 mod media_sign;
 mod minimax_h3;
 mod music;
 mod music3;
 mod music3_prompt;
 mod nats;
-mod parts;
 mod pixal3d;
 mod pixal3d_jobs;
 mod prompt_engine;
@@ -224,18 +221,7 @@ pub struct AppState {
     /// same code path. `LtxJob::engine` says which client owns a job, and is also what decides the
     /// clip's container (mp4 here, webm on LTX).
     pub minimax_h3: minimax_h3::MinimaxH3Client,
-    /// Background-removal (matting) engine — vision.cpp BiRefNet / RMBG-2.0.
-    /// Gated under the budget scheduler as `matting` (~3.5 GB peak at res 2048).
-    pub matting: matting::MattingClient,
-    /// Depth-estimation engine — the SAME vision-server binary/worker as
-    /// `matting`, so it acquires the `matting` budget line rather than one of its
-    /// own (see `depth.rs`).
-    pub depth: depth::DepthClient,
-    /// SAM 3 part segmentation — the SAME vision-server container, worker and
-    /// budget line as `matting`/`depth`, so it is built from the depth URL and
-    /// shares that gate line (see `parts.rs`).
-    pub parts: parts::PartsClient,
-    /// flito, the image-to-rig service. Scheduled under its own tested VRAM
+    /// flito: background removal, and photo → rigged model. Scheduled under its own tested VRAM
     /// budget line.
     pub flito: flito::FlitoClient,
     /// **Pixal3D** — the longcat-rig `avatar_server`. Its own client, its own store and its own
@@ -484,11 +470,6 @@ async fn main() {
     // engines serialise on VRAM instead of clobbering one shared slot.
     let krea2_url = resolve_gpu_url(&db, "krea2_server_url", &config.krea2_url).await;
 
-    // matting-server (vision.cpp background removal) URL. Now gated under the
-    // budget scheduler as `matting`; the MattingClient self-registers the URL so
-    // the gate can SIGKILL its worker on eviction/disable.
-    let matting_url = resolve_gpu_url(&db, "matting_service_url", &config.matting_url).await;
-
     // GPU-service clients. They all share the same GpuLock.
     let vision = vision::VisionClient::new(
         vision_url,
@@ -544,8 +525,6 @@ async fn main() {
     let minimax_h3_url =
         resolve_gpu_url(&db, "minimax_h3_server_url", &config.minimax_h3_url).await;
     let minimax_h3 = minimax_h3::MinimaxH3Client::new(minimax_h3_url, gpu.clone());
-    // Gated under the budget scheduler as `matting` (self-registers its URL).
-    let matting = matting::MattingClient::new(matting_url.clone(), gpu.clone());
     let flito_url = resolve_gpu_url(&db, "flito_service_url", &config.flito_url).await;
     let flito = flito::FlitoClient::new(flito_url, gpu.clone());
     // Pixal3D (longcat-rig). Same resolution order as every other engine — the DB `settings` row
@@ -567,27 +546,6 @@ async fn main() {
              mount it at this absolute path.",
         );
     }
-
-    // vision-server `/depth` (Depth-Anything V2 by default). Same container as matting today,
-    // its own URL so it can move later. Shares matting's gate budget line and,
-    // with it, matting's gate URL registration — so if the two ever point at
-    // different hosts the gate can no longer SIGKILL the depth worker.
-    let depth_url = resolve_gpu_url(&db, "depth_service_url", &config.depth_url).await;
-    let trimmed = |s: &str| s.trim().trim_end_matches('/').to_string();
-    if let Some(d) = depth_url.as_deref()
-        && matting_url.as_deref().map(trimmed) != Some(trimmed(d))
-    {
-        warn!(
-            depth_url = %d,
-            matting_url = matting_url.as_deref().unwrap_or("<unset>"),
-            "depth and matting point at different hosts; depth shares matting's gate budget \
-             line and the gate can only unload the worker reachable via MATTING_SERVICE_URL"
-        );
-    }
-    let depth = depth::DepthClient::new(depth_url.clone(), gpu.clone());
-    // `/parts` is a third endpoint on that same container, so it takes the same
-    // URL rather than a settings key of its own.
-    let parts = parts::PartsClient::new(depth_url, gpu.clone());
 
     // Samples directory for tier-2 saved audio/image files. Configurable via
     // SAMPLES_DIR env (defaults to /var/lib/koblem/gpu_samples in container,
@@ -709,9 +667,6 @@ async fn main() {
         director_renders_dir: Arc::new(director_renders_dir),
         director_assets_dir: Arc::new(director_assets_dir.clone()),
         minimax_h3,
-        matting,
-        depth,
-        parts,
         flito,
         pixal3d,
         pixal3d_jobs,
@@ -776,8 +731,6 @@ async fn main() {
         .merge(routes::minimax_h3::routes())
         .merge(routes::ltx_director::routes())
         .merge(routes::matting::routes())
-        .merge(routes::depth::routes())
-        .merge(routes::parts::routes())
         .merge(routes::three_d::routes())
         .merge(routes::pixal3d::routes())
         .merge(routes::stt_playground::routes())

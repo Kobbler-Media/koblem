@@ -50,7 +50,8 @@ use tracing::warn;
 use koblem_client::types::Sa3GenerateRequest;
 
 use crate::AppState;
-use crate::matting::RemoveOptions;
+use crate::auth::require_auth;
+use crate::flito::MatteOptions;
 use crate::repositories::gpu_logs::CreateLog;
 use crate::routes::tier2_helpers::{extract_caller, inject_gpu, log_async};
 
@@ -88,7 +89,7 @@ const MIN_SECONDS: f32 = 0.1;
 /// this is an invisible sprite, not a subtle one.
 const ALPHA_VISIBLE: u8 = 128;
 
-/// How many times to ask the matting service for a cut-out before giving up.
+/// How many times to ask flito for a cut-out before giving up.
 /// Two: the first attempt can land on a cold worker.
 const MATTING_ATTEMPTS: usize = 2;
 
@@ -196,6 +197,21 @@ pub(crate) fn key_ok(headers: &HeaderMap) -> bool {
     key_ok_against(expected_key(), headers)
 }
 
+/// The doorstop as an ALTERNATIVE to a real koblem credential, for the routes a
+/// game server reaches in the middle of a summon: `/summon` and `/3d`. A hit
+/// skips the session and api_keys lookups rather than falling through to them,
+/// because the shared secret grants nothing anywhere else.
+pub(crate) async fn key_or_auth_gate(state: &AppState, headers: &HeaderMap) -> Option<Response> {
+    if key_ok(headers)
+        || require_auth(&state.db, state.api_key.as_deref(), headers)
+            .await
+            .is_ok()
+    {
+        return None;
+    }
+    Some(err(StatusCode::UNAUTHORIZED, "unauthorized"))
+}
+
 // ── handler ──────────────────────────────────────────────────────────────────
 
 /// The body contract alone, with no auth check — split out from [`preflight`]
@@ -239,10 +255,10 @@ pub(crate) fn image_engines_ready(state: &AppState) -> Result<(), (StatusCode, S
             "krea2 service not configured (set KREA2_SERVICE_URL or the DB setting)".to_string(),
         ));
     }
-    if !state.matting.is_configured() {
+    if !state.flito.is_configured() {
         return Err((
             StatusCode::SERVICE_UNAVAILABLE,
-            "matting service not configured (set MATTING_SERVICE_URL) — a cut-out sprite is \
+            "flito service not configured (set FLITO_SERVICE_URL) — a cut-out sprite is \
              the only image these routes return, so they cannot run without it"
                 .to_string(),
         ));
@@ -412,23 +428,25 @@ async fn cutout_render(
     Ok((b64.encode(&cutout), backend))
 }
 
-/// Ask the matting service for an RGBA cut-out, retrying once. Returns the PNG
-/// bytes and the backend the service reported.
+/// Ask flito for an RGBA cut-out, retrying once. Returns the PNG
+/// bytes and the network the service reported.
 ///
 /// Every knob is left unset on purpose: the service's own defaults are the alpha
 /// cut-out, and `bg_mode`/`mask_only` are the two that would quietly produce
 /// something unusable here (a flattened image, or a greyscale mask).
 async fn cut_out(state: &AppState, rendered: Bytes) -> Result<(Bytes, Option<String>), String> {
-    let opts = RemoveOptions::default();
+    let opts = MatteOptions::default();
     let mut last = String::new();
     for attempt in 1..=MATTING_ATTEMPTS {
         match state
-            .matting
-            .remove_single_raw("oneshot.png", rendered.clone(), &opts)
+            .flito
+            .matte(std::slice::from_ref(&rendered), &opts)
             .await
         {
-            Ok(r) if r.png.is_empty() => last = "matting returned no results".to_string(),
-            Ok(r) => return Ok((r.png, r.backend)),
+            Ok(mut r) => match r.pngs.pop() {
+                Some(png) if !png.is_empty() => return Ok((png, r.model)),
+                _ => last = "matting returned no image".to_string(),
+            },
             Err(e) => last = format!("matting: {e}"),
         }
         warn!(attempt, error = %last, "oneshot background removal failed");

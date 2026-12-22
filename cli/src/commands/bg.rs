@@ -8,10 +8,9 @@ use crate::config::Config;
 /// render request as `remove_background`. Both read `[defaults.rmbg]`.
 #[derive(Args, Debug, Default, Clone)]
 pub struct BgArgs {
-    #[arg(long)]
-    pub backend: Option<String>,
-    #[arg(long)]
-    pub process_res: Option<u32>,
+    /// Network: ben3 (crisp edges, sees through glass) or rmbg (keeps loose hairs).
+    #[arg(id = "matting_model", long = "matting-model")]
+    pub model: Option<String>,
     #[arg(long)]
     pub sensitivity: Option<f32>,
     #[arg(long)]
@@ -36,13 +35,7 @@ impl BgArgs {
     pub fn resolve(&self, cfg: &Config, enabled: bool) -> BackgroundRemoval {
         BackgroundRemoval {
             enabled,
-            backend: self
-                .backend
-                .clone()
-                .or_else(|| cfg.def_str("rmbg", "backend")),
-            process_res: self
-                .process_res
-                .or_else(|| cfg.def_u32("rmbg", "process_res")),
+            model: self.model.clone().or_else(|| cfg.def_str("rmbg", "model")),
             sensitivity: self
                 .sensitivity
                 .or_else(|| cfg.def_f32("rmbg", "sensitivity")),
@@ -78,8 +71,7 @@ pub fn to_query(bg: &BackgroundRemoval) -> Vec<(&'static str, String)> {
             q.push((k, v));
         }
     };
-    push("backend", bg.backend.clone());
-    push("process_res", bg.process_res.map(|v| v.to_string()));
+    push("model", bg.model.clone());
     push("sensitivity", bg.sensitivity.map(|v| v.to_string()));
     push("mask_blur", bg.mask_blur.map(|v| v.to_string()));
     push("mask_offset", bg.mask_offset.map(|v| v.to_string()));
@@ -101,8 +93,7 @@ mod tests {
     #[test]
     fn every_matting_knob_survives_into_the_request() {
         let args = BgArgs {
-            backend: Some("birefnet".into()),
-            process_res: Some(2048),
+            model: Some("rmbg".into()),
             sensitivity: Some(0.42),
             mask_blur: Some(3),
             mask_offset: Some(-2),
@@ -113,8 +104,7 @@ mod tests {
         };
         let bg = args.resolve(&cfg(), true);
         assert!(bg.enabled);
-        assert_eq!(bg.backend.as_deref(), Some("birefnet"));
-        assert_eq!(bg.process_res, Some(2048));
+        assert_eq!(bg.model.as_deref(), Some("rmbg"));
         assert_eq!(bg.sensitivity, Some(0.42));
         assert_eq!(bg.mask_blur, Some(3));
         assert_eq!(bg.mask_offset, Some(-2));
@@ -125,10 +115,9 @@ mod tests {
     }
 
     #[test]
-    fn query_carries_the_same_ten_knobs_the_server_parses() {
+    fn query_carries_every_knob_the_server_parses() {
         let bg = BgArgs {
-            backend: Some("rmbg2".into()),
-            process_res: Some(1024),
+            model: Some("ben3".into()),
             sensitivity: Some(0.5),
             mask_blur: Some(1),
             mask_offset: Some(2),
@@ -143,8 +132,7 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "backend",
-                "process_res",
+                "model",
                 "sensitivity",
                 "mask_blur",
                 "mask_offset",

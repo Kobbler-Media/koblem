@@ -260,7 +260,6 @@ export type GpuServiceKind =
   | 'krea2'
   | 'ltx'
   | 'minimax_h3'
-  | 'matting'
   | 'flito'
   | 'pixal3d';
 
@@ -5766,8 +5765,7 @@ export interface ImageGenerateRequest {
 /// toggle; the rest mirror `MattingRemoveRequest`'s knobs.
 export interface ImageBackgroundRemoval {
   enabled: boolean;
-  backend?: MattingBackend;
-  process_res?: number;
+  model?: MattingModel;
   sensitivity?: number;
   mask_blur?: number;
   mask_offset?: number;
@@ -6267,25 +6265,24 @@ export function cancelKrea2Render(): Promise<unknown> {
   return request('/api/v1/krea2/cancel', { method: 'POST' });
 }
 
-// ── Matting / background removal (vision.cpp BiRefNet / RMBG-2.0) ─────────────
+// ── Matting / background removal (flito) ──────────────────────────────────────
 
-export type MattingBackend = 'cpu' | 'gpu';
+export type MattingModel = 'ben3' | 'rmbg';
 export type MattingBgMode = 'alpha' | 'color';
 
 /// Tuning knobs for a background-removal request. All optional — omitting a
 /// field leaves the server default. These map 1:1 onto the `/remove` query
-/// string forwarded to matting-server.
+/// string.
 export interface MattingRemoveRequest {
-  backend?: MattingBackend;
-  /// Inference resolution, 256..2048 (model native ~1024 when unset).
-  process_res?: number;
+  /// "ben3" (crisp edges, sees through glass) | "rmbg" (keeps loose hairs).
+  model?: MattingModel;
   /// Mask strength / threshold, 0..1.
   sensitivity?: number;
   /// Box-blur radius on the mask, px.
   mask_blur?: number;
   /// Dilate (+) / erode (-) the mask, px.
   mask_offset?: number;
-  /// Edge decontamination.
+  /// Remove the background's colour from soft edges. On unless switched off.
   refine?: boolean;
   /// Invert the mask.
   invert?: boolean;
@@ -6306,6 +6303,7 @@ export interface MattingResult {
 export interface MattingRemoveResponse {
   count: number;
   results: MattingResult[];
+  /// Which network made the cutouts.
   backend?: string;
   elapsed_seconds?: number;
   /// The gallery row every `results[].url` points into. Always present — the
@@ -6316,18 +6314,12 @@ export interface MattingRemoveResponse {
 export interface MattingHealth {
   healthy: boolean;
   configured: boolean;
-  worker_alive: boolean;
-  status?: string;
-  backend?: string;
-  native_size?: number;
-  in_flight?: number;
 }
 
 /// Build the `/remove` query string from the tuning knobs.
 function mattingQuery(req: MattingRemoveRequest): string {
   const q = new URLSearchParams();
-  if (req.backend) q.set('backend', req.backend);
-  if (req.process_res != null) q.set('process_res', String(req.process_res));
+  if (req.model) q.set('model', req.model);
   if (req.sensitivity != null) q.set('sensitivity', String(req.sensitivity));
   if (req.mask_blur != null) q.set('mask_blur', String(req.mask_blur));
   if (req.mask_offset != null) q.set('mask_offset', String(req.mask_offset));

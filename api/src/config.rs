@@ -156,11 +156,7 @@ pub struct Config {
     /// Live-settable through Settings (`set_base_url` re-registers on the gate), which is
     /// what makes an A/B between two H3 backends a config change rather than a deploy.
     pub minimax_h3_url: Option<String>,
-    /// matting-server (vision.cpp BiRefNet / RMBG-2.0 background removal) base
-    /// URL. Optional — the background-removal tab is disabled when unset.
-    /// Ungated (no GpuLock): the model is tiny and idle-unloads on its own.
-    pub matting_url: Option<String>,
-    /// flito, the image-to-rig service. DB settings override this optional URL
+    /// flito: background removal, and photo → rigged model. DB settings override this optional URL
     /// so operators can relocate it.
     pub flito_url: Option<String>,
     /// **Pixal3D** — the `longcat-rig` `avatar_server` (photo → rigged LOD ladder → prompted
@@ -184,11 +180,6 @@ pub struct Config {
     /// ⚠️ Missing mount ⇒ edits are still saved, previewed and downloadable; only *animating* one
     /// is refused, in those words. It is not a precondition for the tab working.
     pub pixal3d_staging_dir: String,
-    /// vision-server `/depth` (Depth-Anything V2, or 3 on request) base URL. DB settings override
-    /// this. Its OWN variable even though it defaults to the same host as
-    /// `matting_url` today, so depth can move to another card/host later without
-    /// touching matting. Set it to the empty string to disable the endpoint.
-    pub depth_url: Option<String>,
     /// 🔴 **OFF by default: attach this generation's slice of the project song to the H3 prompt
     /// WRITER's user turn**, so the model hears the tone it is writing to instead of only reading
     /// about it. From `KOBLEM_H3_WRITER_SONG_AUDIO` (`1`/`true`/`yes`/`on`).
@@ -209,10 +200,6 @@ pub struct Config {
     /// answers `Failed to load image or audio file` and takes the draft with it.
     pub h3_writer_song_audio: bool,
 }
-
-/// Same container as matting today (`vision-server`, which also answers to the
-/// `matting` network alias) — but reached by its own name so the two can split.
-const DEFAULT_DEPTH_SERVICE_URL: &str = "http://vision-server:8898";
 
 /// Same container as MiniMax-H3 today (`comfy-api`, which mounts the `h3` and
 /// `ltx25` plugins on one ComfyUI) — but reached by its own name so the two can
@@ -437,9 +424,6 @@ impl Config {
             minimax_h3_url: std::env::var("MINIMAX_H3_SERVICE_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),
-            matting_url: std::env::var("MATTING_SERVICE_URL")
-                .ok()
-                .filter(|s| !s.is_empty()),
             flito_url: std::env::var("FLITO_SERVICE_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),
@@ -450,11 +434,6 @@ impl Config {
             .filter(|s| !s.trim().is_empty()),
             pixal3d_staging_dir: std::env::var("PIXAL3D_STAGING_DIR")
                 .unwrap_or_else(|_| DEFAULT_PIXAL3D_STAGING_DIR.to_string()),
-            depth_url: Some(
-                std::env::var("DEPTH_SERVICE_URL")
-                    .unwrap_or_else(|_| DEFAULT_DEPTH_SERVICE_URL.to_string()),
-            )
-            .filter(|s| !s.trim().is_empty()),
             h3_writer_song_audio: env_flag("KOBLEM_H3_WRITER_SONG_AUDIO"),
         }
     }

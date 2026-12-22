@@ -199,7 +199,6 @@
   let krea2ServerUrl = $state('');
   let ltx25ServerUrl = $state('');
   let minimaxH3ServerUrl = $state('');
-  let mattingServiceUrl = $state('');
   let flitoServiceUrl = $state('');
   let pixal3dServerUrl = $state('');
 
@@ -220,7 +219,6 @@
     | 'krea2'
     | 'ltx'
     | 'minimax_h3'
-    | 'matting'
     | 'flito'
     | 'pixal3d'
   >;
@@ -244,7 +242,6 @@
     krea2: initialTest(),
     ltx: initialTest(),
     minimax_h3: initialTest(),
-    matting: initialTest(),
     flito: initialTest(),
     pixal3d: initialTest()
   });
@@ -264,7 +261,6 @@
     krea2: '',
     ltx: '',
     minimax_h3: '',
-    matting: '',
     flito: '',
     pixal3d: ''
   });
@@ -335,7 +331,6 @@
       krea2ServerUrl = (settings.krea2_server_url as string) || '';
       ltx25ServerUrl = (settings.ltx25_server_url as string) || '';
       minimaxH3ServerUrl = (settings.minimax_h3_server_url as string) || '';
-      mattingServiceUrl = (settings.matting_service_url as string) || '';
       flitoServiceUrl = (settings.flito_service_url as string) || '';
       pixal3dServerUrl = (settings.pixal3d_server_url as string) || '';
       retentionMaxEntries = Number(settings.gpu_log_retention_max_entries) || 1000;
@@ -491,7 +486,6 @@
         krea2_server_url: krea2ServerUrl,
         ltx25_server_url: ltx25ServerUrl,
         minimax_h3_server_url: minimaxH3ServerUrl,
-        matting_service_url: mattingServiceUrl,
         flito_service_url: flitoServiceUrl,
         pixal3d_server_url: pixal3dServerUrl,
         gpu_log_retention_max_entries: retentionMaxEntries,
@@ -681,13 +675,8 @@
       placeholder: 'http://minimax-h3:8080'
     },
     {
-      key: 'matting',
-      label: 'Bg Removal (RMBG-2)',
-      placeholder: 'http://matting:8898'
-    },
-    {
       key: 'flito',
-      label: '3D (flito)',
+      label: 'Bg removal + 3D (flito)',
       placeholder: 'http://flito:8098'
     },
     {
@@ -727,8 +716,6 @@
         return ltx25ServerUrl;
       case 'minimax_h3':
         return minimaxH3ServerUrl;
-      case 'matting':
-        return mattingServiceUrl;
       case 'flito':
         return flitoServiceUrl;
       case 'pixal3d':
@@ -775,9 +762,6 @@
         break;
       case 'minimax_h3':
         minimaxH3ServerUrl = v;
-        break;
-      case 'matting':
-        mattingServiceUrl = v;
         break;
       case 'pixal3d':
         pixal3dServerUrl = v;

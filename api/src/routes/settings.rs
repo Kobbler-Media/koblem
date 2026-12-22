@@ -253,13 +253,6 @@ async fn update_settings(
                     .filter(|s| !s.is_empty());
                 state.llama.set_base_url(url);
             }
-            "matting_service_url" => {
-                let url = value
-                    .as_str()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                state.matting.set_base_url(url);
-            }
             "flito_service_url" => {
                 let url = value
                     .as_str()
@@ -275,17 +268,6 @@ async fn update_settings(
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
                 state.pixal3d.set_base_url(url);
-            }
-            "depth_service_url" => {
-                // Shares matting's gate budget line, so nothing to re-register
-                // here — only the client's own target changes. One container
-                // serves `/depth` and `/parts`, so both clients move together.
-                let url = value
-                    .as_str()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                state.depth.set_base_url(url.clone());
-                state.parts.set_base_url(url);
             }
             _ => {}
         }
@@ -341,10 +323,8 @@ async fn resolve_service_url(state: &AppState, key: &str) -> Option<String> {
         "music3_server_url" => state.config.music3_url.clone(),
         "upscale_server_url" => state.config.upscale_url.clone(),
         "minimax_h3_server_url" => state.config.minimax_h3_url.clone(),
-        "matting_service_url" => state.config.matting_url.clone(),
         "flito_service_url" => state.config.flito_url.clone(),
         "pixal3d_server_url" => state.config.pixal3d_url.clone(),
-        "depth_service_url" => state.config.depth_url.clone(),
         "llama_server_url" => Some(state.config.llama_server_url.clone()),
         _ => None,
     }
@@ -401,7 +381,7 @@ async fn test_library_provider(
 struct TestGpuServiceRequest {
     /// "llm" | "vision" | "text_embed" | "tts" | "stt" | "music" | "sa3"
     /// | "music3" | "upscale" | "songgen" | "flux2" | "krea2" | "ltx"
-    /// | "minimax_h3" | "matting" | "flito" | "depth"
+    /// | "minimax_h3" | "flito" | "pixal3d"
     ///
     /// `"ltx"` is the request-side key the web settings page has always sent; it now resolves to
     /// `ltx25_server_url`, LTX-2.5 being the only LTX engine.
@@ -445,18 +425,16 @@ async fn test_gpu_service(
         "krea2" => "krea2_server_url",
         "ltx" => "ltx25_server_url",
         "minimax_h3" => "minimax_h3_server_url",
-        "matting" => "matting_service_url",
         "flito" => "flito_service_url",
         // longcat-rig answers `/health` (which the probe below appends) without initialising CUDA
         // and while its weights are unloaded, so this is a real liveness check.
         "pixal3d" => "pixal3d_server_url",
-        "depth" => "depth_service_url",
         "llm" => "llama_server_url",
         _ => {
             return Json(TestGpuServiceResponse {
                 success: false,
                 message:
-                    "unknown service (expected llm/vision/text_embed/tts/stt/music/sa3/music3/upscale/songgen/flux2/krea2/ltx/minimax_h3/matting/flito/pixal3d/depth)"
+                    "unknown service (expected llm/vision/text_embed/tts/stt/music/sa3/music3/upscale/songgen/flux2/krea2/ltx/minimax_h3/flito/pixal3d)"
                         .to_string(),
                 model: None,
             })

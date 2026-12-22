@@ -7,7 +7,7 @@
     type MattingRemoveRequest,
     type MattingRemoveResponse,
     type MattingHealth,
-    type MattingBackend,
+    type MattingModel,
     type MattingBgMode
   } from '#lib/api/client.ts';
   import FileDropzone from '#lib/components/FileDropzone.svelte';
@@ -27,8 +27,8 @@
     if (bm !== undefined) bgMode = bm as MattingBgMode;
     const bc = str(m, 'bg_color');
     if (bc !== undefined) bgColor = bc;
-    const be = str(m, 'backend');
-    if (be !== undefined) backend = be as MattingBackend;
+    const net = str(m, 'model');
+    if (net !== undefined) model = net as MattingModel;
     const se = num(m, 'sensitivity');
     if (se !== undefined) sensitivity = se;
     const mb = num(m, 'mask_blur');
@@ -41,13 +41,7 @@
     if (iv !== undefined) invert = iv;
     const mk = bool(m, 'mask_only');
     if (mk !== undefined) maskOnly = mk;
-    const pr = num(m, 'process_res');
-    if (pr !== undefined) {
-      overrideRes = true;
-      processRes = pr;
-    }
-    if (be !== undefined || se !== undefined || rf !== undefined || overrideRes)
-      showAdvanced = true;
+    if (net !== undefined || se !== undefined || rf !== undefined) showAdvanced = true;
     restoreNote = reattachNote(m);
     error = '';
     notice = '';
@@ -63,15 +57,13 @@
 
   // Advanced (behind a details/expander).
   let showAdvanced = $state(false);
-  let backend = $state<MattingBackend>('gpu');
+  let model = $state<MattingModel>('ben3');
   let sensitivity = $state(1.0);
   let maskBlur = $state(0);
   let maskOffset = $state(0);
-  let refine = $state(false);
+  let refine = $state(true);
   let invert = $state(false);
   let maskOnly = $state(false);
-  let overrideRes = $state(false);
-  let processRes = $state(1024);
 
   // Async UI state.
   let running = $state(false);
@@ -85,7 +77,7 @@
     try {
       health = await mattingHealth();
     } catch {
-      health = { healthy: false, configured: false, worker_alive: false };
+      health = { healthy: false, configured: false };
     }
   });
 
@@ -102,14 +94,13 @@
     const req: MattingRemoveRequest = { bg_mode: bgMode };
     if (bgMode === 'color') req.bg_color = bgColor;
     if (showAdvanced) {
-      req.backend = backend;
+      req.model = model;
       req.sensitivity = sensitivity;
       req.mask_blur = maskBlur;
       req.mask_offset = maskOffset;
       req.refine = refine;
       req.invert = invert;
       req.mask_only = maskOnly;
-      if (overrideRes) req.process_res = processRes;
     }
     return req;
   }
@@ -147,10 +138,9 @@
     <h2>Background Removal</h2>
     {#if health}
       <p class="muted">
-        BiRefNet / RMBG-2.0 ·
+        BEN3 / RMBG-2.0 ·
         {#if !health.configured}<span class="down">not configured</span>
-        {:else if health.healthy}<span class="ok">engine up</span>{#if health.backend}
-            · {health.backend}{/if}
+        {:else if health.healthy}<span class="ok">engine up</span>
         {:else}<span class="down">engine unreachable</span>{/if}
       </p>
     {/if}
@@ -197,10 +187,10 @@
       <summary>Advanced</summary>
       <div class="knobs">
         <label>
-          Backend
-          <select bind:value={backend}>
-            <option value="gpu">GPU</option>
-            <option value="cpu">CPU</option>
+          Model
+          <select bind:value={model}>
+            <option value="ben3">BEN3 (crisp edges, sees through glass)</option>
+            <option value="rmbg">RMBG-2.0 (keeps loose hairs)</option>
           </select>
         </label>
         <label>
@@ -218,7 +208,7 @@
         </label>
         <label class="toggle">
           <input type="checkbox" bind:checked={refine} /> Refine edges
-          <span class="hint">(edge decontamination)</span>
+          <span class="hint">(remove the background’s colour)</span>
         </label>
         <label class="toggle">
           <input type="checkbox" bind:checked={invert} /> Invert mask
@@ -227,15 +217,6 @@
           <input type="checkbox" bind:checked={maskOnly} /> Mask only
           <span class="hint">(return the grayscale mask)</span>
         </label>
-        <label class="toggle">
-          <input type="checkbox" bind:checked={overrideRes} /> Override resolution
-        </label>
-        {#if overrideRes}
-          <label>
-            Process res <span class="hint">(256–2048; native 1024)</span>
-            <input type="number" min="256" max="2048" step="64" bind:value={processRes} />
-          </label>
-        {/if}
       </div>
     </details>
   </div>

@@ -14,7 +14,7 @@ use koblem_client::types::{ImageToRigProps, ImageToRigRequest, ImageToRigRespons
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::routes::depth;
+use crate::routes::oneshot;
 use crate::routes::tier2_helpers::{
     OutputBytes, extract_caller, generation_file_url_by_kind, generations_root, persist_generation,
 };
@@ -34,13 +34,13 @@ pub fn routes() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
 }
 
-/// Same credentials as depth, parts and `/summon`: a real koblem credential OR
-/// the paperworld doorstop. This route is the fourth leg of that game's summon
+/// Same credentials as `/summon`: a real koblem credential OR the paperworld
+/// doorstop. This route is the last leg of that game's summon
 /// — it is reached with the same already-matted sprite, from the same server,
 /// in the same render — so requiring a provisioned `Authorization: Bearer` here
 /// and nowhere else on that path only ever meant a 401 partway through a summon.
 async fn auth_gate(state: &AppState, headers: &HeaderMap) -> Option<Response> {
-    depth::auth_gate(state, headers).await
+    oneshot::key_or_auth_gate(state, headers).await
 }
 
 async fn props(State(state): State<AppState>, headers: HeaderMap) -> Response {

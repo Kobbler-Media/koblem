@@ -48,12 +48,11 @@ pub const DEFAULTS_TEMPLATE: &str = r##"# kob config — uncomment any value to 
 
 # Read by BOTH `kob rmbg` and `kob image generate --rmbg` — one knob set.
 [defaults.rmbg]
-# backend = "birefnet"       # string
-# process_res = 1024         # int
+# model = "ben3"             # ben3 | rmbg
 # sensitivity = 0.5          # float
 # mask_blur = 0              # int
 # mask_offset = 0            # int
-# refine = false             # bool
+# refine = true              # bool
 # invert = false             # bool
 # bg_mode = "alpha"          # alpha (RGBA cut-out) | color (flatten onto bg_color)
 # bg_color = "#00ff00"       # string

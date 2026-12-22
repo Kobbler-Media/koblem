@@ -314,8 +314,8 @@ pub fn catalogue() -> &'static [ToolDef] {
             description: "Cut the subject out of the most recent image in this conversation, \
                           leaving a transparent background.",
             engines: &[EngineOption {
-                id: "birefnet",
-                service: Some(ServiceKind::Matting),
+                id: "ben3",
+                service: Some(ServiceKind::Flito),
                 blurb: "",
             }],
             extra_properties: || json!({}),

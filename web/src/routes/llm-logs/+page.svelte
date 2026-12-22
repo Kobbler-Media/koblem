@@ -224,11 +224,15 @@
           <tbody>
             {#each logs as log (log.id)}
               <tr
-                class="log-row"
-                class:expanded={expandedId === log.id}
-                class:row-running={log.status === 'running'}
-                class:row-error={log.status === 'error'}
-                class:row-cancelled={log.status === 'cancelled'}
+                class={[
+                  'log-row',
+                  {
+                    expanded: expandedId === log.id,
+                    'row-running': log.status === 'running',
+                    'row-error': log.status === 'error',
+                    'row-cancelled': log.status === 'cancelled'
+                  }
+                ]}
                 onclick={() => toggleRow(log.id)}
               >
                 <td>
@@ -382,8 +386,9 @@
                             {#if detail.request_repetition_penalty != null}
                               <div class="metric">
                                 <span class="metric-label">repetition</span>
-                                <span class="metric-value">{detail.request_repetition_penalty}</span
-                                >
+                                <span class="metric-value">
+                                  {detail.request_repetition_penalty}
+                                </span>
                               </div>
                             {/if}
                           </div>
@@ -398,8 +403,7 @@
                           >
                             <h4>Rerun with new params</h4>
                             <svg
-                              class="chevron"
-                              class:expanded={showRerun}
+                              class={['chevron', { expanded: showRerun }]}
                               viewBox="0 0 24 24"
                               width="14"
                               height="14"
@@ -450,8 +454,7 @@
                                 chars)
                               </h4>
                               <svg
-                                class="chevron"
-                                class:expanded={showThinking}
+                                class={['chevron', { expanded: showThinking }]}
                                 viewBox="0 0 24 24"
                                 width="14"
                                 height="14"
@@ -477,8 +480,7 @@
                             >
                               <h4>Request Messages</h4>
                               <svg
-                                class="chevron"
-                                class:expanded={showRequestMessages}
+                                class={['chevron', { expanded: showRequestMessages }]}
                                 viewBox="0 0 24 24"
                                 width="14"
                                 height="14"
@@ -507,8 +509,7 @@
                             >
                               <h4>Tool Calls</h4>
                               <svg
-                                class="chevron"
-                                class:expanded={showToolCalls}
+                                class={['chevron', { expanded: showToolCalls }]}
                                 viewBox="0 0 24 24"
                                 width="14"
                                 height="14"

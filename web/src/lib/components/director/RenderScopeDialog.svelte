@@ -85,11 +85,11 @@
     </p>
 
     <button class="opt" disabled={upToDate} onclick={() => onchoose('stale')}>
-      <span class="opt-h"
-        >Continue{upToDate
+      <span class="opt-h">
+        Continue{upToDate
           ? ' — nothing to render'
-          : ` — render ${continueCount} of ${total} ${units(continueCount)}${estimate(continueCount)}`}</span
-      >
+          : ` — render ${continueCount} of ${total} ${units(continueCount)}${estimate(continueCount)}`}
+      </span>
       {#if upToDate}
         <span class="opt-d">Every {unit} has a take matching its current prompt.</span>
       {:else}
@@ -101,10 +101,10 @@
             <li>…and {reasons.length - MAX_REASONS} more</li>
           {/if}
         </ul>
-        <span class="opt-d"
-          >Every other take is kept exactly as it is, and the cut is re-joined from all of them when
-          this finishes.</span
-        >
+        <span class="opt-d">
+          Every other take is kept exactly as it is, and the cut is re-joined from all of them when
+          this finishes.
+        </span>
       {/if}
     </button>
 

@@ -310,9 +310,9 @@
   {#if error}
     <div class="error-banner">
       <span>{error}</span>
-      <button class="dismiss" type="button" aria-label="Dismiss error" onclick={() => (error = '')}
-        >×</button
-      >
+      <button class="dismiss" type="button" aria-label="Dismiss error" onclick={() => (error = '')}>
+        ×
+      </button>
     </div>
   {/if}
 

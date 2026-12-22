@@ -30,7 +30,7 @@
   <div class="backdrop" onclick={onClose}></div>
 {/if}
 
-<div class="mobile-nav" class:open>
+<div class={['mobile-nav', { open }]}>
   <div class="mobile-nav-header">
     <span class="mobile-brand">Koblem</span>
     <button class="close-btn" type="button" aria-label="Close" onclick={onClose}>
@@ -46,8 +46,7 @@
     {#each navItems as item (item.href)}
       <a
         href={item.href}
-        class="nav-item"
-        class:active={isActive(page.url.pathname, item.href)}
+        class={['nav-item', { active: isActive(page.url.pathname, item.href) }]}
         title={item.label}
         onclick={onClose}
       >

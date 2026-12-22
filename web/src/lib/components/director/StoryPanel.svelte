@@ -25,8 +25,8 @@
 <p class="hint" style="margin-bottom:10px">
   Canon the LLM grounds every shot in. Never rendered — it just steers the writing.
 </p>
-<label class="field"
-  ><span>Backstory / scenario</span>
+<label class="field">
+  <span>Backstory / scenario</span>
   <textarea
     class="inp"
     rows="3"
@@ -34,8 +34,8 @@
     oninput={onchange}
     placeholder="The world, characters and plot the shots live in."></textarea>
 </label>
-<label class="field"
-  ><span>Tone / visual style</span>
+<label class="field">
+  <span>Tone / visual style</span>
   <textarea
     class="inp"
     rows="2"
@@ -43,8 +43,8 @@
     oninput={onchange}
     placeholder="Neon noir, rain, desaturated but for signage."></textarea>
 </label>
-<label class="field"
-  ><span>Rules (always honour)</span>
+<label class="field">
+  <span>Rules (always honour)</span>
   <textarea
     class="inp"
     rows="2"
@@ -58,8 +58,8 @@
     {#if ref.image_b64}
       <img class="refimg" src={assetSrc(ref.image_b64)} alt={ref.label || 'reference'} />
     {:else}
-      <label class="refimg empty" title="Add reference image"
-        ><span class="plus">＋</span> Add image
+      <label class="refimg empty" title="Add reference image">
+        <span class="plus">＋</span> Add image
         <input
           type="file"
           accept="image/*"
@@ -76,14 +76,14 @@
         oninput={onchange}
         placeholder="Identity notes"></textarea>
       <div class="inline-row" style="gap:6px">
-        {#if ref.image_b64}<button class="miniai" onclick={() => onclearrefimage(i)}
-            >Remove image</button
-          >{/if}
+        {#if ref.image_b64}<button class="miniai" onclick={() => onclearrefimage(i)}>
+            Remove image
+          </button>{/if}
         <button class="miniai" onclick={() => onremoveref(i)}>Delete</button>
       </div>
     </div>
   </div>
 {/each}
-<button class="btn sm" style="width:100%;justify-content:center" onclick={onaddref}
-  >＋ Add character or feel image</button
->
+<button class="btn sm" style="width:100%;justify-content:center" onclick={onaddref}>
+  ＋ Add character or feel image
+</button>

@@ -724,9 +724,9 @@
        (it has no krea2 props), so the panel owns its own engine-status line. -->
   <p class="engine-status muted">
     Krea 2 ·
-    {#if props.healthy}<span class="ok">engine up</span>{:else}<span class="down"
-        >engine unreachable</span
-      >{/if}
+    {#if props.healthy}<span class="ok">engine up</span>{:else}<span class="down">
+        engine unreachable
+      </span>{/if}
     {#if props.healthy}
       · {editAvailable ? 'text→image + edit' : 'text→image only'}
     {/if}
@@ -866,10 +866,10 @@
     {/if}
     {#if !editAvailable}
       <span class="hint warn">
-        Edit is unavailable: the identity-edit LoRA (<code
-          >{props?.edit_lora ?? 'krea2-identity-edit-v1_2.gguf'}</code
-        >) isn't in the engine's resolvable LoRA list, and an unresolvable LoRA comes back as an
-        unexplained 400.
+        Edit is unavailable: the identity-edit LoRA (<code>
+          {props?.edit_lora ?? 'krea2-identity-edit-v1_2.gguf'}
+        </code>) isn't in the engine's resolvable LoRA list, and an unresolvable LoRA comes back as
+        an unexplained 400.
       </span>
     {/if}
   </label>
@@ -1201,8 +1201,9 @@
   </button>
   <QueueChip kind="krea2" bind:options={queueOpts} response={accepted} />
   {#if running}
-    <button class="btn-sec" onclick={handleCancel} title="Abort the in-flight render">Cancel</button
-    >
+    <button class="btn-sec" onclick={handleCancel} title="Abort the in-flight render">
+      Cancel
+    </button>
     {#if jobState === 'queued'}
       <span class="muted">Queued{queuedBecause ? ` — ${queuedBecause}` : ''}</span>
     {:else if jobId}
@@ -1224,25 +1225,25 @@
     <h3>Result</h3>
     <div class="meta">
       <!-- mode_used is what `auto` actually resolved to. -->
-      <span
-        >Krea 2 · {result.mode_used === 'edit'
+      <span>
+        Krea 2 · {result.mode_used === 'edit'
           ? 'edit'
           : result.mode_used === 'restage'
             ? 'restage'
-            : 'text → image'}</span
-      >
+            : 'text → image'}
+      </span>
       <span>· {result.width}×{result.height}</span>
       <span>· {result.steps} steps</span>
       <span>· cfg {result.cfg}</span>
       <span>· render {(result.render_ms / 1000).toFixed(1)}s</span>
       <span>· gate wait {(result.gate_wait_ms / 1000).toFixed(1)}s</span>
       {#if result.background_removal_seconds != null}
-        <span
-          >· bg-removal {result.background_removal_seconds.toFixed(
+        <span>
+          · bg-removal {result.background_removal_seconds.toFixed(
             2
           )}s{#if result.background_removal_backend}
-            ({result.background_removal_backend}){/if}</span
-        >
+            ({result.background_removal_backend}){/if}
+        </span>
       {/if}
     </div>
     <div class="gallery">
@@ -1273,9 +1274,9 @@
             </div>
             <div class="shot-foot">
               <span class="muted">background removed</span>
-              <a class="btn-sec" href={cutoutUrls[i]} download={`krea2-${img.seed}-cutout.png`}
-                >Download cutout</a
-              >
+              <a class="btn-sec" href={cutoutUrls[i]} download={`krea2-${img.seed}-cutout.png`}>
+                Download cutout
+              </a>
             </div>
           {/if}
         </div>

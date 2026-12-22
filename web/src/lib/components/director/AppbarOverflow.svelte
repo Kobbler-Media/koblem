@@ -30,7 +30,7 @@
 >
   {#snippet children(close: () => void)}
     <div class="more-status">
-      <span class="engine" class:off={!engineHealthy}>
+      <span class={['engine', { off: !engineHealthy }]}>
         <span class="edot"></span>{engineHealthy ? 'Engine ready' : 'Engine offline'}
       </span>
       <span class="runtime">
@@ -44,15 +44,19 @@
       onclick={() => {
         close();
         onrenders();
-      }}>Renders</button
+      }}
     >
+      Renders
+    </button>
     <button
       class="btn ghost"
       onclick={() => {
         close();
         onsettings();
-      }}>Settings</button
+      }}
     >
+      Settings
+    </button>
     {#if onprompts}
       <!-- `?.` rather than a bare call: the if-block narrows the read above, but TypeScript drops
            that narrowing inside a closure over a `let`-bound prop, and svelte-check reports it. -->
@@ -61,8 +65,10 @@
         onclick={() => {
           close();
           onprompts?.();
-        }}>Prompts</button
+        }}
       >
+        Prompts
+      </button>
     {/if}
   {/snippet}
 </OverflowSheet>

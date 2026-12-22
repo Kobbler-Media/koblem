@@ -210,8 +210,10 @@
             class="btn-primary"
             type="button"
             onclick={handleAddGenericRule}
-            disabled={!newGenericRule.trim()}>Add Rule</button
+            disabled={!newGenericRule.trim()}
           >
+            Add Rule
+          </button>
         </div>
       </div>
     </section>
@@ -296,8 +298,10 @@
             class="btn-primary"
             type="button"
             onclick={handleAddEntityRule}
-            disabled={!newEntityId.trim() || !newEntityRule.trim()}>Add Rule</button
+            disabled={!newEntityId.trim() || !newEntityRule.trim()}
           >
+            Add Rule
+          </button>
         </div>
       </div>
     </section>
@@ -402,8 +406,10 @@
             class="btn-primary"
             type="button"
             onclick={handleAddDecisionCorrection}
-            disabled={!newReleaseName.trim() || !newCorrectDecision}>Add Correction</button
+            disabled={!newReleaseName.trim() || !newCorrectDecision}
           >
+            Add Correction
+          </button>
         </div>
       </div>
     </section>

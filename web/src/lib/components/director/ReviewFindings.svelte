@@ -31,18 +31,19 @@
     <div class="chat-h">
       <div class="chat-badge">⚑</div>
       <div style="flex:1">
-        <b>Review findings</b><small
-          >{findings.length} issue{findings.length === 1 ? '' : 's'}</small
-        >
+        <b>Review findings</b><small>
+          {findings.length} issue{findings.length === 1 ? '' : 's'}
+        </small>
       </div>
       {#if findings.filter((f) => f.clipId !== null).length > 1}<button
           class="btn sm"
           onclick={onfixall}
           disabled={fixingAll}
-          >{fixingAll
+        >
+          {fixingAll
             ? 'Fixing all…'
-            : `Auto-fix all (${findings.filter((f) => f.clipId !== null).length})`}</button
-        >{/if}
+            : `Auto-fix all (${findings.filter((f) => f.clipId !== null).length})`}
+        </button>{/if}
       <button class="btn icon-only ghost" onclick={onclose}>✕</button>
     </div>
     <div class="review-list">
@@ -50,23 +51,26 @@
         <p class="hint">No issues found — the script reads clean.</p>
       {/if}
       {#each findings as f (f)}
-        {@const shotPos = f.clipId ? shotIndexOf(f.clipId) : -1}
+        {const shotPos = $derived(f.clipId ? shotIndexOf(f.clipId) : -1)}
         <div class="rev-card">
           <div class="top">
             <span class="sev {f.severity === 'low' ? 'info' : 'warn'}">{f.severity}</span>
             {#if f.clipId && shotPos >= 0}<button
                 class="shotlink"
-                onclick={() => f.clipId && ongoto(f.clipId)}>Shot {shotPos + 1} →</button
-              >{:else}<span class="tl-meta">{f.clipId ? 'Shot (removed)' : 'Whole story'}</span
-              >{/if}
+                onclick={() => f.clipId && ongoto(f.clipId)}
+              >
+                Shot {shotPos + 1} →
+              </button>{:else}<span class="tl-meta">
+                {f.clipId ? 'Shot (removed)' : 'Whole story'}
+              </span>{/if}
           </div>
           <p class="issue">{f.issue}</p>
           {#if f.clipId !== null && shotPos >= 0}
             <div class="fixrow">
               <input bind:value={f.notes} placeholder="add direction for the fix — optional…" />
-              <button class="btn sm primary" onclick={() => onapply(f)} disabled={f.fixing}
-                >{f.fixing ? 'Fixing…' : 'Apply fix'}</button
-              >
+              <button class="btn sm primary" onclick={() => onapply(f)} disabled={f.fixing}>
+                {f.fixing ? 'Fixing…' : 'Apply fix'}
+              </button>
               <button class="btn sm ghost" onclick={() => ondismiss(f)}>Dismiss</button>
             </div>
           {:else}

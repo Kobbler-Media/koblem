@@ -74,9 +74,10 @@
     <div class="status-grid">
       <div class="status-card">
         <div
-          class="status-icon"
-          class:ok={llmStatus === 'ok' || llmStatus === 'ready'}
-          class:error={llmStatus === 'unreachable'}
+          class={[
+            'status-icon',
+            { ok: llmStatus === 'ok' || llmStatus === 'ready', error: llmStatus === 'unreachable' }
+          ]}
         >
           <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
             <path
@@ -87,9 +88,13 @@
         <div class="status-info">
           <span class="status-label">LLM Status</span>
           <span
-            class="status-value"
-            class:ok={llmStatus === 'ok' || llmStatus === 'ready'}
-            class:error={llmStatus === 'unreachable'}
+            class={[
+              'status-value',
+              {
+                ok: llmStatus === 'ok' || llmStatus === 'ready',
+                error: llmStatus === 'unreachable'
+              }
+            ]}
           >
             {llmStatus}
           </span>
@@ -99,9 +104,10 @@
 
       <div class="status-card gpu-card">
         <div
-          class="status-icon"
-          class:ok={gpuServices.every((s) => s.healthy)}
-          class:warn={gpuServices.some((s) => !s.healthy)}
+          class={[
+            'status-icon',
+            { ok: gpuServices.every((s) => s.healthy), warn: gpuServices.some((s) => !s.healthy) }
+          ]}
         >
           <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
             <path
@@ -115,9 +121,7 @@
             {#each gpuServices as svc (svc.key)}
               <div class="gpu-row">
                 <span
-                  class="gpu-dot"
-                  class:ok={svc.healthy}
-                  class:fail={!svc.healthy}
+                  class={['gpu-dot', { ok: svc.healthy, fail: !svc.healthy }]}
                   aria-hidden="true"
                 ></span>
                 <span class="gpu-label">{svc.label}</span>
@@ -134,9 +138,10 @@
 
       <div class="status-card">
         <div
-          class="status-icon"
-          class:ok={libraryStatus === 'configured'}
-          class:warn={libraryStatus === 'not configured'}
+          class={[
+            'status-icon',
+            { ok: libraryStatus === 'configured', warn: libraryStatus === 'not configured' }
+          ]}
         >
           <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
             <path
@@ -147,9 +152,10 @@
         <div class="status-info">
           <span class="status-label">Library Provider</span>
           <span
-            class="status-value"
-            class:ok={libraryStatus === 'configured'}
-            class:warn={libraryStatus === 'not configured'}
+            class={[
+              'status-value',
+              { ok: libraryStatus === 'configured', warn: libraryStatus === 'not configured' }
+            ]}
           >
             {libraryStatus}
           </span>

@@ -42,9 +42,9 @@
     <div class="chat-h">
       <div class="chat-badge">✎</div>
       <div style="flex:1">
-        <b>Prompts</b><small
-          >Every {vocab.renderUnit}'s block, as text — filter, find and replace across all of them</small
-        >
+        <b>Prompts</b><small>
+          Every {vocab.renderUnit}'s block, as text — filter, find and replace across all of them
+        </small>
       </div>
       <button class="btn icon-only ghost" title="Close" onclick={onclose}>✕</button>
     </div>

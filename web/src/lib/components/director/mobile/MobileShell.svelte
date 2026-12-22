@@ -106,18 +106,19 @@
       </button>
     {/if}
     <span
-      class="savedot"
-      class:busy={saveState === 'saving'}
-      class:dirty={saveState === 'dirty'}
-      class:bad={saveState === 'stale'}
+      class={[
+        'savedot',
+        { busy: saveState === 'saving', dirty: saveState === 'dirty', bad: saveState === 'stale' }
+      ]}
       title={saveTitle[saveState]}
       aria-label={saveTitle[saveState]}
     ></span>
-    <button class="ico" type="button" aria-label="Chat with the director" onclick={onchat}>✦</button
-    >
+    <button class="ico" type="button" aria-label="Chat with the director" onclick={onchat}>
+      ✦
+    </button>
   </div>
 
-  <div class="pbody" class:bare={open?.bare} bind:this={bodyEl}>
+  <div class={['pbody', { bare: open?.bare }]} bind:this={bodyEl}>
     {#if open}
       {@render open.body()}
     {:else if tab === 'shots'}
@@ -138,9 +139,9 @@
       <div class="toast" role="status">
         <span class="tt"><b>↩ {toast.label}</b><span>{toast.detail}</span></span>
         <button class="btn sm" type="button" onclick={onundo}>Undo</button>
-        <button class="btn sm ghost" type="button" onclick={ondismisstoast} aria-label="Dismiss"
-          >✕</button
-        >
+        <button class="btn sm ghost" type="button" onclick={ondismisstoast} aria-label="Dismiss">
+          ✕
+        </button>
       </div>
     {/if}
 
@@ -152,7 +153,7 @@
       </button>
     {/if}
 
-    <nav class="ptabs" class:muted={!!open} aria-label="Director sections">
+    <nav class={['ptabs', { muted: !!open }]} aria-label="Director sections">
       {#each MOBILE_TABS as t (t.id)}
         <button
           type="button"

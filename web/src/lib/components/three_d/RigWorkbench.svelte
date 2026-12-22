@@ -3427,8 +3427,7 @@
           <div class="rail">
             {#each MODES as m (m.id)}
               <button
-                class="mode"
-                class:on={mode === m.id}
+                class={['mode', { on: mode === m.id }]}
                 disabled={!modeReady(m.needs)}
                 aria-pressed={mode === m.id}
                 onclick={() => (mode = m.id)}
@@ -3460,7 +3459,7 @@
                takes the bottom-left. -->
           <div class="notes">
             {#if mode === 'motion' && selectedContact >= 0 && contacts[selectedContact]}
-              {@const contact = contacts[selectedContact]}
+              {const contact = $derived(contacts[selectedContact])}
               <div class="note contact-note">
                 <b class="danger-ink">{shortBone(contact.limb)}</b>
                 inside
@@ -3514,15 +3513,15 @@
                 {:else if selectedJoint}
                   Painting <b>{shortBone(selectedJoint)}</b>
                 {:else}
-                  <span class="warn-ink">No joint picked — use <b>pick</b> and click the model</span
-                  >
+                  <span class="warn-ink">
+                    No joint picked — use <b>pick</b> and click the model
+                  </span>
                 {/if}
               </p>
               <div class="row">
                 {#each PAINT_TOOLS as tool (tool.id)}
                   <button
-                    class="chip"
-                    class:on={paintTool === tool.id}
+                    class={['chip', { on: paintTool === tool.id }]}
                     aria-pressed={paintTool === tool.id}
                     title={tool.hint}
                     onclick={() => selectTool(tool.id)}
@@ -3646,12 +3645,12 @@
 
         {#snippet jointPopover({ index, anchor })}
           {#if mode === 'joints' && stage && stage.bones[index]}
-            {@const bone = stage.bones[index]}
+            {const bone = $derived(stage.bones[index])}
             <!-- ⚠️ NOT positioned here. `ModelStage` already renders this snippet inside a wrapper it
                  places at the joint; a second `position: absolute` would re-anchor it to the layer.
                  All this does is carry the `behind` fade — a joint you orbited past stays reachable
                  rather than vanishing. `pointer-events: auto` is on the popover's own root. -->
-            <div class="anchored" class:behind={anchor.behind}>
+            <div class={['anchored', { behind: anchor.behind }]}>
               <JointPopover
                 name={(bone.userData?.name as string | undefined) ?? bone.name}
                 sanitized={bone.name}
@@ -3677,7 +3676,7 @@
 
         {#snippet piecePopover({ id, anchor })}
           {#if mode === 'pieces' && selectedPiece && selectedPiece.id === id}
-            <div class="anchored" class:behind={anchor.behind}>
+            <div class={['anchored', { behind: anchor.behind }]}>
               <PiecePopover
                 triangles={selectedPiece.triangles}
                 vertices={selectedPiece.vertices}
@@ -3721,7 +3720,7 @@
     {/if}
 
     {#if decimateReport}
-      {@const r = decimateReport}
+      {const r = $derived(decimateReport)}
       <section class="card panel danger-panel">
         <h3>Simplification — computed, not applied</h3>
         <!-- 🔴 The ACHIEVED number leads. `metTarget: false` is routine on a character made of ~200
@@ -3780,9 +3779,9 @@
           map and the atlas's findings rather than reusing them.
         </p>
         <p class="hint">
-          Only the index shrinks — the vertices all stay in the file. <strong
-            >Drop orphaned vertices</strong
-          > afterwards is where the file-size win actually lands.
+          Only the index shrinks — the vertices all stay in the file. <strong>
+            Drop orphaned vertices
+          </strong> afterwards is where the file-size win actually lands.
         </p>
         <div class="actions">
           <button class="btn-danger" onclick={applyDecimation} disabled={r.unchanged}>
@@ -3918,19 +3917,19 @@
                 <ul class="tail">
                   <li>
                     <span class="count">toes forward of ankles</span>
-                    <span class="share"
-                      >{sides.feet
+                    <span class="share">
+                      {sides.feet
                         ? `${sides.feet.sign > 0 ? '+Z' : '−Z'} · ${(sides.feet.margin * 100).toFixed(1)}% of the skeleton`
-                        : 'no cue — flat feet, or no toe joints'}</span
-                    >
+                        : 'no cue — flat feet, or no toe joints'}
+                    </span>
                   </li>
                   <li>
                     <span class="count">head forward of neck</span>
-                    <span class="share"
-                      >{sides.head
+                    <span class="share">
+                      {sides.head
                         ? `${sides.head.sign > 0 ? '+Z' : '−Z'} · ${(sides.head.margin * 100).toFixed(1)}% of the skeleton`
-                        : 'no cue'}</span
-                    >
+                        : 'no cue'}
+                    </span>
                   </li>
                 </ul>
                 {#if sides.cuesDisagree}
@@ -4022,16 +4021,14 @@
               {#if symmetric}
                 <div class="row">
                   <button
-                    class="chip"
-                    class:on={mirrorMode === 'delta'}
+                    class={['chip', { on: mirrorMode === 'delta' }]}
                     aria-pressed={mirrorMode === 'delta'}
                     onclick={() => (mirrorMode = 'delta')}
                   >
                     same repair
                   </button>
                   <button
-                    class="chip"
-                    class:on={mirrorMode === 'snap'}
+                    class={['chip', { on: mirrorMode === 'snap' }]}
                     aria-pressed={mirrorMode === 'snap'}
                     onclick={() => (mirrorMode = 'snap')}
                   >
@@ -4046,8 +4043,9 @@
                 </p>
                 {#if symmetryDiag && mirrorMode === 'snap'}
                   <p class="warn">
-                    ⚠️ The two sides are already <b>{(symmetryDiag.worstRatio * 100).toFixed(2)}%</b
-                    >
+                    ⚠️ The two sides are already <b>
+                      {(symmetryDiag.worstRatio * 100).toFixed(2)}%
+                    </b>
                     of the model's size apart at their worst pair ({symmetryDiag.pairs[0]?.left ??
                       '—'}). Matching them moves the partner by that much on top of your edit, and
                     that asymmetry may be the character.
@@ -4095,10 +4093,10 @@
                     </p>
                   {/if}
                   <p class="hint">
-                    <code>pattern</code> pairs matched on a name token (<code>Left</code>/<code
-                      >Right</code
-                    >, <code>_L_</code>/<code>_R_</code>) rather than the closed 22-slot table, so
-                    they are a guess that the skeleton happened to confirm.
+                    <code>pattern</code> pairs matched on a name token (<code>Left</code>/<code>
+                      Right
+                    </code>, <code>_L_</code>/<code>_R_</code>) rather than the closed 22-slot
+                    table, so they are a guess that the skeleton happened to confirm.
                   </p>
                 </details>
               {/if}
@@ -4176,7 +4174,7 @@
           {:else}
             <ul class="pieces">
               {#each strays.slice(0, 12) as piece (piece.id)}
-                <li class:on={piece.id === selectedComponent}>
+                <li class={{ on: piece.id === selectedComponent }}>
                   <button
                     class="piece"
                     onclick={() => (selectedComponent = piece.id)}
@@ -4334,7 +4332,7 @@
             · farthest reaches <b>{(report.maxRatio * 100).toFixed(0)}%</b> of the model's size
           </p>
           {#if preview}
-            <p class="hint" class:warn={preview.prunedInfluences > report.influences * 0.01}>
+            <p class={['hint', { warn: preview.prunedInfluences > report.influences * 0.01 }]}>
               Would drop <b>{preview.prunedInfluences.toLocaleString()}</b>
               influences across
               <b>{preview.verticesTouched.toLocaleString()}</b>
@@ -4377,7 +4375,7 @@
                  before 0.3; a leak shows as a flat tail that does not. -->
             <ul class="tail">
               {#each report.tail as row (row.ratio)}
-                <li class:zero={row.influences === 0}>
+                <li class={{ zero: row.influences === 0 }}>
                   <span class="ratio">&gt; {(row.ratio * 100).toFixed(0)}%</span>
                   <span class="count">{row.influences.toLocaleString()}</span>
                   <span class="share">{pct(row.influences, report.influences)}</span>
@@ -4607,7 +4605,7 @@
             </p>
             <ul class="contacts">
               {#each contacts as contact, i (`${contact.limb}|${contact.body}|${contact.from}`)}
-                <li class:on={i === selectedContact}>
+                <li class={{ on: i === selectedContact }}>
                   <button class="contact" onclick={() => showContact(i)}>
                     <span class="pair">
                       <b class="danger-ink">{shortBone(contact.limb)}</b>
@@ -4647,9 +4645,10 @@
           <p class="hint">
             ⚠️ Each bone is a capsule fattened to the skin it carries, which is a proxy and not the
             mesh. An arm brushing the ribs is not a defect — there is a contact-slack threshold for
-            exactly that — and a hand passing through a skirt is <strong>not modelled at all</strong
-            >, because a skirt is not a bone. This finds the gross failures: a forearm buried in the
-            ribcage. A clean count is not a clean take.
+            exactly that — and a hand passing through a skirt is <strong>
+              not modelled at all
+            </strong>, because a skirt is not a bone. This finds the gross failures: a forearm
+            buried in the ribcage. A clean count is not a clean take.
           </p>
         </details>
       {/if}
@@ -4685,7 +4684,7 @@
           <summary>Session history ({historyView.cursor}/{historyView.entries.length})</summary>
           <ol class="history">
             {#each historyView.entries as row (row.id)}
-              <li class:undone={!row.applied} class:barrier={row.kind === 'barrier'}>
+              <li class={{ undone: !row.applied, barrier: row.kind === 'barrier' }}>
                 <span class="what">{row.label}</span>
                 {#if row.reason}
                   <span class="why">{row.reason}</span>

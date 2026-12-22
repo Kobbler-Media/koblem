@@ -609,9 +609,9 @@
       {#if props.configured && props.healthy}
         <span class="ok">engine up</span>
         {#if props.health?.waiting_for_gpu_lock}
-          · <span class="warn-inline"
-            >another process on this box holds the card — the engine is idle and cannot start</span
-          >
+          · <span class="warn-inline">
+            another process on this box holds the card — the engine is idle and cannot start
+          </span>
         {:else if busySlot}
           <!-- The slot is queue-backed, so the row may be WAITING rather than running — saying
                "busy" for a job that has not started sends someone looking at the GPU. -->
@@ -744,8 +744,7 @@
           {#each characters as c (c.id)}
             <li>
               <button
-                class="char"
-                class:on={c.id === selectedId}
+                class={['char', { on: c.id === selectedId }]}
                 onclick={() => {
                   selectedId = c.id;
                   view = { kind: 'tier', tier: c.tiers[0]?.tier ?? 'hero' };
@@ -791,7 +790,7 @@
         <!-- 🔴 Bound once, so the narrowing survives into every event handler below. `c` is a
              const: TypeScript keeps a `let` narrowed only until a closure boundary, and every
              button in this branch is one. -->
-        {@const c = selected}
+        {const c = $derived(selected)}
         <section class="card">
           <div class="detail-head">
             <input
@@ -860,8 +859,7 @@
               <span class="pick-label">Model</span>
               {#each c.tiers as tier (tier.tier)}
                 <button
-                  class="chip"
-                  class:on={view.kind === 'tier' && view.tier === tier.tier}
+                  class={['chip', { on: view.kind === 'tier' && view.tier === tier.tier }]}
                   onclick={() => (view = { kind: 'tier', tier: tier.tier })}
                 >
                   {tier.tier}
@@ -869,8 +867,7 @@
               {/each}
               {#each c.edits as edit (edit.id)}
                 <button
-                  class="chip edit"
-                  class:on={view.kind === 'edit' && view.id === edit.id}
+                  class={['chip edit', { on: view.kind === 'edit' && view.id === edit.id }]}
                   onclick={() => (view = { kind: 'edit', id: edit.id })}
                 >
                   ✎ {edit.label}
@@ -897,7 +894,7 @@
             />
 
             {#each c.tiers.filter((t) => view.kind === 'tier' && t.tier === view.tier) as tier (tier.tier)}
-              {@const verdict = gateWord(tier)}
+              {const verdict = $derived(gateWord(tier))}
               <div class="verdict">
                 <span class="stat">
                   {tier.joints} joints · <b>{tier.named_core}/22</b> core names ·
@@ -945,19 +942,19 @@
                   <button class="btn-sec small" onclick={() => reroll('rig_seed')}>
                     New skeleton draw (~205 s)
                   </button>
-                  <span class="hint"
-                    >Same body, re-decoded from the cached geometry. The usual fix for a bad
-                    skeleton.</span
-                  >
+                  <span class="hint">
+                    Same body, re-decoded from the cached geometry. The usual fix for a bad
+                    skeleton.
+                  </span>
                 </div>
                 <div class="reroll">
                   <button class="btn-sec small" onclick={() => reroll('geo_seed')}>
                     New mesh (~450 s)
                   </button>
-                  <span class="hint"
-                    >Redraws the body itself — a genuinely different character. Use it when the
-                    geometry is the problem (fused hands, a lost limb), not the rig.</span
-                  >
+                  <span class="hint">
+                    Redraws the body itself — a genuinely different character. Use it when the
+                    geometry is the problem (fused hands, a lost limb), not the rig.
+                  </span>
                 </div>
                 {#if (props?.tiers ?? []).some((t) => !c.tiers.some((x) => x.tier === t))}
                   <div class="reroll">
@@ -970,9 +967,9 @@
                     >
                       Bake the missing tiers (~134 s each)
                     </button>
-                    <span class="hint"
-                      >Onto the same skeleton, so every take you have already made still plays.</span
-                    >
+                    <span class="hint">
+                      Onto the same skeleton, so every take you have already made still plays.
+                    </span>
                   </div>
                 {/if}
               </details>
@@ -1027,7 +1024,7 @@
             {#if motions.length}
               <ul class="motions">
                 {#each motions as m (m.id)}
-                  <li class:picked={pickedMotions.includes(m.id)}>
+                  <li class={{ picked: pickedMotions.includes(m.id) }}>
                     <label class="toggle">
                       <input
                         type="checkbox"
@@ -1055,8 +1052,10 @@
                         <button
                           class="link"
                           disabled={motionBusy || engineDown}
-                          onclick={() => rerollMotion(m)}>re-roll</button
+                          onclick={() => rerollMotion(m)}
                         >
+                          re-roll
+                        </button>
                       {/if}
                       <button class="link" onclick={() => removeMotion(m.id)}>delete</button>
                     {/if}
@@ -1124,7 +1123,7 @@
               <h4>Takes</h4>
               <ul class="takes">
                 {#each c.animations as take (take.id)}
-                  <li class:on={view.kind === 'animation' && view.id === take.id}>
+                  <li class={{ on: view.kind === 'animation' && view.id === take.id }}>
                     <button
                       class="take"
                       disabled={take.state !== 'done'}

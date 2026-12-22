@@ -169,10 +169,7 @@
 <span class="qchip" bind:this={host}>
   <button
     type="button"
-    class="qc-btn"
-    class:attention={view.attention}
-    class:said={!!response}
-    class:tuned={!!summary}
+    class={['qc-btn', { attention: view.attention, said: !!response, tuned: !!summary }]}
     aria-expanded={open}
     aria-label="Queue: {view.text}. Open queue options."
     title={summary ? `${view.text} — ${summary}` : view.text}
@@ -187,7 +184,7 @@
     <div class="qc-pop" style="left:{at.left}px; {at.edge}:{at.offset}px">
       <!-- The sentence the chip abbreviates, in full, at the top of the thing you opened to read
            about it. -->
-      <p class="qc-said" class:attention={view.attention}>{view.text}</p>
+      <p class={['qc-said', { attention: view.attention }]}>{view.text}</p>
 
       <div class="qc-grid">
         <label>

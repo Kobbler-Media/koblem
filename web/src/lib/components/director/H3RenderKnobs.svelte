@@ -226,8 +226,8 @@
     </p>
   {/if}
 
-  <label class="field" style="margin:0"
-    ><span>Steps</span>
+  <label class="field" style="margin:0">
+    <span>Steps</span>
     <input
       class="inp"
       type="number"
@@ -262,8 +262,10 @@
         if (!turboLora) return;
         writeLoras([...loras, turboLora], [...currentMults(), 1]);
         onsteps(TURBO_STEPS);
-      }}>＋ turbo LoRA at {TURBO_STEPS} steps</button
+      }}
     >
+      ＋ turbo LoRA at {TURBO_STEPS} steps
+    </button>
   {/if}
 
   <!-- 🔴 The ENGINE'S OWN LIST, as a control rather than as autocomplete. The only way to add an
@@ -293,7 +295,7 @@
   <!-- Keyed by INDEX and not by value: keying on the text destroys and recreates the input on every
        keystroke, which loses focus after one character. -->
   {#each loras as name, i (i)}
-    {@const problem = loraProblem(name, i)}
+    {const problem = $derived(loraProblem(name, i))}
     <div class="row">
       <!-- `list=` and not a <select>: completion when the engine has answered, and a name it has not
            listed still typeable, because the listing can lag a file copied in a moment ago. -->
@@ -331,8 +333,10 @@
           writeLoras(
             loras.filter((_, j) => j !== i),
             currentMults().filter((_, j) => j !== i)
-          )}>✕</button
+          )}
       >
+        ✕
+      </button>
     </div>
     {#if problem}<p class="hint err" style="margin:-2px 0 6px">{problem}</p>{/if}
   {/each}
@@ -347,8 +351,10 @@
       title={loras.length >= MAX_LORAS
         ? `The engine takes at most ${MAX_LORAS} LoRAs per ${v.renderUnit}`
         : ''}
-      onclick={() => writeLoras([...loras, ''], [...currentMults(), 1])}>＋ LoRA</button
+      onclick={() => writeLoras([...loras, ''], [...currentMults(), 1])}
     >
+      ＋ LoRA
+    </button>
   </div>
 
   {#if dirEmpty}
@@ -391,9 +397,9 @@
          generator immediately afterwards) the music bed. Re-sizing a shot you liked does not give
          you that shot, larger; it gives you a different shot. -->
     <div class="lbl-row" style="margin-top:11px">
-      <span>This {v.renderUnit}'s canvas</span><span class="tl-meta"
-        >{width && height ? `${width}×${height}` : 'the project size'}</span
-      >
+      <span>This {v.renderUnit}'s canvas</span><span class="tl-meta">
+        {width && height ? `${width}×${height}` : 'the project size'}
+      </span>
     </div>
     <div class="inline-row" style="gap:6px;flex-wrap:wrap">
       <input

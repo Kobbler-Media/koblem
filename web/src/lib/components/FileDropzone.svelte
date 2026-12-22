@@ -69,10 +69,10 @@
 </script>
 
 <label
-  class="dropzone"
-  class:drag-active={dragActive}
-  class:has-file={files && files.length > 0}
-  class:disabled
+  class={[
+    'dropzone',
+    { 'drag-active': dragActive, 'has-file': files && files.length > 0, disabled }
+  ]}
   ondragenter={onDragEnter}
   ondragover={onDragOver}
   ondragleave={onDragLeave}

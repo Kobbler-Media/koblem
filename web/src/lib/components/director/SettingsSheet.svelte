@@ -353,8 +353,8 @@
     </div>
     <div class="sheet-body">
       <div class="group-label">Engine</div>
-      <label class="field"
-        ><span>Render with</span>
+      <label class="field">
+        <span>Render with</span>
         <select
           class="inp"
           value={engine}
@@ -433,8 +433,8 @@
 
       <div class="group-label">Timing</div>
       <div class="rowgrid">
-        <label class="field"
-          ><span>{capitalise(v.subUnit ?? v.renderUnit)} length (s)</span><input
+        <label class="field">
+          <span>{capitalise(v.subUnit ?? v.renderUnit)} length (s)</span><input
             class="inp"
             type="number"
             min="1"
@@ -442,24 +442,24 @@
             step="0.5"
             bind:value={shotSeconds}
             oninput={onchange}
-          /></label
-        >
+          />
+        </label>
         {#if caps.variableFps}
-          <label class="field"
-            ><span>FPS</span><input
+          <label class="field">
+            <span>FPS</span><input
               class="inp"
               type="number"
               min="8"
               max="30"
               bind:value={fps}
               oninput={onchange}
-            /></label
-          >
+            />
+          </label>
         {:else}
-          <label class="field"
-            ><span>FPS</span><input class="inp" type="number" value="24" disabled />
-            <p class="hint" style="margin-top:4px">{UNAVAILABLE.variableFps}</p></label
-          >
+          <label class="field">
+            <span>FPS</span><input class="inp" type="number" value="24" disabled />
+            <p class="hint" style="margin-top:4px">{UNAVAILABLE.variableFps}</p>
+          </label>
         {/if}
       </div>
       {#if caps.multiShotPerGeneration}
@@ -482,13 +482,13 @@
         <p class="hint err" style="margin:4px 0 0">{shotLengthWarning}</p>
       {/if}
       {#if caps.modelVariants && (props?.variants ?? []).length > 1}
-        <label class="field"
-          ><span>Model</span>
-          <select class="inp" bind:value={model} {onchange}
-            >{#each props?.variants ?? [] as variant (variant)}<option value={variant}
-                >{variant}</option
-              >{/each}</select
-          >
+        <label class="field">
+          <span>Model</span>
+          <select class="inp" bind:value={model} {onchange}>
+            {#each props?.variants ?? [] as variant (variant)}<option value={variant}>
+                {variant}
+              </option>{/each}
+          </select>
         </label>
       {/if}
       <!-- `loraIdentity === 'path'`, not `caps.loras`: H3 takes LoRAs too, but names them by bare
@@ -497,11 +497,9 @@
            `{path, multiplier}` objects into a field the shim validates as strings. -->
       {#if caps.loraIdentity === 'path' && (props?.loras ?? []).length}
         <details class="field">
-          <summary
-            >Runtime LoRAs ({loras.length
-              ? loraSummary(loras, true, props?.loras)
-              : 'none'})</summary
-          >
+          <summary>
+            Runtime LoRAs ({loras.length ? loraSummary(loras, true, props?.loras) : 'none'})
+          </summary>
           <p class="hint" style="margin:4px 0 8px">
             Applied on top of the model, at whatever strength you set — the tunable counterpart to a
             folded variant. Don't add the adapter a variant already bakes in; it would be applied
@@ -509,7 +507,7 @@
             it at ITS OWN trained strength, which is not always 1.00.
           </p>
           {#each props?.loras ?? [] as l (l.path)}
-            {@const on = hasLora(loras, l.path)}
+            {const on = $derived(hasLora(loras, l.path))}
             <div class="inline-row" style="gap:8px;margin-bottom:4px">
               <label class="inline-row" style="gap:6px;flex:1;min-width:0">
                 <input
@@ -520,10 +518,10 @@
                     onchange();
                   }}
                 />
-                <span class="tl-meta" style="overflow-wrap:anywhere"
-                  ><b>{l.label}</b>{#if l.path !== l.label}
-                    · {l.path}{/if}</span
-                >
+                <span class="tl-meta" style="overflow-wrap:anywhere">
+                  <b>{l.label}</b>{#if l.path !== l.label}
+                    · {l.path}{/if}
+                </span>
               </label>
               {#if on}
                 <input
@@ -568,13 +566,13 @@
            that let you set one without seeing the other is how you collect the tax and not the win. -->
       {#if caps.loraIdentity === 'filename'}
         <details class="field" open={h3Loras.length > 0 || h3Steps !== undefined}>
-          <summary
-            >{capitalise(v.renderUnitPlural)} render with ({h3Loras.length
+          <summary>
+            {capitalise(v.renderUnitPlural)} render with ({h3Loras.length
               ? `${h3Loras.length} LoRA${h3Loras.length === 1 ? '' : 's'}`
               : 'no LoRAs'}, {h3Steps !== undefined
               ? `${h3Steps} steps`
-              : "the engine's own step count"})</summary
-          >
+              : "the engine's own step count"})
+          </summary>
           <p class="hint" style="margin:4px 0 8px">
             The default for every {v.renderUnit} in this project. A {v.renderUnit} that names its own
             LoRAs on its {v.renderUnit} details tab keeps them — this fills in the ones that have not.
@@ -670,8 +668,8 @@
           </p>
         </label>
         <div class="rowgrid">
-          <label class="field"
-            ><span>Fail below</span><input
+          <label class="field">
+            <span>Fail below</span><input
               class="inp"
               type="number"
               min="0"
@@ -679,10 +677,10 @@
               step="0.05"
               bind:value={critiqueThreshold}
               oninput={onchange}
-            /></label
-          >
-          <label class="field"
-            ><span>Extra takes / {v.renderUnit}</span><input
+            />
+          </label>
+          <label class="field">
+            <span>Extra takes / {v.renderUnit}</span><input
               class="inp"
               type="number"
               min="1"
@@ -690,15 +688,15 @@
               bind:value={critiqueMaxRetakes}
               oninput={onchange}
               disabled={!critiqueAutoRetake}
-            /></label
-          >
+            />
+          </label>
         </div>
       {/if}
 
       <div class="group-label">Output &amp; quality</div>
       {#if caps.upscaleChain}
-        <label class="field"
-          ><span>Quality profile</span>
+        <label class="field">
+          <span>Quality profile</span>
           <select
             class="inp"
             value={qualityProfile}
@@ -720,8 +718,8 @@
              MiniMax's documented aspects, all on the ×32 grid.
              ⚠️ 1344×768 is 7:4 (1.75), NOT 16:9 (1.7778): it is what an area cap does to a true
              16:9 canvas at a 768 short edge. Both are offered and both are labelled honestly. -->
-        <label class="field"
-          ><span>Output size</span>
+        <label class="field">
+          <span>Output size</span>
           <select
             class="inp"
             value={h3SizeSel}
@@ -749,15 +747,15 @@
           </p>
         </label>
       {:else}
-        <label class="field"
-          ><span>Output size</span>
+        <label class="field">
+          <span>Output size</span>
           <select class="inp" value={sizeSel} onchange={(e) => onsize(e.currentTarget.value)}>
             <!-- The base pass is only worth naming where there is a refine to put it back. On an
                  engine with no upscale chain the tier IS the render, and printing "(base 1280x736)"
                  beside 1280x736 advertises a pass that does not exist. -->
-            {#each sizeTiers as t (t.key)}<option value={t.key}
-                >{t.label} — {t.w}×{t.h}{caps.upscaleChain ? ` (base ${t.bw}×${t.bh})` : ''}</option
-              >{/each}
+            {#each sizeTiers as t (t.key)}<option value={t.key}>
+                {t.label} — {t.w}×{t.h}{caps.upscaleChain ? ` (base ${t.bw}×${t.bh})` : ''}
+              </option>{/each}
             <option value="custom">Custom size…</option>
           </select>
         </label>
@@ -770,8 +768,8 @@
            produced a byte-identical request. Every other rung of this ladder was already gated on
            the capability; this one was the row that fell through. -->
       {#if caps.upscaleChain && qualityProfile === 'standard'}
-        <label class="field"
-          ><span>Standard upscaler</span>
+        <label class="field">
+          <span>Standard upscaler</span>
           <select
             class="inp"
             bind:value={upscalerRatio}
@@ -787,8 +785,8 @@
         </label>
       {/if}
       {#if caps.upscaleChain && (qualityProfile === 'high' || qualityProfile === 'upscale_4x')}
-        <label class="field"
-          ><span>Detail strength · <b>{detailStrength.toFixed(2)}</b></span>
+        <label class="field">
+          <span>Detail strength · <b>{detailStrength.toFixed(2)}</b></span>
           <input
             type="range"
             class="slider"
@@ -809,7 +807,7 @@
              divide back out cleanly), and the engine's own dimension grid on one without. Reading
              `snapDivisor` unconditionally quoted an LTX ladder factor at a project that has no
              ladder. -->
-        {@const divisor = caps.upscaleChain ? snapDivisor : caps.dimMultiple}
+        {const divisor = $derived(caps.upscaleChain ? snapDivisor : caps.dimMultiple)}
         <div class="rowgrid">
           <!-- 🔴 `onsnap` is the LTX UPSCALE LADDER re-snap (`snapTargetToProfile`) and must not
                fire on an engine that has no ladder — it would quote and enforce a divisor derived
@@ -817,8 +815,8 @@
                off-grid canvas is REPORTED below, with the offending side named and the legal
                neighbours offered, because 720 and 1080 are the numbers people type and both are
                illegal here. -->
-          <label class="field"
-            ><span>Width (×{divisor})</span><input
+          <label class="field">
+            <span>Width (×{divisor})</span><input
               class="inp"
               type="number"
               min={divisor}
@@ -829,10 +827,10 @@
                 onchange();
               }}
               onchange={caps.upscaleChain ? onsnap : onchange}
-            /></label
-          >
-          <label class="field"
-            ><span>Height (×{divisor})</span><input
+            />
+          </label>
+          <label class="field">
+            <span>Height (×{divisor})</span><input
               class="inp"
               type="number"
               min={divisor}
@@ -843,8 +841,8 @@
                 onchange();
               }}
               onchange={caps.upscaleChain ? onsnap : onchange}
-            /></label
-          >
+            />
+          </label>
         </div>
       {/if}
       {#if snapNote && caps.upscaleChain}<p class="hint" style="color:var(--warning)">
@@ -857,7 +855,7 @@
         <p class="hint err" style="margin:4px 0 0">
           {canvasCheck.error}
           {#if canvasCheck.suggest}
-            {@const fix = canvasCheck.suggest}
+            {const fix = $derived(canvasCheck.suggest)}
             <button
               type="button"
               class="btn sm ghost"
@@ -866,8 +864,10 @@
                 width = fix.w;
                 height = fix.h;
                 onchange();
-              }}>Use {fix.w}×{fix.h}</button
+              }}
             >
+              Use {fix.w}×{fix.h}
+            </button>
           {/if}
         </p>
       {:else if canvasCheck.warning}
@@ -887,12 +887,13 @@
           Output <span class="out">{resPlan.targetW}×{resPlan.targetH}</span>
           — renders {#each resPlan.ladder as rung, i (i)}{#if i > 0}
               →
-            {/if}<b>{i === 0 ? 'base ' : ''}{rung.w}×{rung.h}</b
-            >{/each}.{#if resPlan.targetW * resPlan.targetH > 1920 * 1088}<span
+            {/if}<b>
+              {i === 0 ? 'base ' : ''}{rung.w}×{rung.h}
+            </b>{/each}.{#if resPlan.targetW * resPlan.targetH > 1920 * 1088}<span
               style="color:var(--warning)"
             >
-              · large, OOM risk</span
-            >{/if}
+              · large, OOM risk
+            </span>{/if}
         </div>
       {:else}
         <div class="res-readout">
@@ -922,15 +923,16 @@
           + LoRAs, so you can judge the prompt / music reactivity / lipsync before committing to the
           full Output render above.
         </p>
-        <label class="field"
-          ><span>Preview size</span>
+        <label class="field">
+          <span>Preview size</span>
           <select
             class="inp"
             value={previewSizeSel}
             onchange={(e) => onpreviewsize(e.currentTarget.value)}
           >
-            {#each PREVIEW_TIERS as t (t.key)}<option value={t.key}>{t.label} — {t.w}×{t.h}</option
-              >{/each}
+            {#each PREVIEW_TIERS as t (t.key)}<option value={t.key}>
+                {t.label} — {t.w}×{t.h}
+              </option>{/each}
             <option value="custom">Custom size…</option>
           </select>
         </label>
@@ -938,31 +940,31 @@
           <!-- ×LTX_PATCH, NOT the output profile's snapDivisor: the proxy is single-pass, so these
                dims are its base pass and there is no upscale factor to divide back out. -->
           <div class="rowgrid">
-            <label class="field"
-              ><span>Width (×{LTX_PATCH})</span><input
+            <label class="field">
+              <span>Width (×{LTX_PATCH})</span><input
                 class="inp"
                 type="number"
                 min={LTX_PATCH}
                 step={LTX_PATCH}
                 bind:value={proxyW}
                 oninput={onchange}
-              /></label
-            >
-            <label class="field"
-              ><span>Height (×{LTX_PATCH})</span><input
+              />
+            </label>
+            <label class="field">
+              <span>Height (×{LTX_PATCH})</span><input
                 class="inp"
                 type="number"
                 min={LTX_PATCH}
                 step={LTX_PATCH}
                 bind:value={proxyH}
                 oninput={onchange}
-              /></label
-            >
+              />
+            </label>
           </div>
         {/if}
       {/if}
-      <label class="field"
-        ><span>Preview steps</span><input
+      <label class="field">
+        <span>Preview steps</span><input
           class="inp"
           type="number"
           min="1"
@@ -970,8 +972,8 @@
           step="1"
           bind:value={proxySteps}
           oninput={onchange}
-        /></label
-      >
+        />
+      </label>
       <p class="hint" style="margin-top:-2px">
         {#if caps.previewIsFullRes}
           More steps = closer to the committed render, fewer = sooner. Renders at {resPlan.targetW}×{resPlan.targetH}
@@ -1020,8 +1022,8 @@
           <!-- No Steps field: the base step count is set by the sigma schedule (Standard's fixed
                6-value list; Custom's editable base-sigmas box), not a separate steps number — a
                steps override is ignored by the engine, so exposing it only misled. -->
-          <label class="field"
-            ><span>CFG scale</span><input
+          <label class="field">
+            <span>CFG scale</span><input
               class="inp"
               type="number"
               min="1"
@@ -1030,37 +1032,37 @@
               placeholder="1.0"
               bind:value={cfgScale}
               oninput={onchange}
-            /></label
-          >
+            />
+          </label>
         {/if}
-        <label class="field"
-          ><span>Seed</span><input
+        <label class="field">
+          <span>Seed</span><input
             class="inp"
             type="number"
             step="1"
             placeholder="random"
             bind:value={seed}
             oninput={onchange}
-          /></label
-        >
+          />
+        </label>
       </div>
       {#if caps.negativePrompt}
-        <label class="field"
-          ><span>Negative prompt</span><input
+        <label class="field">
+          <span>Negative prompt</span><input
             class="inp"
             placeholder="(none)"
             bind:value={negativePrompt}
             oninput={onchange}
-          /></label
-        >
+          />
+        </label>
       {:else}
         <!-- Explained rather than merely absent: "where did my negative prompt go" is the first
              thing anyone asks after switching engine, and the answer is a property of the model. -->
         <p class="hint">{unavailableFor(engine, 'negativePrompt')}</p>
       {/if}
       {#if caps.customRecipe && qualityProfile === 'custom'}
-        <label class="field"
-          ><span>Base sampler</span>
+        <label class="field">
+          <span>Base sampler</span>
           <select class="inp" bind:value={customBaseSampler} {onchange}>
             <option value="lcm">lcm</option>
             <option value="euler">euler</option>
@@ -1073,8 +1075,8 @@
             <option value="er_sde">er_sde</option>
           </select>
         </label>
-        <label class="field"
-          ><span>Base sigmas · <b>{customBaseSteps}-step base</b></span><input
+        <label class="field">
+          <span>Base sigmas · <b>{customBaseSteps}-step base</b></span><input
             class="inp"
             bind:value={customBaseSigmasText}
             oninput={onchange}
@@ -1084,39 +1086,46 @@
               customBaseSigmasText
             ).length} sigmas − 1 = {customBaseSteps}) — this drives step count, not a Steps field.
             Default is an 8-step schedule.
-          </p></label
-        >
+          </p>
+        </label>
         <div class="lbl-row" style="margin:6px 0 9px">
           <span>Upscale stages</span><button class="miniai" onclick={onaddstage}>Add stage</button>
         </div>
         {#each customStages as stage, i (i)}
           <div class="stage-cfg">
             <div class="rowgrid">
-              <label class="field" style="margin:0 0 6px"
-                ><span>Upscaler</span><select
+              <label class="field" style="margin:0 0 6px">
+                <span>Upscaler</span><select
                   class="inp"
                   bind:value={stage.upscaler}
                   onchange={onsnap}
-                  ><option value="x2">×2</option><option value="x1.5">×1.5</option></select
-                ></label
-              >
-              <label class="field" style="margin:0 0 6px"
-                ><span>Sampler</span><select class="inp" bind:value={stage.sample_method} {onchange}
-                  ><option value="euler_cfg_pp">euler_cfg_pp</option><option value="euler"
-                    >euler</option
-                  ><option value="euler_a_cfg_pp">euler_a_cfg_pp</option><option value="euler_a"
-                    >euler_a</option
-                  ><option value="dpm++2m_sde">dpm++2m_sde</option><option value="dpm++2m_sde_bt"
-                    >dpm++2m_sde_bt</option
-                  ><option value="res_multistep">res_multistep</option><option value="er_sde"
-                    >er_sde</option
-                  ></select
-                ></label
-              >
+                >
+                  <option value="x2">×2</option><option value="x1.5">×1.5</option>
+                </select>
+              </label>
+              <label class="field" style="margin:0 0 6px">
+                <span>Sampler</span><select class="inp" bind:value={stage.sample_method} {onchange}>
+                  <option value="euler_cfg_pp">euler_cfg_pp</option><option value="euler">
+                    euler
+                  </option><option value="euler_a_cfg_pp">euler_a_cfg_pp</option><option
+                    value="euler_a"
+                  >
+                    euler_a
+                  </option><option value="dpm++2m_sde">dpm++2m_sde</option><option
+                    value="dpm++2m_sde_bt"
+                  >
+                    dpm++2m_sde_bt
+                  </option><option value="res_multistep">res_multistep</option><option
+                    value="er_sde"
+                  >
+                    er_sde
+                  </option>
+                </select>
+              </label>
             </div>
             <div class="rowgrid">
-              <label class="field" style="margin:0 0 6px"
-                ><span>Steps</span><input
+              <label class="field" style="margin:0 0 6px">
+                <span>Steps</span><input
                   class="inp"
                   type="number"
                   min="1"
@@ -1124,10 +1133,10 @@
                   step="1"
                   bind:value={stage.steps}
                   oninput={onchange}
-                /></label
-              >
-              <label class="field" style="margin:0 0 6px"
-                ><span>CFG</span><input
+                />
+              </label>
+              <label class="field" style="margin:0 0 6px">
+                <span>CFG</span><input
                   class="inp"
                   type="number"
                   min="1"
@@ -1135,21 +1144,23 @@
                   step="0.1"
                   bind:value={stage.cfg}
                   oninput={onchange}
-                /></label
-              >
+                />
+              </label>
             </div>
-            <label class="field"
-              ><span>Sigmas</span><input
+            <label class="field">
+              <span>Sigmas</span><input
                 class="inp"
                 bind:value={stage.sigmasText}
                 oninput={onchange}
-              /></label
-            >
+              />
+            </label>
             <button
               class="btn sm danger"
               style="width:100%;justify-content:center"
-              onclick={() => onremovestage(i)}>Remove stage</button
+              onclick={() => onremovestage(i)}
             >
+              Remove stage
+            </button>
           </div>
         {/each}
         {#if customStages.length === 0}<p class="hint">

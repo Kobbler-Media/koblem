@@ -54,8 +54,8 @@
     </div>
     <div class="sheet-body">
       {#if projects.length}
-        <label class="field"
-          ><span>Switch project</span>
+        <label class="field">
+          <span>Switch project</span>
           <select
             class="inp"
             onchange={(e) => {
@@ -65,20 +65,22 @@
             }}
           >
             <option value="">— pick a project —</option>
-            {#each projects as p (p.id)}<option value={p.id}
-                >{p.name}{p.id === projectId ? ' (current)' : ''}</option
-              >{/each}
+            {#each projects as p (p.id)}<option value={p.id}>
+                {p.name}{p.id === projectId ? ' (current)' : ''}
+              </option>{/each}
           </select>
         </label>
       {/if}
-      <label class="field" style="margin-top:14px"
-        ><span>Project name</span>
+      <label class="field" style="margin-top:14px">
+        <span>Project name</span>
         <div class="inline-row">
           <input class="inp" bind:value={projectName} {oninput} onblur={oncommitname} /><button
             class="btn sm"
             onclick={onautotitle}
-            disabled={titling}>{titling ? '…' : '✨ Auto-title'}</button
+            disabled={titling}
           >
+            {titling ? '…' : '✨ Auto-title'}
+          </button>
         </div>
       </label>
       <div class="inline-row" style="flex-wrap:wrap;gap:7px;margin-top:6px">
@@ -88,11 +90,12 @@
           onclick={onsave}
           disabled={saving || stale}
           title={stale ? 'Changed elsewhere — reload or overwrite first' : undefined}
-          >{saving ? 'Saving…' : stale ? 'Changed elsewhere' : 'Save now'}</button
         >
-        {#if projectId}<button class="btn sm" onclick={onduplicate} disabled={duplicating}
-            >{duplicating ? 'Copying…' : 'Duplicate'}</button
-          >{/if}
+          {saving ? 'Saving…' : stale ? 'Changed elsewhere' : 'Save now'}
+        </button>
+        {#if projectId}<button class="btn sm" onclick={onduplicate} disabled={duplicating}>
+            {duplicating ? 'Copying…' : 'Duplicate'}
+          </button>{/if}
         {#if projectId}<button class="btn sm danger" onclick={onremove}>Delete</button>{/if}
       </div>
     </div>

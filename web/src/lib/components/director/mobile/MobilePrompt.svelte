@@ -306,34 +306,38 @@
     type="button"
     aria-label="Previous {vocab.renderUnit}"
     disabled={index <= 0}
-    onclick={onprev}>‹</button
+    onclick={onprev}
   >
-  <span class="who"
-    ><b
-      >{vocab.renderUnit.charAt(0).toUpperCase() + vocab.renderUnit.slice(1)}
-      {index + 1} of {count}</b
-    ><span>{stateLabel}</span></span
-  >
+    ‹
+  </button>
+  <span class="who">
+    <b>
+      {vocab.renderUnit.charAt(0).toUpperCase() + vocab.renderUnit.slice(1)}
+      {index + 1} of {count}
+    </b><span>{stateLabel}</span>
+  </span>
   <button
     type="button"
     aria-label="Next {vocab.renderUnit}"
     disabled={index >= count - 1}
-    onclick={onnext}>›</button
+    onclick={onnext}
   >
+    ›
+  </button>
 </div>
 
 <!-- `expanded` survives a walk to the next unit, so the player collapses itself when that one has
      never rendered rather than staying open over nothing. -->
 {#if !expanded || !takeSrc}
-  <button class="take" class:none={!takeSrc} type="button" onclick={() => (expanded = !!takeSrc)}>
-    <span class="tk-thumb"
-      >{#if takeSrc}<span class="pv" aria-hidden="true">▶</span>{/if}</span
-    >
-    <span class="tk-meta"
-      ><b>{takeSrc ? 'The take in the cut' : 'No take yet'}</b><span
-        >{takeNote || `Nothing rendered at ${tier}`}</span
-      ></span
-    >
+  <button class={['take', { none: !takeSrc }]} type="button" onclick={() => (expanded = !!takeSrc)}>
+    <span class="tk-thumb">
+      {#if takeSrc}<span class="pv" aria-hidden="true">▶</span>{/if}
+    </span>
+    <span class="tk-meta">
+      <b>{takeSrc ? 'The take in the cut' : 'No take yet'}</b><span>
+        {takeNote || `Nothing rendered at ${tier}`}
+      </span>
+    </span>
     {#if takeSrc}<span class="tk-exp" aria-hidden="true">⤢</span>{/if}
   </button>
 {:else}
@@ -345,9 +349,9 @@
     </div>
     <div class="tkrow">
       <span class="lb">{takeNote}</span>
-      <button class="btn sm" type="button" onclick={onopentakes}
-        >Takes{takeCount ? ` · ${takeCount}` : ''}</button
-      >
+      <button class="btn sm" type="button" onclick={onopentakes}>
+        Takes{takeCount ? ` · ${takeCount}` : ''}
+      </button>
       <button class="btn sm" type="button" onclick={() => (expanded = false)}>Collapse</button>
     </div>
   </div>
@@ -360,9 +364,9 @@
       <b>{finding.title}:</b>
       {finding.body}
       <span class="aact">
-        <button class="btn sm" type="button" disabled={findingBusy} onclick={onapplyfinding}
-          >{findingBusy ? 'Fixing…' : 'Apply'}</button
-        >
+        <button class="btn sm" type="button" disabled={findingBusy} onclick={onapplyfinding}>
+          {findingBusy ? 'Fixing…' : 'Apply'}
+        </button>
         <button class="btn sm ghost" type="button" onclick={ondismissfinding}>Dismiss</button>
       </span>
     </span>
@@ -374,14 +378,12 @@
     {#each budgets as b (b.key)}
       <div class="brow">
         <span>{b.label}</span>
-        <span class="btrack"
-          ><span
-            class="bfill"
-            class:warn={b.pct > 80 && !b.over}
-            class:bad={b.over}
+        <span class="btrack">
+          <span
+            class={['bfill', { warn: b.pct > 80 && !b.over, bad: b.over }]}
             style="width:{b.pct}%"
-          ></span></span
-        >
+          ></span>
+        </span>
         <span class="bv">{b.text}</span>
       </div>
     {/each}
@@ -392,10 +394,10 @@
   <div class="refstrip">
     {#each refs as r (r.id)}
       <button class="ref" type="button" onclick={() => (card = r)}>
-        <span class="rv" class:audio={r.kind === 'audio'} class:scoped={r.scoped}>
-          {#if r.image}<img src={r.image} alt="" />{:else}<span class="gl" aria-hidden="true"
-              >{MOBILE_REF_GLYPH[r.kind]}</span
-            >{/if}
+        <span class={['rv', { audio: r.kind === 'audio', scoped: r.scoped }]}>
+          {#if r.image}<img src={r.image} alt="" />{:else}<span class="gl" aria-hidden="true">
+              {MOBILE_REF_GLYPH[r.kind]}
+            </span>{/if}
           <span class="ord">{r.badge}</span>
         </span>
         <span class="rn">{r.scoped ? `this ${vocab.renderUnit}` : r.name}</span>
@@ -410,9 +412,9 @@
 
 <div class="subseg" role="group" aria-label="Prompt view">
   {#each tabs as t (t.id)}
-    <button type="button" aria-pressed={view === t.id} onclick={() => (sub = t.id)}
-      >{t.label}</button
-    >
+    <button type="button" aria-pressed={view === t.id} onclick={() => (sub = t.id)}>
+      {t.label}
+    </button>
   {/each}
 </div>
 
@@ -494,20 +496,22 @@
 {/if}
 
 <div class="acts">
-  <button class="btn primary full" type="button" disabled={blocked} onclick={onrender}
-    >{primaryLabel}</button
-  >
+  <button class="btn primary full" type="button" disabled={blocked} onclick={onrender}>
+    {primaryLabel}
+  </button>
   <div class="arow">
     <button
       class="btn"
       type="button"
       disabled={blocked || !canReroll}
       title={canReroll ? undefined : resumeNote || undefined}
-      onclick={onretake}>↻ Retake</button
+      onclick={onretake}
     >
-    <button class="btn" type="button" disabled={!rendered && !takeSrc} onclick={onopentakes}
-      >▣ Takes{takeCount ? ` · ${takeCount}` : ''}</button
-    >
+      ↻ Retake
+    </button>
+    <button class="btn" type="button" disabled={!rendered && !takeSrc} onclick={onopentakes}>
+      ▣ Takes{takeCount ? ` · ${takeCount}` : ''}
+    </button>
   </div>
   <p class="hint">
     {#if !hasPrompt}

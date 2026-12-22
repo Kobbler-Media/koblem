@@ -39,11 +39,15 @@
 
 <div class="pintime">
   <div class="presets">
-    <button type="button" class:active={frame === 0} onclick={() => preset('start')}>Start</button>
-    <button type="button" class:active={frame === mid} onclick={() => preset('middle')}
-      >Middle</button
-    >
-    <button type="button" class:active={frame === last} onclick={() => preset('end')}>End</button>
+    <button type="button" class={{ active: frame === 0 }} onclick={() => preset('start')}>
+      Start
+    </button>
+    <button type="button" class={{ active: frame === mid }} onclick={() => preset('middle')}>
+      Middle
+    </button>
+    <button type="button" class={{ active: frame === last }} onclick={() => preset('end')}>
+      End
+    </button>
   </div>
   <label class="frame-in">
     frame

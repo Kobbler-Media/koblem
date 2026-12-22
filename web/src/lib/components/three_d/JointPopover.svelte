@@ -114,8 +114,7 @@
 
   <div class="row">
     <button
-      class="btn-sec small"
-      class:on={driving}
+      class={['btn-sec small', { on: driving }]}
       onclick={onToggleDrives}
       aria-pressed={driving}
     >
@@ -166,13 +165,17 @@
         <button
           class="btn-sec small"
           onclick={() => onNudge(ax.axis, -1)}
-          aria-label={`nudge ${ax.label} negative`}>−</button
+          aria-label={`nudge ${ax.label} negative`}
         >
+          −
+        </button>
         <button
           class="btn-sec small"
           onclick={() => onNudge(ax.axis, 1)}
-          aria-label={`nudge ${ax.label} positive`}>+</button
+          aria-label={`nudge ${ax.label} positive`}
         >
+          +
+        </button>
       {/each}
     </div>
     <label class="toggle">

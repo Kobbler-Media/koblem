@@ -414,8 +414,7 @@
   <!-- Input area -->
   <div class="input-area">
     <div
-      class="input-card"
-      class:drag-active={dragActive}
+      class={['input-card', { 'drag-active': dragActive }]}
       ondragenter={onDragEnter}
       ondragover={onDragOver}
       ondragleave={onDragLeave}
@@ -439,8 +438,7 @@
       <div class="field-header">
         <button class="system-toggle" type="button" onclick={() => (showSystem = !showSystem)}>
           <svg
-            class="chevron"
-            class:expanded={showSystem}
+            class={['chevron', { expanded: showSystem }]}
             viewBox="0 0 24 24"
             width="14"
             height="14"
@@ -477,16 +475,18 @@
       <div class="field-header">
         <span class="field-label">Prompt</span>
         <div class="field-actions">
-          <button class="link-btn" type="button" onclick={() => fileInputEl?.click()}
-            >Attach Image</button
-          >
+          <button class="link-btn" type="button" onclick={() => fileInputEl?.click()}>
+            Attach Image
+          </button>
           <button
             class="link-btn"
             type="button"
             disabled={!audioSupported}
             title={audioSupported ? 'Attach an audio file' : `Unavailable: ${NO_AUDIO_REASON}`}
-            onclick={() => audioInputEl?.click()}>Attach Audio</button
+            onclick={() => audioInputEl?.click()}
           >
+            Attach Audio
+          </button>
           {#if prompt}
             <button class="link-btn" type="button" onclick={clearPrompt}>Clear</button>
           {/if}
@@ -526,8 +526,10 @@
                 type="button"
                 title="Remove {img.name}"
                 aria-label="Remove {img.name}"
-                onclick={() => removeImage(img.id)}>×</button
+                onclick={() => removeImage(img.id)}
               >
+                ×
+              </button>
               <div class="image-meta">{formatBytes(img.size)}</div>
             </div>
           {/each}
@@ -545,8 +547,10 @@
                   type="button"
                   title="Remove {a.name}"
                   aria-label="Remove {a.name}"
-                  onclick={() => removeAudio(a.id)}>×</button
+                  onclick={() => removeAudio(a.id)}
                 >
+                  ×
+                </button>
               </div>
               <audio class="audio-preview" controls src={a.dataUrl}></audio>
               <div class="audio-meta">{formatBytes(a.size)}</div>

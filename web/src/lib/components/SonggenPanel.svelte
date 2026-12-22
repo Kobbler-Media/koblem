@@ -568,9 +568,9 @@
 <div class="card">
   {#if mode === 'generate'}
     <label>
-      Idea <span class="hint"
-        >— a one-liner; the LLM expands it into a description (comma tags) + lyrics</span
-      >
+      Idea <span class="hint">
+        — a one-liner; the LLM expands it into a description (comma tags) + lyrics
+      </span>
       <div class="idea-row">
         <input
           type="text"
@@ -599,14 +599,15 @@
 
     <div class="field">
       <div class="desc-head">
-        <span class="field-label"
-          >Description
-          <span class="hint"
-            >— tags only (gender · genre · emotion · instrument), not sentences</span
-          >
+        <span class="field-label">
+          Description
+          <span class="hint">
+            — tags only (gender · genre · emotion · instrument), not sentences
+          </span>
         </span>
-        <label class="toggle"><input type="checkbox" bind:checked={descFreeform} /> free-form</label
-        >
+        <label class="toggle">
+          <input type="checkbox" bind:checked={descFreeform} /> free-form
+        </label>
       </div>
       {#if descFreeform}
         <textarea
@@ -622,11 +623,11 @@
   {#if mode !== 'separate'}
     <label>
       Lyrics
-      <span class="hint"
-        >— paste normal lyrics (with [Verse]/[Chorus] or "Verse 1"/"Chorus" headers) and they're
+      <span class="hint">
+        — paste normal lyrics (with [Verse]/[Chorus] or "Verse 1"/"Chorus" headers) and they're
         auto-formatted; use ✍️ to have the LLM write them, or instrumental tags like
-        [inst-long]/[intro-short] for no vocals</span
-      >
+        [inst-long]/[intro-short] for no vocals
+      </span>
       <textarea
         rows="6"
         bind:value={lyric}
@@ -646,8 +647,9 @@
                 <code>{f.a} / {f.b}</code>
               {/each}
             </span>
-            <span class="hint">Same letters, different vowel. Fine if you meant a slant rhyme.</span
-            >
+            <span class="hint">
+              Same letters, different vowel. Fine if you meant a slant rhyme.
+            </span>
           </div>
           <button
             type="button"
@@ -713,9 +715,9 @@
           onchange={(e) => (lyricsSource = e.currentTarget.checked ? 'llm' : 'ace')}
         />
         If left blank, the main LLM writes the lyrics
-        <span class="hint"
-          >songgen's LeLM can't write lyrics — it only sings what it's given; off = instrumental</span
-        >
+        <span class="hint">
+          songgen's LeLM can't write lyrics — it only sings what it's given; off = instrumental
+        </span>
       </label>
     </div>
   {/if}
@@ -813,22 +815,23 @@
       <summary>Advanced sampling</summary>
       <div class="knobs">
         <label class="toggle"><input type="checkbox" bind:checked={overrideTemp} /> temp</label>
-        {#if overrideTemp}<label
-            ><input type="number" step="0.05" min="0.1" max="2" bind:value={temp} /></label
-          >{:else}<span></span>{/if}
+        {#if overrideTemp}<label>
+            <input type="number" step="0.05" min="0.1" max="2" bind:value={temp} />
+          </label>{:else}<span></span>{/if}
         <label class="toggle"><input type="checkbox" bind:checked={overrideTopK} /> top_k</label>
-        {#if overrideTopK}<label
-            ><input type="number" step="1" min="1" max="500" bind:value={topK} /></label
-          >{:else}<span></span>{/if}
+        {#if overrideTopK}<label>
+            <input type="number" step="1" min="1" max="500" bind:value={topK} />
+          </label>{:else}<span></span>{/if}
         <label class="toggle"><input type="checkbox" bind:checked={overrideCfg} /> cfg</label>
-        {#if overrideCfg}<label
-            ><input type="number" step="0.1" min="1" max="5" bind:value={cfg} /></label
-          >{:else}<span></span>{/if}
-        <label class="toggle"><input type="checkbox" bind:checked={overrideFade} /> fade (ms)</label
-        >
-        {#if overrideFade}<label
-            ><input type="number" step="10" min="0" max="2000" bind:value={fade} /></label
-          >{:else}<span></span>{/if}
+        {#if overrideCfg}<label>
+            <input type="number" step="0.1" min="1" max="5" bind:value={cfg} />
+          </label>{:else}<span></span>{/if}
+        <label class="toggle">
+          <input type="checkbox" bind:checked={overrideFade} /> fade (ms)
+        </label>
+        {#if overrideFade}<label>
+            <input type="number" step="10" min="0" max="2000" bind:value={fade} />
+          </label>{:else}<span></span>{/if}
       </div>
     </details>
   </div>
@@ -859,11 +862,11 @@
         : 'Rendering — safe to navigate away or reload.'}
     </span>
   {:else if running}
-    <span class="muted"
-      >{mode === 'separate'
+    <span class="muted">
+      {mode === 'separate'
         ? 'GPU held briefly for htdemucs; yields to TTS.'
-        : 'GPU held for the render; yields to TTS. songgen runs ~140–280 s.'}</span
-    >
+        : 'GPU held for the render; yields to TTS. songgen runs ~140–280 s.'}
+    </span>
   {/if}
   {#if songgenProps?.healthy === false}<span class="muted">songgen engine unreachable.</span>{/if}
   {#if error}<span class="error">{error}</span>{/if}
@@ -874,16 +877,18 @@
     <h3>Result</h3>
     <div class="meta">
       {#if result.duration_used != null}<span>{result.duration_used.toFixed(0)}s</span>{/if}
-      {#if result.duration_ms != null}<span>· {(result.duration_ms / 1000).toFixed(1)}s wall</span
-        >{/if}
+      {#if result.duration_ms != null}<span>
+          · {(result.duration_ms / 1000).toFixed(1)}s wall
+        </span>{/if}
     </div>
     {#each result.tracks as track (track.filename)}
       <div class="track">
         <div class="track-head">
           <span class="track-name">{mode}</span>
           <span class="muted">seed {track.seed < 0 ? 'random' : track.seed}</span>
-          {#if trackUrl}<a class="btn-sec" href={trackUrl} download={track.filename}>Download</a
-            >{/if}
+          {#if trackUrl}<a class="btn-sec" href={trackUrl} download={track.filename}>
+              Download
+            </a>{/if}
         </div>
         {#if trackUrl}<audio controls src={trackUrl}></audio>{/if}
       </div>
@@ -906,8 +911,9 @@
     <div class="track">
       <div class="track-head">
         <span class="track-name">Vocal</span>
-        {#if vocalUrl}<a class="btn-sec" href={vocalUrl} download={stems.vocal.filename}>Download</a
-          >{/if}
+        {#if vocalUrl}<a class="btn-sec" href={vocalUrl} download={stems.vocal.filename}>
+            Download
+          </a>{/if}
       </div>
       {#if vocalUrl}<audio controls src={vocalUrl}></audio>{/if}
     </div>

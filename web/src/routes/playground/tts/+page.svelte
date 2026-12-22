@@ -816,8 +816,7 @@
     <div class="source-pills" role="tablist" aria-label="Voice source">
       <button
         type="button"
-        class="source-pill"
-        class:active={qVoiceSource === 'audiobook'}
+        class={['source-pill', { active: qVoiceSource === 'audiobook' }]}
         role="tab"
         aria-selected={qVoiceSource === 'audiobook'}
         onclick={() => (qVoiceSource = 'audiobook')}
@@ -826,8 +825,7 @@
       </button>
       <button
         type="button"
-        class="source-pill"
-        class:active={qVoiceSource === 'record'}
+        class={['source-pill', { active: qVoiceSource === 'record' }]}
         role="tab"
         aria-selected={qVoiceSource === 'record'}
         onclick={() => (qVoiceSource = 'record')}
@@ -836,8 +834,7 @@
       </button>
       <button
         type="button"
-        class="source-pill"
-        class:active={qVoiceSource === 'upload'}
+        class={['source-pill', { active: qVoiceSource === 'upload' }]}
         role="tab"
         aria-selected={qVoiceSource === 'upload'}
         onclick={() => (qVoiceSource = 'upload')}
@@ -1015,8 +1012,7 @@
               {#each qLibSelectedBook.chapters as ch, i (ch.index)}
                 <button
                   type="button"
-                  class="lib-chapter-btn"
-                  class:active={qLibChapterIdx === i}
+                  class={['lib-chapter-btn', { active: qLibChapterIdx === i }]}
                   onclick={() => qLibPickChapter(i)}
                 >
                   <span class="lib-chapter-title">{ch.title}</span>
@@ -1334,66 +1330,64 @@
       <h3>Forced-alignment playback</h3>
       <FaTranscript text={input} activeWordIndex={qFa.activeWordIndex} />
       <div class="meta-grid" style="margin-top: 12px">
-        <span class="meta-item"
-          ><span class="meta-label">state</span><span class="meta-val">{qFa.state}</span></span
-        >
+        <span class="meta-item">
+          <span class="meta-label">state</span><span class="meta-val">{qFa.state}</span>
+        </span>
         {#if qResultMeta?.gateWaitMs != null}
-          <span class="meta-item"
-            ><span class="meta-label">gate wait</span><span class="meta-val"
-              >{qResultMeta.gateWaitMs} ms</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">gate wait</span><span class="meta-val">
+              {qResultMeta.gateWaitMs} ms
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.speedApplied != null && qResultMeta.speedApplied !== 1}
-          <span class="meta-item"
-            ><span class="meta-label">rendered at</span><span class="meta-val"
-              >{qResultMeta.speedApplied}x</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">rendered at</span><span class="meta-val">
+              {qResultMeta.speedApplied}x
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.ttfaMs != null}
-          <span class="meta-item"
-            ><span class="meta-label">TTFA</span><span class="meta-val"
-              >{Math.round(qResultMeta.ttfaMs)} ms</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">TTFA</span><span class="meta-val">
+              {Math.round(qResultMeta.ttfaMs)} ms
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.firstAlignMs != null}
-          <span class="meta-item"
-            ><span class="meta-label">first align</span><span class="meta-val"
-              >{Math.round(qResultMeta.firstAlignMs)} ms</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">first align</span><span class="meta-val">
+              {Math.round(qResultMeta.firstAlignMs)} ms
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.audioMs != null}
-          <span class="meta-item"
-            ><span class="meta-label">audio</span><span class="meta-val"
-              >{(qResultMeta.audioMs / 1000).toFixed(2)} s</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">audio</span><span class="meta-val">
+              {(qResultMeta.audioMs / 1000).toFixed(2)} s
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.totalMs != null}
-          <span class="meta-item"
-            ><span class="meta-label">total wall</span><span class="meta-val"
-              >{Math.round(qResultMeta.totalMs)} ms</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">total wall</span><span class="meta-val">
+              {Math.round(qResultMeta.totalMs)} ms
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.sampleId != null}
-          <span class="meta-item"
-            ><span class="meta-label">sample</span><span class="meta-val"
-              >#{qResultMeta.sampleId}</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">sample</span><span class="meta-val">
+              #{qResultMeta.sampleId}
+            </span>
+          </span>
         {/if}
-        <span class="meta-item"
-          ><span class="meta-label">active</span><span class="meta-val">#{qFa.activeWordIndex}</span
-          ></span
-        >
-        <span class="meta-item"
-          ><span class="meta-label">words</span><span class="meta-val">{qFa.words.length}</span
-          ></span
-        >
+        <span class="meta-item">
+          <span class="meta-label">active</span><span class="meta-val">#{qFa.activeWordIndex}</span>
+        </span>
+        <span class="meta-item">
+          <span class="meta-label">words</span><span class="meta-val">{qFa.words.length}</span>
+        </span>
       </div>
       <details bind:open={qShowWordTable} style="margin-top: 12px">
         <summary>Per-word timings ({qFa.words.length})</summary>
@@ -1403,7 +1397,7 @@
           </thead>
           <tbody>
             {#each qFa.words as w (w.globalWordIndex)}
-              <tr class:active={w.globalWordIndex === qFa.activeWordIndex}>
+              <tr class={{ active: w.globalWordIndex === qFa.activeWordIndex }}>
                 <td>{w.globalWordIndex}</td>
                 <td>{w.text}</td>
                 <td>{w.t0Ms}</td>
@@ -1427,60 +1421,60 @@
       ></audio>
       <div class="meta-grid">
         {#if qResultMeta?.gateWaitMs != null}
-          <span class="meta-item"
-            ><span class="meta-label">gate wait</span><span class="meta-val"
-              >{qResultMeta.gateWaitMs} ms</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">gate wait</span><span class="meta-val">
+              {qResultMeta.gateWaitMs} ms
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.speedApplied != null && qResultMeta.speedApplied !== 1}
-          <span class="meta-item"
-            ><span class="meta-label">rendered at</span><span class="meta-val"
-              >{qResultMeta.speedApplied}x</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">rendered at</span><span class="meta-val">
+              {qResultMeta.speedApplied}x
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.ttfaMs != null}
-          <span class="meta-item"
-            ><span class="meta-label">TTFA</span><span class="meta-val"
-              >{Math.round(qResultMeta.ttfaMs)} ms</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">TTFA</span><span class="meta-val">
+              {Math.round(qResultMeta.ttfaMs)} ms
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.ttfpMs != null}
-          <span class="meta-item"
-            ><span class="meta-label">TTFP</span><span class="meta-val"
-              >{Math.round(qResultMeta.ttfpMs)} ms</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">TTFP</span><span class="meta-val">
+              {Math.round(qResultMeta.ttfpMs)} ms
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.totalMs != null}
-          <span class="meta-item"
-            ><span class="meta-label">total wall</span><span class="meta-val"
-              >{Math.round(qResultMeta.totalMs)} ms</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">total wall</span><span class="meta-val">
+              {Math.round(qResultMeta.totalMs)} ms
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.audioDurationMs != null}
-          <span class="meta-item"
-            ><span class="meta-label">audio</span><span class="meta-val"
-              >{(qResultMeta.audioDurationMs / 1000).toFixed(2)} s</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">audio</span><span class="meta-val">
+              {(qResultMeta.audioDurationMs / 1000).toFixed(2)} s
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.rtf != null}
-          <span class="meta-item"
-            ><span class="meta-label">RTF</span><span class="meta-val"
-              >{qResultMeta.rtf.toFixed(3)}×</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">RTF</span><span class="meta-val">
+              {qResultMeta.rtf.toFixed(3)}×
+            </span>
+          </span>
         {/if}
         {#if qResultMeta?.sampleId != null}
-          <span class="meta-item"
-            ><span class="meta-label">sample</span><span class="meta-val"
-              >#{qResultMeta.sampleId}</span
-            ></span
-          >
+          <span class="meta-item">
+            <span class="meta-label">sample</span><span class="meta-val">
+              #{qResultMeta.sampleId}
+            </span>
+          </span>
         {/if}
       </div>
       <div class="meta">

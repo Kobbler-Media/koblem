@@ -107,10 +107,10 @@
 </script>
 
 <header class="appbar">
-  <a class="brand" href="/" title="Back to koblem"
-    ><div class="clap"></div>
-    <div class="brand-name"><b>Director</b><span>{engineLabel}</span></div></a
-  >
+  <a class="brand" href="/" title="Back to koblem">
+    <div class="clap"></div>
+    <div class="brand-name"><b>Director</b><span>{engineLabel}</span></div>
+  </a>
   <div class="proj">
     <input
       class="proj-name"
@@ -123,14 +123,15 @@
       class="btn icon-only ghost proj-caret"
       title="Switch or manage projects"
       aria-label="Switch or manage projects"
-      onclick={onopenprojects}>▾</button
+      onclick={onopenprojects}
     >
+      ▾
+    </button>
     <span class="saved"><span class="dot"></span>{saveStatus || 'Ready'}</span>
   </div>
   <div class="spacer"></div>
   <span
-    class="engine"
-    class:off={!engineHealthy}
+    class={['engine', { off: !engineHealthy }]}
     title={engineHealthy ? 'Render engine ready' : 'Render engine offline'}
   >
     <span class="edot"></span>{engineHealthy ? 'Engine ready' : 'Engine offline'}
@@ -155,15 +156,18 @@
   <button
     class="btn ghost panels-btn"
     onclick={onopenpanels}
-    title="Story context, Cast, Auto-direct, Revise & review">Panels</button
+    title="Story context, Cast, Auto-direct, Revise & review"
   >
+    Panels
+  </button>
   {#if onopenprompts}
     <button
       class="btn ghost appbar-secondary"
       onclick={onopenprompts}
       title="Every shot's prompt block as text — filter, find and replace across all of them"
-      >Prompts</button
     >
+      Prompts
+    </button>
   {/if}
   <button class="btn ghost appbar-secondary" onclick={onopensettings}>Settings</button>
   <button class="btn ghost appbar-secondary" onclick={onopenrenders}>Renders</button>
@@ -209,11 +213,11 @@
     {#if stale}
       <div class="warn-bar bad">
         <span class="sev bad">changed elsewhere</span>
-        <span class="msg"
-          >This project was edited on another device, so saving is paused — your changes here are
+        <span class="msg">
+          This project was edited on another device, so saving is paused — your changes here are
           still on screen and nothing has been sent. Reload to take that copy (your unsaved edits
-          here are lost), or overwrite it with what you have.</span
-        >
+          here are lost), or overwrite it with what you have.
+        </span>
         <button class="btn sm" onclick={onreload} disabled={saving}>Reload</button>
         <button class="btn sm danger" onclick={onoverwrite} disabled={saving}>Overwrite</button>
       </div>
@@ -230,10 +234,10 @@
     {#if nothingToRender}
       <div class="warn-bar bad">
         <span class="sev bad">not renderable</span>
-        <span class="msg"
-          >{unpromptedCount} shot{unpromptedCount === 1 ? ' has' : 's have'} no prompt — draft
-          {unpromptedCount === 1 ? 'it' : 'them'} first.</span
-        >
+        <span class="msg">
+          {unpromptedCount} shot{unpromptedCount === 1 ? ' has' : 's have'} no prompt — draft
+          {unpromptedCount === 1 ? 'it' : 'them'} first.
+        </span>
         {#if draftableCount}
           <button class="btn sm" onclick={ondraftall} disabled={draftAllRunning}>
             {draftAllRunning ? 'Drafting…' : 'Draft all'}
@@ -243,9 +247,9 @@
     {:else if unpromptedCount}
       <div class="warn-bar">
         <span class="sev warn">skipped</span>
-        <span class="msg"
-          >{unpromptedCount} shot{unpromptedCount === 1 ? ' has' : 's have'} no prompt and won't be rendered.</span
-        >
+        <span class="msg">
+          {unpromptedCount} shot{unpromptedCount === 1 ? ' has' : 's have'} no prompt and won't be rendered.
+        </span>
         {#if draftableCount}
           <button class="btn sm" onclick={ondraftall} disabled={draftAllRunning}>
             {draftAllRunning ? 'Drafting…' : 'Draft all'}

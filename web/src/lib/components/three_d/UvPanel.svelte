@@ -816,8 +816,7 @@
 
     <div class="row">
       <button
-        class="btn-sec small"
-        class:on={showAtlas}
+        class={['btn-sec small', { on: showAtlas }]}
         onclick={() => {
           showAtlas = !showAtlas;
         }}
@@ -825,8 +824,7 @@
         Texture
       </button>
       <button
-        class="btn-sec small"
-        class:on={overlay === 'gutter'}
+        class={['btn-sec small', { on: overlay === 'gutter' }]}
         disabled={!coverage}
         title="Texels no triangle reaches"
         onclick={() => setOverlay(overlay === 'gutter' ? 'none' : 'gutter')}
@@ -834,8 +832,7 @@
         Gutter
       </button>
       <button
-        class="btn-sec small"
-        class:on={overlay === 'overlap'}
+        class={['btn-sec small', { on: overlay === 'overlap' }]}
         disabled={!coverage}
         onclick={() => setOverlay(overlay === 'overlap' ? 'none' : 'overlap')}
       >
@@ -845,22 +842,20 @@
 
     <div class="row">
       <button
-        class="btn-sec small"
-        class:on={edges === 'islands'}
+        class={['btn-sec small', { on: edges === 'islands' }]}
         onclick={() => setEdges(edges === 'islands' ? 'none' : 'islands')}
       >
         Island edges
       </button>
       <button
-        class="btn-sec small"
-        class:on={edges === 'all'}
+        class={['btn-sec small', { on: edges === 'all' }]}
         disabled={(layout?.faceCount ?? 0) > WIREFRAME_LIMIT}
         onclick={() => setEdges(edges === 'all' ? 'none' : 'all')}
       >
         Every triangle
       </button>
       {#each [1, 2, 4, 8] as level (level)}
-        <button class="btn-sec small" class:on={zoom === level} onclick={() => setZoom(level)}>
+        <button class={['btn-sec small', { on: zoom === level }]} onclick={() => setZoom(level)}>
           {level}×
         </button>
       {/each}
@@ -877,7 +872,7 @@
         <dt>Covered</dt>
         <dd>
           {#if coverage}
-            <b class:warn={coveredPercent < 25}>{coveredPercent.toFixed(1)}%</b>
+            <b class={{ warn: coveredPercent < 25 }}>{coveredPercent.toFixed(1)}%</b>
             of its texels
           {:else}
             <span class="dim">not measured</span>
@@ -904,9 +899,9 @@
             <li>
               {finding.text}
               {#if finding.key === 'degenerate' && onHighlightFaces}
-                <button class="btn-sec small" onclick={showDegenerates}
-                  >Show them on the model</button
-                >
+                <button class="btn-sec small" onclick={showDegenerates}>
+                  Show them on the model
+                </button>
               {/if}
             </li>
           {/each}
@@ -915,7 +910,7 @@
     {/if}
 
     {#if layout && hoverIsland >= 0}
-      {@const island = layout.islands[hoverIsland]}
+      {const island = $derived(layout.islands[hoverIsland])}
       <p class="hint">
         Island {hoverIsland + 1} of {layout.islands.length} — {island.faces.toLocaleString()} triangles,
         {(island.area * 100).toFixed(2)}% of the atlas{island.degenerate > 0
@@ -923,7 +918,7 @@
           : ''}. Face {hoverFace}.
       </p>
     {:else if layout && selectedIsland >= 0}
-      {@const island = layout.islands[selectedIsland]}
+      {const island = $derived(layout.islands[selectedIsland])}
       <p class="hint">
         Island {selectedIsland + 1} selected — {island.faces.toLocaleString()} triangles,
         {(island.area * 100).toFixed(2)}% of the atlas. Click the gutter to clear it.

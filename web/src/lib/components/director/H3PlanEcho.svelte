@@ -81,11 +81,11 @@
       {#if notes}
         <span class="tally" title="Things that did not happen as authored">{notes}</span>
       {/if}
-      <span class="tl-meta"
-        >{plan.generation_plans.length}
+      <span class="tl-meta">
+        {plan.generation_plans.length}
         {plan.generation_plans.length === 1 ? vocab.renderUnit : vocab.renderUnitPlural}{#if eta}
-          · ~{eta}{/if}</span
-      >
+          · ~{eta}{/if}
+      </span>
     </summary>
 
     <p class="hint">
@@ -103,14 +103,14 @@
       <div class="wall">
         <span><b>{wall.render}</b> on the GPU</span>
         {#if wall.gateWait}
-          <span class="tl-meta"
-            >· {wall.gateWait} of that was waiting for the card, before anything rendered</span
-          >
+          <span class="tl-meta">
+            · {wall.gateWait} of that was waiting for the card, before anything rendered
+          </span>
         {/if}
         {#if wall.generations}
-          <span class="tl-meta"
-            >· {wall.generations} of it inside the {vocab.renderUnitPlural} below</span
-          >
+          <span class="tl-meta">
+            · {wall.generations} of it inside the {vocab.renderUnitPlural} below
+          </span>
         {/if}
       </div>
       <p class="hint">
@@ -123,15 +123,16 @@
     {#if plan.generation_plans.length}
       <div class="gens">
         {#each plan.generation_plans as g, i (i)}
-          {@const cond = h3Conditioning(g)}
+          {const cond = $derived(h3Conditioning(g))}
           <div class="gen-row">
             <span class="idx">{(g.index ?? i) + 1}</span>
             <div class="gcol">
               <div class="gline">
                 {#if g.frames !== undefined}<b>{g.frames}f</b>{/if}
-                {#if g.seconds !== undefined}<span class="tl-meta">{g.seconds.toFixed(2)}s</span
-                  >{/if}
-                {#if g.task}<span class="task" class:bare={g.task === 't2va'}>{g.task}</span>{/if}
+                {#if g.seconds !== undefined}<span class="tl-meta">
+                    {g.seconds.toFixed(2)}s
+                  </span>{/if}
+                {#if g.task}<span class={['task', { bare: g.task === 't2va' }]}>{g.task}</span>{/if}
                 {#if g.width && g.height}<span class="tl-meta">{g.width}×{g.height}</span>{/if}
               </div>
               {#if cond.labels.length}
@@ -171,14 +172,16 @@
               <span
                 class="geta measured"
                 title="Measured by the engine for this {vocab.renderUnit}."
-                >{formatDuration(g.render_seconds)}</span
               >
+                {formatDuration(g.render_seconds)}
+              </span>
             {:else if g.eta_seconds !== undefined}
               <span
                 class="geta"
                 title="The engine's estimate at submit — this render was not measured."
-                >~{formatDuration(g.eta_seconds)}</span
               >
+                ~{formatDuration(g.eta_seconds)}
+              </span>
             {/if}
           </div>
         {/each}

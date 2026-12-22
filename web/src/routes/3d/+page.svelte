@@ -42,10 +42,12 @@
   </div>
 
   <div class="tabs">
-    <button class="tab" class:on={tab === 'pixal3d'} onclick={() => select('pixal3d')}>
+    <button class={['tab', { on: tab === 'pixal3d' }]} onclick={() => select('pixal3d')}>
       Pixal3D
     </button>
-    <button class="tab" class:on={tab === 'spar3d'} onclick={() => select('spar3d')}>SPAR3D</button>
+    <button class={['tab', { on: tab === 'spar3d' }]} onclick={() => select('spar3d')}>
+      SPAR3D
+    </button>
   </div>
 
   <!-- `hidden` rather than an {#if}: destroying a panel would drop a WebGL context and a poll loop

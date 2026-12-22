@@ -142,18 +142,20 @@
         {#each chipsFor(d) as tag (tag)}
           <button
             type="button"
-            class="chip"
-            class:active={sel[d].includes(tag)}
-            onclick={() => toggle(d, tag)}>{tag}</button
+            class={['chip', { active: sel[d].includes(tag) }]}
+            onclick={() => toggle(d, tag)}
           >
+            {tag}
+          </button>
         {/each}
         {#if hasMore(d)}
           <button
             type="button"
-            class="chip more"
-            class:open={openMore === d}
-            onclick={() => openPanel(d)}>{openMore === d ? '× close' : '+ more'}</button
+            class={['chip more', { open: openMore === d }]}
+            onclick={() => openPanel(d)}
           >
+            {openMore === d ? '× close' : '+ more'}
+          </button>
         {/if}
       </div>
       {#if openMore === d}
@@ -168,13 +170,15 @@
             {#each filtered as tag (tag)}
               <button
                 type="button"
-                class="chip"
-                class:active={sel[d].includes(tag)}
-                onclick={() => toggle(d, tag)}>{tag}</button
+                class={['chip', { active: sel[d].includes(tag) }]}
+                onclick={() => toggle(d, tag)}
               >
+                {tag}
+              </button>
             {/each}
-            {#if filtered.length === 0}<span class="hint">no match — add it as custom below</span
-              >{/if}
+            {#if filtered.length === 0}<span class="hint">
+                no match — add it as custom below
+              </span>{/if}
           </div>
           <input
             type="text"
@@ -193,8 +197,9 @@
       <span class="glabel">Other <span class="hint">(open-vocab / off-list)</span></span>
       <div class="chips">
         {#each other as tag (tag)}
-          <button type="button" class="chip active" onclick={() => removeOther(tag)}>{tag} ×</button
-          >
+          <button type="button" class="chip active" onclick={() => removeOther(tag)}>
+            {tag} ×
+          </button>
         {/each}
       </div>
     </div>
@@ -202,8 +207,9 @@
 
   <div class="preview">
     <span class="hint">songgen sees:</span>
-    {#if value.trim()}<code>{value}</code>{:else}<span class="hint">— nothing selected yet —</span
-      >{/if}
+    {#if value.trim()}<code>{value}</code>{:else}<span class="hint">
+        — nothing selected yet —
+      </span>{/if}
   </div>
 </div>
 

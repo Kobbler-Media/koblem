@@ -468,16 +468,17 @@
       {#each overview.media_kinds as k (k.media_kind)}
         <button
           type="button"
-          class="kind-btn"
-          class:active={activeKind === k.media_kind}
+          class={['kind-btn', { active: activeKind === k.media_kind }]}
           role="tab"
           aria-selected={activeKind === k.media_kind}
           onclick={() => selectKind(k.media_kind)}
         >
           <span class="kind-label">{k.label}</span>
           <span
-            class="kind-badge"
-            class:has-overrides={k.template_overrides + k.variable_overrides > 0}
+            class={[
+              'kind-badge',
+              { 'has-overrides': k.template_overrides + k.variable_overrides > 0 }
+            ]}
           >
             {k.template_overrides + k.variable_overrides > 0
               ? `${k.template_overrides + k.variable_overrides} custom`
@@ -495,8 +496,7 @@
             {#each TABS as tab (tab.key)}
               <button
                 type="button"
-                class="tab-btn"
-                class:active={activeTab === tab.key}
+                class={['tab-btn', { active: activeTab === tab.key }]}
                 role="tab"
                 aria-selected={activeTab === tab.key}
                 onclick={() => (activeTab = tab.key)}
@@ -519,10 +519,10 @@
           {/each}
 
           {#if activeTab === 'system' && activeSysRow}
-            {@const dirty = isTplDirty(activeKind, 'system')}
-            {@const overridden = activeSysRow.is_overridden}
+            {const dirty = $derived(isTplDirty(activeKind, 'system'))}
+            {const overridden = $derived(activeSysRow.is_overridden)}
             <div class="origin-row">
-              <span class="origin-badge" class:overridden class:inherited={!overridden}>
+              <span class={['origin-badge', { overridden, inherited: !overridden }]}>
                 {overridden
                   ? `OVERRIDING for ${activeKind}`
                   : activeSysRow.has_db_row
@@ -581,10 +581,10 @@
           {/if}
 
           {#if activeTab === 'user' && activeUserRow}
-            {@const dirty = isTplDirty(activeKind, 'user')}
-            {@const overridden = activeUserRow.is_overridden}
+            {const dirty = $derived(isTplDirty(activeKind, 'user'))}
+            {const overridden = $derived(activeUserRow.is_overridden)}
             <div class="origin-row">
-              <span class="origin-badge" class:overridden class:inherited={!overridden}>
+              <span class={['origin-badge', { overridden, inherited: !overridden }]}>
                 {overridden
                   ? `OVERRIDING for ${activeKind}`
                   : activeUserRow.has_db_row
@@ -645,8 +645,8 @@
           {#if activeTab === 'variables'}
             <div class="var-list">
               {#each activeVars as v (v.name)}
-                {@const row = variableRows[varKey(activeKind, v.name)]}
-                {@const isEditing = editingVariableName === v.name}
+                {const row = $derived(variableRows[varKey(activeKind, v.name)])}
+                {const isEditing = $derived(editingVariableName === v.name)}
                 <div class="var-row">
                   <div class="var-row-head">
                     <code class="var-name">{v.name}</code>
@@ -797,9 +797,9 @@
       <aside class="context-card">
         <h3>Available context</h3>
         <p class="section-desc">
-          Every template + variable receives the same JSON object. Reference fields with <code
-            >{`{{ path }}`}</code
-          >; iterate arrays with
+          Every template + variable receives the same JSON object. Reference fields with <code>
+            {`{{ path }}`}
+          </code>; iterate arrays with
           <code>{`{% for x in arr %}`}</code>; pipe through filters like
           <code>render_candidate_list</code>
           or
@@ -897,8 +897,8 @@
         {/if}
       </div>
       {#if editingGrammarName !== null}
-        {@const editingExisting = grammars.find((g) => g.name === editingGrammarName)}
-        {@const readOnly = editingExisting?.is_builtin === true}
+        {const editingExisting = $derived(grammars.find((g) => g.name === editingGrammarName))}
+        {const readOnly = $derived(editingExisting?.is_builtin === true)}
         <div class="grammar-editor">
           <h3>
             {editingGrammarName === ''

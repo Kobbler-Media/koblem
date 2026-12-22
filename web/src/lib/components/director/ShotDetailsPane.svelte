@@ -256,8 +256,7 @@
 {#snippet frameSlot(label: string, img: string | null | undefined, remove: () => void)}
   <div class="framerow">
     <span
-      class="fthumb"
-      class:on={!!img}
+      class={['fthumb', { on: !!img }]}
       style={img ? `background-image:url('${assetSrc(img)}')` : ''}
     ></span>
     <span class="fname">{label}<small>{img ? 'attached' : 'none attached'}</small></span>
@@ -265,16 +264,16 @@
   </div>
 {/snippet}
 
-<div class="pane" class:on={active}>
+<div class={['pane', { on: active }]}>
   <div class="cards">
     <div class="card">
       <h3>Mode</h3>
       <p class="sub">What this {unit} renders from.</p>
       <div class="modelist">
         {#each shownModes as m (m.value)}
-          <button class="mode" class:on={clip.mode === m.value} onclick={() => onmode(m.value)}
-            ><b>{m.label}</b><small>{m.hint}</small></button
-          >
+          <button class={['mode', { on: clip.mode === m.value }]} onclick={() => onmode(m.value)}>
+            <b>{m.label}</b><small>{m.hint}</small>
+          </button>
         {/each}
       </div>
       {#if !caps.v2v}
@@ -300,21 +299,23 @@
         {#if caps.v2vPriorRenderSource}
           <div class="modelist">
             <button
-              class="mode"
-              class:on={(clip.v2v_source_kind ?? 'upload') === 'upload'}
+              class={['mode', { on: (clip.v2v_source_kind ?? 'upload') === 'upload' }]}
               onclick={() => {
                 clip.v2v_source_kind = 'upload';
                 onchange();
-              }}><b>Upload a clip</b><small>Foreign footage</small></button
+              }}
             >
+              <b>Upload a clip</b><small>Foreign footage</small>
+            </button>
             <button
-              class="mode"
-              class:on={clip.v2v_source_kind === 'prior_render'}
+              class={['mode', { on: clip.v2v_source_kind === 'prior_render' }]}
               onclick={() => {
                 clip.v2v_source_kind = 'prior_render';
                 onchange();
-              }}><b>From a prior render</b><small>Reuse a rendered {unit}</small></button
+              }}
             >
+              <b>From a prior render</b><small>Reuse a rendered {unit}</small>
+            </button>
           </div>
         {/if}
         {#if priorStranded}
@@ -334,15 +335,17 @@
                 onclick={() => {
                   clip.v2v_source_b64 = null;
                   onchange();
-                }}>Remove</button
+                }}
               >
+                Remove
+              </button>
             </div>
           {:else}
             <FileDropzone accept="video/*" label="Drop source video" onFiles={onv2vsource} />
           {/if}
         {:else}
-          <label class="field"
-            ><span>Prior render → source segment</span>
+          <label class="field">
+            <span>Prior render → source segment</span>
             <div class="inline-row">
               {#if priorRenders.length}
                 <select
@@ -354,9 +357,10 @@
                   }}
                 >
                   <option value="">— pick a render —</option>
-                  {#each priorRenders as r (r.job_id)}<option value={r.serverJobId ?? r.job_id}
-                      >{r.label} ({r.segments} {v.renderUnitPlural})</option
-                    >{/each}
+                  {#each priorRenders as r (r.job_id)}<option value={r.serverJobId ?? r.job_id}>
+                      {r.label} ({r.segments}
+                      {v.renderUnitPlural})
+                    </option>{/each}
                 </select>
               {:else}
                 <input
@@ -391,11 +395,11 @@
             <p>{unavailableFor(engine ?? 'ltx25', 'v2vPriorRenderSource')}</p>
           </details>
         {/if}
-        <label class="field" style="margin-bottom:0"
-          ><span
-            >{clip.mode === 'v2v_edit' ? 'Edit' : 'Restyle'} strength ·
-            <b>{strength.toFixed(3)}</b> · {strengthSteps} of 8 steps</span
-          >
+        <label class="field" style="margin-bottom:0">
+          <span>
+            {clip.mode === 'v2v_edit' ? 'Edit' : 'Restyle'} strength ·
+            <b>{strength.toFixed(3)}</b> · {strengthSteps} of 8 steps
+          </span>
           <!-- Eighths, because eighths are all the sampler can land on: the strength picks how many
                of a fixed 8-step schedule are re-run, so the finer slider this used to be spent two
                thirds of its travel moving the readout and not the picture. -->
@@ -441,8 +445,8 @@
           A hard cut renders fresh from this prompt alone — no carried-over motion. Audio stays
           continuous either way.
         </p>
-        <label class="field" style="margin-bottom:0"
-          ><span>Continuity</span>
+        <label class="field" style="margin-bottom:0">
+          <span>Continuity</span>
           <select
             class="inp"
             value={clip.new_scene ? 'cut' : 'continue'}
@@ -461,8 +465,8 @@
     <div class="card">
       <h3>This {unit}</h3>
       <p class="sub">How long it runs, and what to do with it.</p>
-      <label class="field"
-        ><span>Duration (s)</span><input
+      <label class="field">
+        <span>Duration (s)</span><input
           class="inp narrow"
           type="number"
           min="0.5"
@@ -480,11 +484,15 @@
         </p>
       {/if}
       <div class="inline-row" style="margin-top:11px">
-        <button class="btn sm" style="flex:1;justify-content:center" onclick={onduplicate}
-          >Duplicate</button
-        ><button class="btn sm danger" style="flex:1;justify-content:center" onclick={ondelete}
-          >Delete</button
+        <button class="btn sm" style="flex:1;justify-content:center" onclick={onduplicate}>
+          Duplicate
+        </button><button
+          class="btn sm danger"
+          style="flex:1;justify-content:center"
+          onclick={ondelete}
         >
+          Delete
+        </button>
       </div>
     </div>
 
@@ -495,19 +503,19 @@
         </h3>
         <p class="sub">Set here, this {unit} overrides the project default.</p>
         {#if modelVariantsShown}
-          <label class="field"
-            ><span>Model</span>
+          <label class="field">
+            <span>Model</span>
             <select class="inp" bind:value={clip.model} {onchange}>
               <option value={undefined}>project default</option>
-              {#each props?.variants ?? [] as variant (variant)}<option value={variant}
-                  >{variant}</option
-                >{/each}
+              {#each props?.variants ?? [] as variant (variant)}<option value={variant}>
+                  {variant}
+                </option>{/each}
             </select>
           </label>
         {/if}
         {#if caps.characterRefs}
-          <label class="field"
-            ><span>Drop first frame</span>
+          <label class="field">
+            <span>Drop first frame</span>
             <select
               class="inp"
               value={clip.frame_drop === undefined
@@ -524,9 +532,9 @@
                 onchange();
               }}
             >
-              <option value="inherit"
-                >project default ({frameDrop === 'off' ? 'off' : 'auto'})</option
-              >
+              <option value="inherit">
+                project default ({frameDrop === 'off' ? 'off' : 'auto'})
+              </option>
               <option value="auto">Auto (engine decides)</option>
               <option value="off">Off</option>
             </select>
@@ -544,19 +552,19 @@
              in `H3PromptComposer`'s details pane through the shared `H3RenderKnobs`. -->
         {#if loraListShown}
           <details class="loras">
-            <summary
-              >Runtime LoRAs ({clip.loras?.length
+            <summary>
+              Runtime LoRAs ({clip.loras?.length
                 ? loraSummary(clip.loras, true, props?.loras)
-                : `inherited${loras.length ? `: ${loraSummary(loras, true, props?.loras)}` : ' (project has none)'}`})</summary
-            >
+                : `inherited${loras.length ? `: ${loraSummary(loras, true, props?.loras)}` : ' (project has none)'}`})
+            </summary>
             <p class="hint">
               Ticking here REPLACES the project set — it is not additive. Untick everything to
               inherit again: "this {unit} runs with none while the project has some" is the one state
               the engine's per-segment <code>lora</code> cannot express.
             </p>
             {#each props?.loras ?? [] as l (l.path)}
-              {@const on = hasLora(clip.loras, l.path)}
-              {@const inherited = !clip.loras?.length && hasLora(loras, l.path)}
+              {const on = $derived(hasLora(clip.loras, l.path))}
+              {const inherited = $derived(!clip.loras?.length && hasLora(loras, l.path))}
               <div class="lorarow">
                 <label class="inline-row" style="gap:6px;flex:1;min-width:0;align-items:center">
                   <input
@@ -575,10 +583,10 @@
                   <!-- Label AND file name: the label is for reading, the file name is the string
                        the engine 400s on when a name goes stale. An undescribed adapter labels
                        itself, so it is not printed twice. -->
-                  <span class="nm"
-                    ><b>{l.label}</b>{#if l.path !== l.label}
-                      · {l.path}{/if}{#if inherited}<em> (inherited)</em>{/if}</span
-                  >
+                  <span class="nm">
+                    <b>{l.label}</b>{#if l.path !== l.label}
+                      · {l.path}{/if}{#if inherited}<em> (inherited)</em>{/if}
+                  </span>
                 </label>
                 {#if on}
                   <input
@@ -616,8 +624,8 @@
           Left blank, each inherits the project value. Pin a seed here to reroll this {unit} without disturbing
           the ones around it.
         </p>
-        <label class="field"
-          ><span>Seed</span><input
+        <label class="field">
+          <span>Seed</span><input
             class="inp narrow"
             type="number"
             step="1"
@@ -637,8 +645,8 @@
           />
         </label>
         {#if caps.customRecipe}
-          <label class="field"
-            ><span>Steps</span><input
+          <label class="field">
+            <span>Steps</span><input
               class="inp narrow"
               type="number"
               min="1"
@@ -655,8 +663,8 @@
           </label>
         {/if}
         {#if caps.cfg}
-          <label class="field"
-            ><span>CFG</span><input
+          <label class="field">
+            <span>CFG</span><input
               class="inp narrow"
               type="number"
               min="0"
@@ -675,8 +683,8 @@
           </label>
         {/if}
         {#if caps.negativePrompt}
-          <label class="field" style="margin-bottom:0"
-            ><span>Negative prompt</span><input
+          <label class="field" style="margin-bottom:0">
+            <span>Negative prompt</span><input
               class="inp"
               placeholder="project negative prompt"
               value={clip.negative_prompt ?? ''}
@@ -730,35 +738,35 @@
              The measured numbers are in the buttons because the trade is not guessable. See
              `h3-keyframes.ts`. -->
         {#if frameModeShown}
-          {@const mode = h3FrameMode(clip)}
+          {const mode = $derived(h3FrameMode(clip))}
           <div class="modelist spaced">
             <button
-              class="mode"
-              class:on={mode === 'keyframe'}
+              class={['mode', { on: mode === 'keyframe' }]}
               onclick={() => {
                 clip.h3_frame_mode = 'keyframe';
                 onchange();
               }}
-              ><b>Open on this image</b><small
-                >Keeps every reference and the song. The image becomes a numbered &lt;Picture N&gt;
-                and the prompt declares it as this {unit}'s frame — 0.776 frame-0 similarity, and
-                free.</small
-              ></button
             >
+              <b>Open on this image</b><small>
+                Keeps every reference and the song. The image becomes a numbered &lt;Picture N&gt;
+                and the prompt declares it as this {unit}'s frame — 0.776 frame-0 similarity, and
+                free.
+              </small>
+            </button>
             <button
-              class="mode"
-              class:on={mode === 'pin'}
+              class={['mode', { on: mode === 'pin' }]}
               onclick={() => {
                 clip.h3_frame_mode = 'pin';
                 onchange();
               }}
-              ><b>Match this frame exactly</b><small
-                >0.968 frame-0 similarity — but it renders on fl2va, which drops every reference{projectHasSong
+            >
+              <b>Match this frame exactly</b><small>
+                0.968 frame-0 similarity — but it renders on fl2va, which drops every reference{projectHasSong
                   ? ' and this shot’s slice of the song'
                   : ''}, isolates it in a render of its own, and costs a ~{H3_CHECKPOINT_FLIP_SECONDS}s
-                checkpoint flip.</small
-              ></button
-            >
+                checkpoint flip.
+              </small>
+            </button>
           </div>
           {#if mode === 'pin' && projectHasSong}
             <!-- 🔴 The one combination that is silently destructive. `fl2va` has no audio-reference
@@ -782,8 +790,8 @@
         {/if}
 
         {#if pinStrengthShown}
-          <label class="field spaced" style="margin-bottom:0"
-            ><span>Pin strength · <b>{(clip.pin_strength ?? 1).toFixed(2)}</b></span>
+          <label class="field spaced" style="margin-bottom:0">
+            <span>Pin strength · <b>{(clip.pin_strength ?? 1).toFixed(2)}</b></span>
             <input
               type="range"
               class="slider"
@@ -863,8 +871,9 @@
               class="btn sm ghost"
               onclick={onsnapshot}
               disabled={snapBusy || (imgProps ? !imgProps.healthy : false)}
-              >{snapBusy ? 'Drawing…' : 'Redraw'}</button
             >
+              {snapBusy ? 'Drawing…' : 'Redraw'}
+            </button>
           </div>
         </div>
       {:else}
@@ -873,8 +882,9 @@
           style="width:100%;justify-content:center"
           onclick={onsnapshot}
           disabled={snapBusy || (imgProps ? !imgProps.healthy : false)}
-          >{snapBusy ? 'Drawing…' : `🎨 Storyboard this ${unit}`}</button
         >
+          {snapBusy ? 'Drawing…' : `🎨 Storyboard this ${unit}`}
+        </button>
       {/if}
     </div>
 
@@ -883,8 +893,8 @@
       <p class="sub">
         Which roll of this {unit} lands in the cut, and what the next one is drawn from.
       </p>
-      <label class="field"
-        ><span>Retake seed</span><input
+      <label class="field">
+        <span>Retake seed</span><input
           class="inp narrow"
           type="number"
           step="1"

@@ -67,9 +67,9 @@
   </div>
 
   <div class="inline-row">
-    <button class="btn sm" onclick={onload} disabled={busy}
-      >{busy ? 'Checking…' : loaded ? 'Re-check joins' : 'Check joins'}</button
-    >
+    <button class="btn sm" onclick={onload} disabled={busy}>
+      {busy ? 'Checking…' : loaded ? 'Re-check joins' : 'Check joins'}
+    </button>
   </div>
 
   {#if !loaded}
@@ -84,7 +84,7 @@
     </p>
   {:else}
     {#each problems as p (p.index)}
-      <div class="jrow" class:bad={p.state === 'broken'} class:soft={p.state === 'unknown'}>
+      <div class={['jrow', { bad: p.state === 'broken', soft: p.state === 'unknown' }]}>
         <span class="jbadge">{joinBadge(p.state)}</span>
         <span class="jtext">{capitalise(p.reason)}</span>
       </div>
@@ -106,8 +106,10 @@
           class="btn sm primary"
           disabled={busy || running || next < 0}
           title="Re-renders this {vocab.renderUnit} against the take that plays now. A rebuild cannot fix this — it re-joins the clips you already have, and the seam is baked into them."
-          onclick={() => onrepair(next)}>Re-render {labelOf(next)}</button
+          onclick={() => onrepair(next)}
         >
+          Re-render {labelOf(next)}
+        </button>
         {#if running}<span class="hint">A render is already in flight.</span>{/if}
       </div>
       <p class="hint">

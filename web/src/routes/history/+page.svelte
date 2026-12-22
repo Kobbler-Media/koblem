@@ -212,15 +212,15 @@ ${JSON.stringify(detail.request, null, 2)}
           </thead>
           <tbody>
             {#each sessions as session (session.id)}
-              {@const isLegacy =
+              {const isLegacy = $derived(
                 session.legacy_count > 0 &&
-                session.agreed_count === 0 &&
-                session.vetoed_count === 0 &&
-                session.promoted_count === 0}
+                  session.agreed_count === 0 &&
+                  session.vetoed_count === 0 &&
+                  session.promoted_count === 0
+              )}
               <tr
                 id={`session-${session.id}`}
-                class="session-row"
-                class:expanded={expandedId === session.id}
+                class={['session-row', { expanded: expandedId === session.id }]}
                 onclick={() => toggleRow(session.id)}
               >
                 <td class="wanted-cell">{session.wanted_summary}</td>
@@ -229,13 +229,13 @@ ${JSON.stringify(detail.request, null, 2)}
                     {session.legacy_count} (legacy)
                   </td>
                 {:else}
-                  <td class="count-cell count-agreed" class:zero={session.agreed_count === 0}>
+                  <td class={['count-cell count-agreed', { zero: session.agreed_count === 0 }]}>
                     {session.agreed_count}
                   </td>
-                  <td class="count-cell count-vetoed" class:zero={session.vetoed_count === 0}>
+                  <td class={['count-cell count-vetoed', { zero: session.vetoed_count === 0 }]}>
                     {session.vetoed_count}
                   </td>
-                  <td class="count-cell count-promoted" class:zero={session.promoted_count === 0}>
+                  <td class={['count-cell count-promoted', { zero: session.promoted_count === 0 }]}>
                     {session.promoted_count}
                   </td>
                 {/if}
@@ -251,7 +251,7 @@ ${JSON.stringify(detail.request, null, 2)}
                     {:else if detailError}
                       <div class="error-banner">{detailError}</div>
                     {:else if detail}
-                      {@const currentDetail = detail}
+                      {const currentDetail = $derived(detail)}
                       <div class="detail-content">
                         <!-- Replay + Save-as-scenario controls -->
                         <div class="detail-section">
@@ -288,9 +288,14 @@ ${JSON.stringify(detail.request, null, 2)}
                             <h4>Replay result</h4>
                             {#if replayResult.notes}
                               <div
-                                class="notes-banner"
-                                class:notes-warning={replayResult.notes.startsWith('⚠') ||
-                                  replayResult.notes.startsWith('LLM')}
+                                class={[
+                                  'notes-banner',
+                                  {
+                                    'notes-warning':
+                                      replayResult.notes.startsWith('⚠') ||
+                                      replayResult.notes.startsWith('LLM')
+                                  }
+                                ]}
                               >
                                 <div class="notes-label">LLM Notes</div>
                                 <p class="notes-text">{replayResult.notes}</p>
@@ -298,19 +303,19 @@ ${JSON.stringify(detail.request, null, 2)}
                             {/if}
                             <div class="replay-stats">
                               {#if replayResult.prompt_tokens != null}
-                                <span
-                                  ><strong>{replayResult.prompt_tokens.toLocaleString()}</strong> in</span
-                                >
+                                <span>
+                                  <strong>{replayResult.prompt_tokens.toLocaleString()}</strong> in
+                                </span>
                               {/if}
                               {#if replayResult.completion_tokens != null}
                                 <span><strong>{replayResult.completion_tokens}</strong> out</span>
                               {/if}
                               {#if replayResult.llm_inference_ms != null}
-                                <span
-                                  ><strong
-                                    >{(replayResult.llm_inference_ms / 1000).toFixed(1)}s</strong
-                                  > llm</span
-                                >
+                                <span>
+                                  <strong>
+                                    {(replayResult.llm_inference_ms / 1000).toFixed(1)}s
+                                  </strong> llm
+                                </span>
                               {/if}
                               <span><strong>{replayResult.agreed.length}</strong> agreed</span>
                               <span><strong>{replayResult.vetoed.length}</strong> vetoed</span>
@@ -342,9 +347,9 @@ ${JSON.stringify(detail.request, null, 2)}
                             </div>
                             {#if replayResult.raw_llm_response}
                               <details class="debug-details">
-                                <summary
-                                  >Raw LLM response ({replayResult.raw_llm_response.length} chars)</summary
-                                >
+                                <summary>
+                                  Raw LLM response ({replayResult.raw_llm_response.length} chars)
+                                </summary>
                                 <JsonBlock
                                   content={replayResult.raw_llm_response}
                                   label="Raw LLM Response"
@@ -358,9 +363,9 @@ ${JSON.stringify(detail.request, null, 2)}
                           <div class="detail-section">
                             <div class="export-header">
                               <h4>Scenario export</h4>
-                              <button class="btn-sec compact" type="button" onclick={copyExport}
-                                >Copy</button
-                              >
+                              <button class="btn-sec compact" type="button" onclick={copyExport}>
+                                Copy
+                              </button>
                             </div>
                             <textarea class="export-textarea" readonly>{scenarioExport}</textarea>
                           </div>
@@ -368,7 +373,7 @@ ${JSON.stringify(detail.request, null, 2)}
 
                         <!-- LLM Diff (new shape: {accepts, agreed, vetoed, promoted}) -->
                         {#if detail.verdicts && typeof detail.verdicts === 'object' && Array.isArray(detail.verdicts.agreed)}
-                          {@const v = detail.verdicts}
+                          {const v = $derived(detail.verdicts)}
                           <div class="detail-section">
                             <h4>LLM Diff vs kobload</h4>
                             <div class="bucket-grid">
@@ -452,9 +457,13 @@ ${JSON.stringify(detail.request, null, 2)}
                         {#if detail.notes}
                           <div class="detail-section">
                             <div
-                              class="notes-banner"
-                              class:notes-warning={detail.notes.startsWith('⚠') ||
-                                detail.notes.startsWith('LLM')}
+                              class={[
+                                'notes-banner',
+                                {
+                                  'notes-warning':
+                                    detail.notes.startsWith('⚠') || detail.notes.startsWith('LLM')
+                                }
+                              ]}
                             >
                               <div class="notes-label">LLM Notes</div>
                               <p class="notes-text">{detail.notes}</p>
@@ -472,8 +481,7 @@ ${JSON.stringify(detail.request, null, 2)}
                             >
                               <h4>Thinking ({detail.thinking.length.toLocaleString()} chars)</h4>
                               <svg
-                                class="chevron"
-                                class:expanded={showThinking}
+                                class={['chevron', { expanded: showThinking }]}
                                 viewBox="0 0 24 24"
                                 width="16"
                                 height="16"
@@ -499,8 +507,7 @@ ${JSON.stringify(detail.request, null, 2)}
                             >
                               <h4>Prompt Sent</h4>
                               <svg
-                                class="chevron"
-                                class:expanded={showPrompt}
+                                class={['chevron', { expanded: showPrompt }]}
                                 viewBox="0 0 24 24"
                                 width="16"
                                 height="16"

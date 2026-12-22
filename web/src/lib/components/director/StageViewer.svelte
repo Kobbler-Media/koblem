@@ -147,7 +147,7 @@
         {clip.seconds.toFixed(1)}s · {modeLabel} · {fps} fps
       </div>
     </div>
-    <div class="rstate" class:ok={status === 'ok' || status === 'stale'}>
+    <div class={['rstate', { ok: status === 'ok' || status === 'stale' }]}>
       <span class="rdot"></span>{status === 'busy'
         ? 'Rendering'
         : status === 'stale'
@@ -158,8 +158,7 @@
     </div>
     {#if proxyStatus !== 'none'}
       <div
-        class="rstate"
-        class:ok={proxyStatus === 'ok' || proxyStatus === 'stale'}
+        class={['rstate', { ok: proxyStatus === 'ok' || proxyStatus === 'stale' }]}
         title="Proxy preview status (separate from the final render)"
       >
         <span class="rdot"></span>Preview · {proxyStatus === 'busy'
@@ -176,17 +175,17 @@
          what pressing it would do — a triangle that turns is the one shape in this app that already
          means "this opens and closes". -->
     <button
-      class="viewer-fold"
-      class:open={!collapsed}
+      class={['viewer-fold', { open: !collapsed }]}
       title={collapsed ? 'Show the video' : 'Hide the video and give the whole width to the prompt'}
       aria-label={collapsed ? 'Show the video' : 'Hide the video'}
       aria-expanded={!collapsed}
       onclick={() => (collapsed = !collapsed)}
-      ><span class="chev" aria-hidden="true">▶</span>Video</button
     >
+      <span class="chev" aria-hidden="true">▶</span>Video
+    </button>
   </div>
   {#if !collapsed}
-    <div class="viewer" class:big={expanded}>
+    <div class={['viewer', { big: expanded }]}>
       <div class="frame"></div>
       <span class="slug">SHOT {String(shotIndex + 1).padStart(2, '0')}</span>
       <button
@@ -195,8 +194,10 @@
           ? 'Put it back in the rail'
           : 'Watch at full width \u2014 Escape brings you back'}
         aria-label={expanded ? 'Put the video back in the rail' : 'Watch at full width'}
-        onclick={() => (expanded = !expanded)}>{expanded ? '⤡' : '⤢'}</button
+        onclick={() => (expanded = !expanded)}
       >
+        {expanded ? '⤡' : '⤢'}
+      </button>
       {#if stageSource}
         <!-- controls give scrub + native fullscreen (⛶). The final clip stays muted so
            autoplay is allowed (the control bar unmutes); the proxy plays with sound,
@@ -211,9 +212,9 @@
           class="stage-vid"
         ></video>
         {#if stageSource.proxy}
-          <span class="live-tag muted"
-            >{previewFullRes ? 'Preview · fewer steps' : 'Proxy preview'} · {proxyW}×{proxyH}</span
-          >
+          <span class="live-tag muted">
+            {previewFullRes ? 'Preview · fewer steps' : 'Proxy preview'} · {proxyW}×{proxyH}
+          </span>
         {:else}
           <span class="live-tag">Live · shot just rendered</span>
         {/if}
@@ -274,22 +275,24 @@
              reads as "finished" at one glance and "not started" at the next. -->
           <div class="h3-tel">
             {#if telemetry.percent !== null}
-              <div class="tel-track" class:idle={telemetry.swapping}>
+              <div class={['tel-track', { idle: telemetry.swapping }]}>
                 <div class="tel-fill" style="width:{telemetry.percent}%"></div>
               </div>
             {/if}
             <div class="tel-line">
               {#if telemetry.phaseLabel && livePreview}<span
-                  class="tel-phase"
-                  class:swap={telemetry.swapping}>{telemetry.phaseLabel}</span
-                >{/if}
+                  class={['tel-phase', { swap: telemetry.swapping }]}
+                >
+                  {telemetry.phaseLabel}
+                </span>{/if}
               {#if telemetry.generationLabel}<span>{telemetry.generationLabel}</span>{/if}
               {#if telemetry.stepLabel}<span>{telemetry.stepLabel}</span>{/if}
               {#if telemetry.percent !== null}<span>{telemetry.percent.toFixed(0)}%</span>{/if}
               {#if telemetry.etaSeconds !== null}<span
                   title="The engine's own estimate for the whole job, including any checkpoint reload"
-                  >~{formatDuration(telemetry.etaSeconds)} total</span
-                >{/if}
+                >
+                  ~{formatDuration(telemetry.etaSeconds)} total
+                </span>{/if}
             </div>
           </div>
         {/if}
@@ -309,12 +312,13 @@
         : (renderTier === 'proxy' ? proxyStatus : status) === 'none'
           ? 'Render this shot first, then you can reroll it'
           : `A new seed for this shot. It ${retakeNote}`}
-      >Retake this {renderTier === 'proxy' ? 'preview' : 'shot'}</button
     >
+      Retake this {renderTier === 'proxy' ? 'preview' : 'shot'}
+    </button>
     <div class="spacer"></div>
-    <button class="btn sm" onclick={onsnapshot} disabled={snapBusy || !imageEngineReady}
-      >{snapBusy ? 'Drawing…' : 'Storyboard still'}</button
-    >
+    <button class="btn sm" onclick={onsnapshot} disabled={snapBusy || !imageEngineReady}>
+      {snapBusy ? 'Drawing…' : 'Storyboard still'}
+    </button>
     {#if perShotEstimate > 0}<span class="est">~{perShotEstimate.toFixed(0)}s</span>{/if}
     {#if renderTier === 'final'}
       <!-- On the proxy tier the primary button IS this, so the pair would be the same
@@ -326,8 +330,9 @@
         title={previewFullRes
           ? `Preview at ${proxyW}×${proxyH} — the SAME canvas and the same seed as the final render, just fewer steps, so the framing, the subject placement and the audio bed are the ones you will get. Under-converged, not smaller.`
           : `Cheap ${proxyW}×${proxyH} proxy preview (with audio) up to and including this shot — check the prompt / music reactivity / lipsync before the full render`}
-        >Preview this shot</button
       >
+        Preview this shot
+      </button>
     {/if}
     <button
       class="btn sm primary"
@@ -345,11 +350,12 @@
           : status === 'none'
             ? 'Render up to and including this shot (resumes the banked prefix)'
             : 'Reroll this shot with a new seed'}
-      >{renderTier === 'proxy'
+    >
+      {renderTier === 'proxy'
         ? proxyStatus === 'none'
           ? 'Preview this shot'
           : 'Re-roll preview'
-        : 'Render this shot'}</button
-    >
+        : 'Render this shot'}
+    </button>
   </div>
 </div>

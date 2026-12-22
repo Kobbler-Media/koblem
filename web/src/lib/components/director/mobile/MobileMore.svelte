@@ -102,9 +102,9 @@
   </button>
   <button class="mrow" type="button" onclick={onduplicate} disabled={!canDuplicate || duplicating}>
     <span class="gl" aria-hidden="true">⧉</span>
-    <span class="tx"
-      ><b>Duplicate</b><span>{duplicating ? 'Copying…' : 'Copy this cut and its takes'}</span></span
-    >
+    <span class="tx">
+      <b>Duplicate</b><span>{duplicating ? 'Copying…' : 'Copy this cut and its takes'}</span>
+    </span>
     <span class="ch" aria-hidden="true">›</span>
   </button>
 </div>

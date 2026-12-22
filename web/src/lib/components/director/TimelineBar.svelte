@@ -127,15 +127,15 @@
     <div class="tgroup">
       <button class="tbtn" onclick={onadd}>Add</button>
       <button class="tbtn" onclick={onsplit}>Split</button>
-      <button class="tbtn" class:off={selectedIds.length < 2} onclick={onmerge}>Merge</button>
-      <button class="tbtn" class:off={selectedIds.length === 0} onclick={onduplicate}
-        >Duplicate</button
-      >
-      <button class="tbtn" class:off={selectedIds.length === 0} onclick={ondelete}>Delete</button>
+      <button class={['tbtn', { off: selectedIds.length < 2 }]} onclick={onmerge}>Merge</button>
+      <button class={['tbtn', { off: selectedIds.length === 0 }]} onclick={onduplicate}>
+        Duplicate
+      </button>
+      <button class={['tbtn', { off: selectedIds.length === 0 }]} onclick={ondelete}>Delete</button>
     </div>
     <div class="tgroup">
-      <button class="tbtn" class:off={!canUndo} onclick={onundo}>Undo</button>
-      <button class="tbtn" class:off={!canRedo} onclick={onredo}>Redo</button>
+      <button class={['tbtn', { off: !canUndo }]} onclick={onundo}>Undo</button>
+      <button class={['tbtn', { off: !canRedo }]} onclick={onredo}>Redo</button>
     </div>
     <div class="tgroup">
       <button class="tbtn icn" onclick={() => onzoom(-20)}>−</button>
@@ -154,26 +154,27 @@
         {#if zoomSel === 'custom'}<option value="custom" disabled>Custom</option>{/if}
       </select>
     </div>
-    <label class="snap"
-      ><input type="checkbox" bind:checked={snap} style="accent-color:var(--accent)" /> Snap</label
-    >
+    <label class="snap">
+      <input type="checkbox" bind:checked={snap} style="accent-color:var(--accent)" /> Snap
+    </label>
     <div class="tl-right">
       {#if projectSoundtrack}
         <button class="btn sm ghost" onclick={onopenaudio}>Audio &amp; lyrics</button>
       {/if}
-      <span class="tl-meta"
-        >{#if selectedIds.length > 1}{selectedIds.length} selected ·
-        {:else}<b
-            >{capitalise(vocab.renderUnit)}
-            {String(selectedIndex + 1).padStart(2, '0')}</b
-          > ·
+      <span class="tl-meta">
+        {#if selectedIds.length > 1}{selectedIds.length} selected ·
+        {:else}<b>
+            {capitalise(vocab.renderUnit)}
+            {String(selectedIndex + 1).padStart(2, '0')}
+          </b> ·
         {/if}<b
           title="One {vocab.renderUnit} is one render. Timed moments inside it are written into its prompt and the model renders the cuts between them itself."
-          >{clips.length}
-          {clips.length === 1 ? vocab.renderUnit : vocab.renderUnitPlural}</b
         >
-        · <b>{totalDuration.toFixed(1)}s</b></span
-      >
+          {clips.length}
+          {clips.length === 1 ? vocab.renderUnit : vocab.renderUnitPlural}
+        </b>
+        · <b>{totalDuration.toFixed(1)}s</b>
+      </span>
     </div>
   </div>
 
@@ -185,14 +186,16 @@
         bind:value={batchText}
         placeholder="rework all selected — e.g. push it all to night…"
       />
-      <button class="btn sm" onclick={onreworkselected} disabled={promptBusy || !batchText.trim()}
-        >Rework selected</button
-      >
+      <button class="btn sm" onclick={onreworkselected} disabled={promptBusy || !batchText.trim()}>
+        Rework selected
+      </button>
       <button
         class="btn sm"
         onclick={onstoryboardselected}
-        disabled={storyboarding || !imageEngineReady}>Storyboard selected</button
+        disabled={storyboarding || !imageEngineReady}
       >
+        Storyboard selected
+      </button>
       <button class="btn sm" onclick={onmerge}>Merge into one</button>
       <button class="btn sm danger" onclick={ondelete}>Delete</button>
     </div>
@@ -231,14 +234,15 @@
   <div class="legend">
     <span class="k"><span class="d" style="background:var(--success)"></span> rendered</span>
     <span class="k"><span class="d" style="background:var(--accent)"></span> rendering</span>
-    <span class="k"
-      ><span class="d" style="background:var(--warning)"></span> edited since render</span
-    >
+    <span class="k">
+      <span class="d" style="background:var(--warning)"></span> edited since render
+    </span>
     <span class="k"><span class="d" style="border-color:var(--muted)"></span> not rendered</span>
-    {#if anyDraftFailed}<span class="k"
-        ><span class="d" style="background:var(--danger);border-color:var(--danger)"></span> draft failed</span
-      >{/if}
-    {#if extending}<span style="margin-left:auto;color:var(--accent)">Drafting next shot…</span
-      >{/if}
+    {#if anyDraftFailed}<span class="k">
+        <span class="d" style="background:var(--danger);border-color:var(--danger)"></span> draft failed
+      </span>{/if}
+    {#if extending}<span style="margin-left:auto;color:var(--accent)">
+        Drafting next shot…
+      </span>{/if}
   </div>
 </div>

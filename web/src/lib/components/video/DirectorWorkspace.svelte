@@ -7049,7 +7049,7 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="dw" class:dw-mobile={compact.current}>
+<div class={['dw', { 'dw-mobile': compact.current }]}>
   <!-- Rail panel bodies — one source of markup, rendered compact inline and roomy in a modal.
        Declared at .dw scope so both the rail folds and the expand modal can render them. -->
   {#snippet storyBody()}
@@ -7726,14 +7726,15 @@
         </div>
         <button class="chat-entry" onclick={() => (chatOpen = true)}>
           <span class="ic">💬</span>
-          <span><b>Chat with the director</b><small>Talk it through — it edits for you</small></span
-          >
+          <span>
+            <b>Chat with the director</b><small>Talk it through — it edits for you</small>
+          </span>
         </button>
 
         <!-- Story context -->
         <details class="fold" bind:open={foldStory}>
-          <summary
-            ><span class="chev">▶</span><b>Story context</b>{#if !storyIsEmpty(story)}<span
+          <summary>
+            <span class="chev">▶</span><b>Story context</b>{#if !storyIsEmpty(story)}<span
                 class="cdot"
               ></span>{/if}<button
               class="fold-expand"
@@ -7743,19 +7744,21 @@
                 e.preventDefault();
                 e.stopPropagation();
                 expandPanel = 'story';
-              }}>⤢</button
-            ></summary
-          >
+              }}
+            >
+              ⤢
+            </button>
+          </summary>
           <div class="body">{@render storyBody()}</div>
         </details>
 
         <!-- Cast — character sheets and their identity tags -->
         <details class="fold" bind:open={foldCast}>
-          <summary
-            ><span class="chev">▶</span><b>Cast</b>{#if characters.length}<span class="cnt"
-                >{characters.length}
-                {characters.length === 1 ? 'character' : 'characters'}</span
-              >{/if}<button
+          <summary>
+            <span class="chev">▶</span><b>Cast</b>{#if characters.length}<span class="cnt">
+                {characters.length}
+                {characters.length === 1 ? 'character' : 'characters'}
+              </span>{/if}<button
               class="fold-expand"
               title="Expand into a roomy editor"
               aria-label="Expand Cast"
@@ -7763,17 +7766,20 @@
                 e.preventDefault();
                 e.stopPropagation();
                 expandPanel = 'cast';
-              }}>⤢</button
-            ></summary
-          >
+              }}
+            >
+              ⤢
+            </button>
+          </summary>
           <div class="body">{@render castBody()}</div>
         </details>
 
         <!-- Auto-direct -->
         <details class="fold" bind:open={foldAuto}>
-          <summary
-            ><span class="chev">▶</span><b>Auto-direct</b><span class="cnt">from a brief</span
-            ><button
+          <summary>
+            <span class="chev">▶</span><b>Auto-direct</b><span class="cnt">
+              from a brief
+            </span><button
               class="fold-expand"
               title="Expand into a roomy editor"
               aria-label="Expand Auto-direct"
@@ -7781,18 +7787,22 @@
                 e.preventDefault();
                 e.stopPropagation();
                 expandPanel = 'auto';
-              }}>⤢</button
-            ></summary
-          >
+              }}
+            >
+              ⤢
+            </button>
+          </summary>
           <div class="body">{@render autoBody()}</div>
         </details>
 
         <!-- Revise & review -->
         <details class="fold" bind:open={foldRevise}>
-          <summary
-            ><span class="chev">▶</span><b>Revise &amp; review</b>{#if reviewFindings.length}<span
-                class="cnt">{reviewFindings.length} findings</span
-              >{/if}<button
+          <summary>
+            <span class="chev">▶</span><b>Revise &amp; review</b>{#if reviewFindings.length}<span
+                class="cnt"
+              >
+                {reviewFindings.length} findings
+              </span>{/if}<button
               class="fold-expand"
               title="Expand into a roomy editor"
               aria-label="Expand Revise and review"
@@ -7800,31 +7810,35 @@
                 e.preventDefault();
                 e.stopPropagation();
                 expandPanel = 'revise';
-              }}>⤢</button
-            ></summary
-          >
+              }}
+            >
+              ⤢
+            </button>
+          </summary>
           <div class="body">{@render reviseBody()}</div>
         </details>
       </aside>
 
       <!-- ── CENTER STAGE ─────────────────────────────────── -->
-      <main class="stage" class:watching={viewerExpanded} bind:this={stageEl}>
+      <main class={['stage', { watching: viewerExpanded }]} bind:this={stageEl}>
         <!-- 🔴 Above the stage, not tucked in a panel: this reports a shot that is MISSING, and a
              missing shot reads as "I never rendered it". If it has to be gone looking for, it has
              already failed at the one job it has. -->
         {#if deliveryWarnings.length && !deliveryWarningsHidden}
           <div class="delivery-warn" role="alert">
             <div class="delivery-warn-head">
-              <strong
-                >The last render finished, but {deliveryWarnings.length}
-                {deliveryWarnings.length === 1 ? 'thing' : 'things'} did not deliver</strong
-              >
+              <strong>
+                The last render finished, but {deliveryWarnings.length}
+                {deliveryWarnings.length === 1 ? 'thing' : 'things'} did not deliver
+              </strong>
               <button
                 type="button"
                 class="delivery-warn-close"
                 title="Hide until the next render"
-                onclick={() => (deliveryWarningsHidden = true)}>✕</button
+                onclick={() => (deliveryWarningsHidden = true)}
               >
+                ✕
+              </button>
             </div>
             <!-- 🔴 No standing footnote. It used to end with "a shot named here has no take
                  because its file was rejected — retake it", printed under EVERY banner, and it was
@@ -7851,8 +7865,10 @@
                     ? 'warn'
                     : selectedFinding.severity === 'medium'
                       ? 'warn'
-                      : 'info'}">{selectedFinding.severity}</span
+                      : 'info'}"
                 >
+                  {selectedFinding.severity}
+                </span>
                 <p>{selectedFinding.issue}</p>
                 <input
                   class="fnotes"
@@ -7863,14 +7879,16 @@
                   class="btn sm primary"
                   onclick={() => applyFinding(selectedFinding)}
                   disabled={selectedFinding.fixing}
-                  >{selectedFinding.fixing ? 'Fixing…' : 'Apply fix'}</button
                 >
+                  {selectedFinding.fixing ? 'Fixing…' : 'Apply fix'}
+                </button>
                 <button
                   class="btn sm ghost"
                   onclick={() =>
                     (reviewFindings = reviewFindings.filter((x) => x !== selectedFinding))}
-                  >Dismiss</button
                 >
+                  Dismiss
+                </button>
               </div>
             {/if}
 
@@ -7880,16 +7898,17 @@
             {#if !caps.structuredPrompt}
               <div class="tabs">
                 <button
-                  class="tab"
-                  class:on={activeTab === 'prompt'}
-                  onclick={() => (activeTab = 'prompt')}>Prompt</button
+                  class={['tab', { on: activeTab === 'prompt' }]}
+                  onclick={() => (activeTab = 'prompt')}
                 >
+                  Prompt
+                </button>
                 <button
-                  class="tab"
-                  class:on={activeTab === 'details'}
+                  class={['tab', { on: activeTab === 'details' }]}
                   onclick={() => (activeTab = 'details')}
-                  >{capitalise(vocab.renderUnit)} details</button
                 >
+                  {capitalise(vocab.renderUnit)} details
+                </button>
               </div>
             {/if}
 
@@ -8072,13 +8091,15 @@
                 class="btn primary"
                 onclick={() => {
                   foldAuto = true;
-                }}>Auto-direct from a brief</button
+                }}
               >
+                Auto-direct from a brief
+              </button>
               <button class="btn" onclick={addClip}>Add the first shot</button>
               {#if caps.projectSoundtrack}
-                <button class="btn ghost" onclick={() => (audioOpen = true)}
-                  >Start from audio</button
-                >
+                <button class="btn ghost" onclick={() => (audioOpen = true)}>
+                  Start from audio
+                </button>
               {/if}
             </div>
           </div>
@@ -8155,9 +8176,9 @@
         <div class="chat-h">
           <div class="chat-badge">⚠️</div>
           <div style="flex:1">
-            <b>This project changed elsewhere</b><small
-              >Saved on another device while you were editing</small
-            >
+            <b>This project changed elsewhere</b><small>
+              Saved on another device while you were editing
+            </small>
           </div>
         </div>
         <div class="sheet-body">
@@ -8166,17 +8187,18 @@
             and discard the edits on this screen, or overwrite it with what you have.
           </p>
           <div class="inline-row" style="flex-wrap:wrap;gap:7px;margin-top:12px">
-            <button class="btn sm" onclick={() => void reloadStale()} disabled={saving}
-              >Reload theirs</button
-            >
-            <button class="btn sm danger" onclick={() => void overwriteStale()} disabled={saving}
-              >Overwrite with mine</button
-            >
+            <button class="btn sm" onclick={() => void reloadStale()} disabled={saving}>
+              Reload theirs
+            </button>
+            <button class="btn sm danger" onclick={() => void overwriteStale()} disabled={saving}>
+              Overwrite with mine
+            </button>
             <button
               class="btn sm ghost"
               onclick={() => staleDoc && (staleDoc = { ...staleDoc, prompt: false })}
-              >Keep editing</button
             >
+              Keep editing
+            </button>
           </div>
         </div>
       </div>
@@ -8414,39 +8436,43 @@
                   : '✎'}
           </div>
           <div style="flex:1">
-            <b
-              >{expandPanel === 'story'
+            <b>
+              {expandPanel === 'story'
                 ? 'Story context'
                 : expandPanel === 'cast'
                   ? 'Cast'
                   : expandPanel === 'auto'
                     ? 'Auto-direct'
-                    : 'Revise & review'}</b
-            ><small>Roomy editor — same fields as the rail</small>
+                    : 'Revise & review'}
+            </b><small>Roomy editor — same fields as the rail</small>
           </div>
           <button class="btn icon-only ghost" onclick={() => (expandPanel = null)}>✕</button>
         </div>
         <div class="panel-tabs">
           <button
-            class="tab"
-            class:on={expandPanel === 'story'}
-            onclick={() => (expandPanel = 'story')}>Story context</button
+            class={['tab', { on: expandPanel === 'story' }]}
+            onclick={() => (expandPanel = 'story')}
           >
+            Story context
+          </button>
           <button
-            class="tab"
-            class:on={expandPanel === 'cast'}
-            onclick={() => (expandPanel = 'cast')}>Cast</button
+            class={['tab', { on: expandPanel === 'cast' }]}
+            onclick={() => (expandPanel = 'cast')}
           >
+            Cast
+          </button>
           <button
-            class="tab"
-            class:on={expandPanel === 'auto'}
-            onclick={() => (expandPanel = 'auto')}>Auto-direct</button
+            class={['tab', { on: expandPanel === 'auto' }]}
+            onclick={() => (expandPanel = 'auto')}
           >
+            Auto-direct
+          </button>
           <button
-            class="tab"
-            class:on={expandPanel === 'revise'}
-            onclick={() => (expandPanel = 'revise')}>Revise &amp; review</button
+            class={['tab', { on: expandPanel === 'revise' }]}
+            onclick={() => (expandPanel = 'revise')}
           >
+            Revise &amp; review
+          </button>
         </div>
         <div class="sheet-body panel-modal-body">
           {#if expandPanel === 'story'}{@render storyBody()}{:else if expandPanel === 'cast'}{@render castBody()}{:else if expandPanel === 'auto'}{@render autoBody()}{:else}{@render reviseBody()}{/if}
@@ -8470,9 +8496,9 @@
        this one would be a second toast for one undo. -->
   {#if showAiToast && aiRestore && !compact.current}
     <div class="ai-toast">
-      <span>↩ <b>{aiRestore.label}</b></span><button class="undo" onclick={revertAiChange}
-        >Undo</button
-      ><button class="x" onclick={dismissAiToast}>Dismiss</button>
+      <span>↩ <b>{aiRestore.label}</b></span><button class="undo" onclick={revertAiChange}>
+        Undo
+      </button><button class="x" onclick={dismissAiToast}>Dismiss</button>
     </div>
   {/if}
 
@@ -8481,9 +8507,9 @@
        that did nothing. The phone's `MobileRender` draws it already. -->
   {#if renderError && !rendersOpen && !compact.current}
     <div class="err-toast" role="alert">
-      <span>{renderError}</span><button class="x" onclick={() => (renderError = null)}
-        >Dismiss</button
-      >
+      <span>{renderError}</span><button class="x" onclick={() => (renderError = null)}>
+        Dismiss
+      </button>
     </div>
   {/if}
 </div>

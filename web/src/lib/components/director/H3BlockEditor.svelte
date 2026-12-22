@@ -788,28 +788,27 @@
     <div class="pe-rail">
       {#each sections as s (s.start)}
         <button
-          class="pe-chip"
-          class:on={activeSection?.start === s.start}
+          class={['pe-chip', { on: activeSection?.start === s.start }]}
           title="Jump to {sectionLabel(s.name)}"
-          onclick={() => jumpTo(s.bodyStart)}>{sectionLabel(s.name)}</button
+          onclick={() => jumpTo(s.bodyStart)}
         >
+          {sectionLabel(s.name)}
+        </button>
       {/each}
     </div>
   {/if}
 
   <div
-    class="pe"
-    class:focused
-    class:grow
+    class={['pe', { focused, grow }]}
     style="--pe-rows:{rows}; --pe-min:{minHeight}px"
     bind:this={host}
   ></div>
 
   <div class="pe-status">
-    <span class="pe-where"
-      >{#if activeSection}<b>{sectionLabel(activeSection.name)}</b>{#if activeShot}
-          · <b>[Shot {activeShot}]</b>{/if}{:else}<i>between sections</i>{/if}</span
-    >
+    <span class="pe-where">
+      {#if activeSection}<b>{sectionLabel(activeSection.name)}</b>{#if activeShot}
+          · <b>[Shot {activeShot}]</b>{/if}{:else}<i>between sections</i>{/if}
+    </span>
     <span>line {caretLine}</span>
     <span class="pe-grow"></span>
     <span class="pe-key"><i class="sw shot"></i>shot</span>

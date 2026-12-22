@@ -166,8 +166,10 @@
       class="dk-expand"
       title="Watch at full width — Escape brings you back"
       aria-label="Watch at full width"
-      onclick={() => (expanded = true)}>⤢</button
+      onclick={() => (expanded = true)}
     >
+      ⤢
+    </button>
     {#if busy && percent > 0}
       <div class="dk-strip"><i style="width:{percent}%"></i></div>
     {/if}
@@ -176,7 +178,7 @@
   <div class="dk-cap">
     <b>{unit} {shotIndex + 1}</b>
     <span class="dk-gist" title={heading}>{heading}</span>
-    <span class="dk-chip" class:dk-none={status === 'none'}>{chip}</span>
+    <span class={['dk-chip', { 'dk-none': status === 'none' }]}>{chip}</span>
   </div>
 
   <div class="dk-acts">
@@ -188,22 +190,26 @@
         ? retakeUnavailableNote
         : retakeStatus === 'none'
           ? `Render this ${vocab.renderUnit} first, then you can reroll it`
-          : `A new seed for this ${vocab.renderUnit}. It ${retakeNote}`}>Retake</button
+          : `A new seed for this ${vocab.renderUnit}. It ${retakeNote}`}
     >
+      Retake
+    </button>
     <button
       class="btn sm"
       onclick={onpreview}
       disabled={blocked || renderTier === 'proxy'}
       title={renderTier === 'proxy'
         ? 'On the proxy tier the render IS the preview'
-        : `Cheap preview up to and including this ${vocab.renderUnit}`}>Preview</button
+        : `Cheap preview up to and including this ${vocab.renderUnit}`}
     >
-    <button class="btn sm primary" onclick={onrender} disabled={blocked} title={primaryLabel}
-      >{primaryLabel}</button
-    >
-    <button class="btn sm" onclick={onopenrenders} title="Every render this project has kept"
-      >Renders</button
-    >
+      Preview
+    </button>
+    <button class="btn sm primary" onclick={onrender} disabled={blocked} title={primaryLabel}>
+      {primaryLabel}
+    </button>
+    <button class="btn sm" onclick={onopenrenders} title="Every render this project has kept">
+      Renders
+    </button>
   </div>
 
   {#if busy}

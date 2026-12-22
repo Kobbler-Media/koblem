@@ -519,16 +519,16 @@
     {#if tab === 'flux2' && props}
       <p class="muted">
         FLUX.2 ·
-        {#if props.healthy}<span class="ok">engine up</span>{:else}<span class="down"
-            >engine unreachable</span
-          >{/if}
+        {#if props.healthy}<span class="ok">engine up</span>{:else}<span class="down">
+            engine unreachable
+          </span>{/if}
       </p>
     {/if}
   </div>
 
   <div class="tabs">
-    <button class="tab" class:on={tab === 'flux2'} onclick={() => (tab = 'flux2')}>FLUX.2</button>
-    <button class="tab" class:on={tab === 'krea2'} onclick={() => (tab = 'krea2')}>Krea 2</button>
+    <button class={['tab', { on: tab === 'flux2' }]} onclick={() => (tab = 'flux2')}>FLUX.2</button>
+    <button class={['tab', { on: tab === 'krea2' }]} onclick={() => (tab = 'krea2')}>Krea 2</button>
   </div>
 
   {#if tab === 'krea2'}
@@ -606,10 +606,10 @@
           <option value="edit">Edit (img2img / Kontext)</option>
         </select>
         {#if model === 'auto'}
-          <span class="hint"
-            >Auto picks <strong>Edit</strong> when you attach a reference / init / mask, else
-            <strong>Base</strong>. Currently → <strong>{autoResolves}</strong>.</span
-          >
+          <span class="hint">
+            Auto picks <strong>Edit</strong> when you attach a reference / init / mask, else
+            <strong>Base</strong>. Currently → <strong>{autoResolves}</strong>.
+          </span>
         {/if}
       </label>
     </div>
@@ -631,9 +631,9 @@
           <label>
             Strength <span class="muted">{strength.toFixed(2)}</span>
             <input type="range" min="0.1" max="1" step="0.05" bind:value={strength} />
-            <span class="hint"
-              >low = stays close to the init image · high = freer reinterpretation</span
-            >
+            <span class="hint">
+              low = stays close to the init image · high = freer reinterpretation
+            </span>
           </label>
         {/if}
       </div>
@@ -648,15 +648,15 @@
       </div>
 
       <div class="img-input">
-        <span class="writer-label"
-          >Reference images <span class="hint">— multi-ref Kontext: "make an image like these"</span
-          ></span
-        >
+        <span class="writer-label">
+          Reference images <span class="hint">— multi-ref Kontext: "make an image like these"</span>
+        </span>
         {#each referenceFiles as ref, i (ref.name + i)}
           <div class="ref-row">
             <span class="ref-name" title={ref.name}>{ref.name}</span>
-            <button class="link-btn" type="button" onclick={() => removeReference(i)}>Remove</button
-            >
+            <button class="link-btn" type="button" onclick={() => removeReference(i)}>
+              Remove
+            </button>
           </div>
         {/each}
         <FileDropzone
@@ -716,11 +716,9 @@
         >
           <input type="checkbox" bind:checked={removeBackground} disabled={!mattingAvailable} />
           Remove background
-          <span class="hint"
-            >{mattingAvailable
-              ? '(also returns a transparent cutout)'
-              : '(engine unavailable)'}</span
-          >
+          <span class="hint">
+            {mattingAvailable ? '(also returns a transparent cutout)' : '(engine unavailable)'}
+          </span>
         </label>
       </div>
 
@@ -826,9 +824,9 @@
       </button>
       <QueueChip kind="flux2" bind:options={queueOpts} response={accepted} />
       {#if running}
-        <button class="btn-sec" onclick={handleCancel} title="Abort the in-flight render"
-          >Cancel</button
-        >
+        <button class="btn-sec" onclick={handleCancel} title="Abort the in-flight render">
+          Cancel
+        </button>
         {#if jobState === 'queued'}
           <span class="muted">Queued{queuedBecause ? ` — ${queuedBecause}` : ''}</span>
         {:else if jobId}
@@ -856,12 +854,12 @@
           <span>· render {(result.render_ms / 1000).toFixed(1)}s</span>
           <span>· gate wait {(result.gate_wait_ms / 1000).toFixed(1)}s</span>
           {#if result.background_removal_seconds != null}
-            <span
-              >· bg-removal {result.background_removal_seconds.toFixed(
+            <span>
+              · bg-removal {result.background_removal_seconds.toFixed(
                 2
               )}s{#if result.background_removal_backend}
-                ({result.background_removal_backend}){/if}</span
-            >
+                ({result.background_removal_backend}){/if}
+            </span>
           {/if}
         </div>
         <div class="gallery">
@@ -883,9 +881,9 @@
                   </button>
                 {/if}
                 {#if imageUrls[i]}
-                  <a class="btn-sec" href={imageUrls[i]} download={`image-${img.seed}.png`}
-                    >Download</a
-                  >
+                  <a class="btn-sec" href={imageUrls[i]} download={`image-${img.seed}.png`}>
+                    Download
+                  </a>
                 {/if}
               </div>
               {#if cutoutUrls[i]}
@@ -894,9 +892,9 @@
                 </div>
                 <div class="shot-foot">
                   <span class="muted">background removed</span>
-                  <a class="btn-sec" href={cutoutUrls[i]} download={`image-${img.seed}-cutout.png`}
-                    >Download cutout</a
-                  >
+                  <a class="btn-sec" href={cutoutUrls[i]} download={`image-${img.seed}-cutout.png`}>
+                    Download cutout
+                  </a>
                 </div>
               {/if}
             </div>

@@ -818,7 +818,7 @@
 
       <div class="form-actions">
         {#if testMessage}
-          <span class="test-result" class:ok={testOk} class:fail={!testOk}>
+          <span class={['test-result', { ok: testOk, fail: !testOk }]}>
             {testMessage}
           </span>
         {/if}
@@ -854,7 +854,7 @@
 
       <div class="form-actions">
         {#if releaseTestMessage}
-          <span class="test-result" class:ok={releaseTestOk} class:fail={!releaseTestOk}>
+          <span class={['test-result', { ok: releaseTestOk, fail: !releaseTestOk }]}>
             {releaseTestMessage}
           </span>
         {/if}
@@ -904,7 +904,7 @@
       {:else}
         <div class="key-list">
           {#each apiKeys as k (k.id)}
-            <div class="key-row" class:revoked={k.revoked}>
+            <div class={['key-row', { revoked: k.revoked }]}>
               <div class="key-main">
                 <span class="key-name">{k.name}</span>
                 {#if k.revoked}<span class="key-tag revoked">revoked</span>{/if}
@@ -931,8 +931,10 @@
                       (revealedKeys = {
                         ...revealedKeys,
                         [k.id]: !revealedKeys[k.id]
-                      })}>{revealedKeys[k.id] ? 'Hide' : 'Show'}</button
+                      })}
                   >
+                    {revealedKeys[k.id] ? 'Hide' : 'Show'}
+                  </button>
                   <button class="link-btn" type="button" onclick={() => copyKey(k.key!, k.id)}>
                     {copiedKeyId === k.id ? 'Copied!' : 'Copy'}
                   </button>
@@ -941,8 +943,10 @@
                   <button
                     class="link-btn danger"
                     type="button"
-                    onclick={() => handleRevokeKey(k.id, k.name)}>Revoke</button
+                    onclick={() => handleRevokeKey(k.id, k.name)}
                   >
+                    Revoke
+                  </button>
                 {/if}
               </div>
             </div>
@@ -979,8 +983,8 @@
 
       <div class="service-list">
         {#each gpuServices as svc (svc.key)}
-          {@const test = serviceTests[svc.key]}
-          {@const model = serviceModels[svc.key]}
+          {const test = $derived(serviceTests[svc.key])}
+          {const model = $derived(serviceModels[svc.key])}
           <div class="service-row">
             <div class="service-label">
               <span>{svc.label}</span>
@@ -1002,7 +1006,7 @@
               {test.loading ? 'Testing…' : 'Test'}
             </button>
             {#if test.message}
-              <div class="service-status" class:ok={test.ok} class:fail={!test.ok}>
+              <div class={['service-status', { ok: test.ok, fail: !test.ok }]}>
                 {test.message}
               </div>
             {/if}
@@ -1112,9 +1116,9 @@
       <p class="desc">
         Per-page history of generated assets (music, images, TTS, STT, background removal) with a
         delete button. Music always saves to its own dir.
-        <strong
-          >Images, background removal, TTS and STT save nothing until you set a directory below</strong
-        > — this keeps a fresh deploy from writing into a volume before you've chosen where. Retention
+        <strong>
+          Images, background removal, TTS and STT save nothing until you set a directory below
+        </strong> — this keeps a fresh deploy from writing into a volume before you've chosen where. Retention
         defaults to 0 = keep until you delete manually.
       </p>
 
@@ -1152,9 +1156,9 @@
       <div class="bulk-apply">
         <div class="bulk-apply-label">
           Start from a preset
-          <span class="bulk-apply-sub"
-            >— applies to all {SAMPLING_KEYS.length} surfaces, tweak individually below</span
-          >
+          <span class="bulk-apply-sub">
+            — applies to all {SAMPLING_KEYS.length} surfaces, tweak individually below
+          </span>
         </div>
         <div class="bulk-apply-row">
           <select class="bulk-apply-select" bind:value={bulkPreset}>
@@ -1183,9 +1187,9 @@
                 <div class="sampling-panel-title">{panel.label}</div>
                 <div class="sampling-panel-desc">{panel.desc}</div>
               </div>
-              <button class="link-btn" type="button" onclick={() => resetSampling(panel.key)}
-                >Reset</button
-              >
+              <button class="link-btn" type="button" onclick={() => resetSampling(panel.key)}>
+                Reset
+              </button>
             </div>
             <SamplingControls
               bind:value={samplingStates[panel.key]}

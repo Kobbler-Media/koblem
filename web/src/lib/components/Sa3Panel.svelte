@@ -352,7 +352,7 @@
 </div>
 
 {#if result && trackUrl}
-  {@const track = result.tracks[0]}
+  {const track = $derived(result.tracks[0])}
   <div class="card">
     <h3>Result</h3>
     <div class="meta">

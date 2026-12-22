@@ -1541,8 +1541,10 @@
       <button
         class="miniai"
         title="Pick a file, then it is added to the project list and scoped to this {v.renderUnit} alone — every other {v.renderUnit} is pinned to what it already carries, so this one cannot drift into them. Cancelling the picker adds nothing."
-        onclick={() => onaddscopedreference?.(kind as H3ReferenceKind)}>{word}</button
+        onclick={() => onaddscopedreference?.(kind as H3ReferenceKind)}
       >
+        {word}
+      </button>
     {/each}
   {/if}
 {/snippet}
@@ -1563,7 +1565,7 @@
   cannot: WHICH beat is eating the render, and WHICH section is eating the 7,000.
 -->
 {#snippet secHeader()}
-  <div class="hgrid" class:stack={narrow}>
+  <div class={['hgrid', { stack: narrow }]}>
     <div class="hid">
       <div class="gen-h">
         <!-- Siblings, not a span nested in the `<b>`: nested, "of 15" inherited the bold and the
@@ -1573,13 +1575,14 @@
         <span
           class="task"
           title="The checkpoint this renders on. Derived from what is in scope — fl2va and ref2va are different weight sets, not a flag."
-          >{gen.task}</span
         >
+          {gen.task}
+        </span>
         <!-- Counted off the PROMPT, which is the only place beats exist. -->
-        <span class="tl-meta"
-          >{parsed.shots.length}
-          {parsed.shots.length === 1 ? v.subUnit : v.subUnitPlural}</span
-        >
+        <span class="tl-meta">
+          {parsed.shots.length}
+          {parsed.shots.length === 1 ? v.subUnit : v.subUnitPlural}
+        </span>
       </div>
       <!-- The gist is the identity of this render unit — the one line the timeline draws for it —
            so it sits with the name rather than three sections away beside the LLM buttons. -->
@@ -1588,18 +1591,18 @@
 
     <div class="budget">
       <div class="blab">Length</div>
-      <div class="bnum" class:over={gen.overBudget}>
+      <div class={['bnum', { over: gen.overBudget }]}>
         <b>{gen.seconds.toFixed(2)}</b> / {H3_MAX_SECONDS.toFixed(2)} s
       </div>
       <div
-        class="bbar"
-        class:over={gen.overBudget}
+        class={['bbar', { over: gen.overBudget }]}
         title="Each {v.subUnit} at the length it renders, against the {H3_MAX_SECONDS.toFixed(
           2
         )}s a single {v.renderUnit} can render. A hard edge is a {v.subUnitCut}; a soft one is a {v.subUnit} the camera rolls through."
       >
         {#each lengthSegs as seg (seg.key)}
-          <span class="bseg" class:cut={seg.cut} style="flex:{Math.max(seg.seconds, 0.01)}"></span>
+          <span class={['bseg', { cut: seg.cut }]} style="flex:{Math.max(seg.seconds, 0.01)}"
+          ></span>
         {/each}
         {#if lengthSlack > 0}<span class="bslack" style="flex:{lengthSlack}"></span>{/if}
       </div>
@@ -1612,20 +1615,19 @@
 
     <div class="budget">
       <div class="blab">Prompt</div>
-      <div class="bnum" class:over={promptOver}>
+      <div class={['bnum', { over: promptOver }]}>
         <b>{sent.length.toLocaleString()}</b> / {PROMPT_CHAR_LIMIT.toLocaleString()} chars
       </div>
       <!-- ⚠️ Segments are HEADER + BODY, so they sum to the number above them. MiniMax refuse over
            the limit rather than trimming — truncating would silently drop `non_diegetic_music`,
            which is the last section — so the whole bar goes red rather than one segment. -->
-      <div class="bbar" class:over={promptOver} title="Each section's share, header included.">
+      <div class={['bbar', { over: promptOver }]} title="Each section's share, header included.">
         <!-- ⚠️ Keyed by POSITION. A hand-written or pasted block can carry the same header twice —
              the parser reports both, because both are in the block and both are sent — and a keyed
              each on the name would throw on the duplicate and take the whole pane down. -->
         {#each promptSegs as seg, i (i)}
           <span
-            class="bseg"
-            class:main={seg.main}
+            class={['bseg', { main: seg.main }]}
             style="flex:{Math.max(seg.chars, 1)}"
             title="{seg.name} · {seg.chars.toLocaleString()}"
           ></span>
@@ -1706,8 +1708,10 @@
           const back = renumberUndo;
           renumberUndo = null;
           if (back) onprompt(back.text);
-        }}>Undo</button
+        }}
       >
+        Undo
+      </button>
       <button class="btn sm ghost" onclick={() => (renumberUndo = null)}>Dismiss</button>
     </div>
   {/if}
@@ -1743,7 +1747,7 @@
 
     {#if framedClips.length}
       {#each framedClips as f (f.clip.id)}
-        {@const mode = h3FrameMode(f.clip)}
+        {const mode = $derived(h3FrameMode(f.clip))}
         <div class="entry" style="border-top:none;padding-top:0">
           <div class="lbl-row">
             <span>{capitalise(v.renderUnit)} frame</span>
@@ -1751,26 +1755,26 @@
           </div>
           <div class="modes" style="margin-bottom:6px">
             <button
-              class="mode"
-              class:on={mode === 'keyframe'}
+              class={['mode', { on: mode === 'keyframe' }]}
               onclick={() => onclip(f.clip.id, { h3_frame_mode: 'keyframe' })}
-              ><b>Open on this image</b><small
-                >Stays on <b>ref2va</b>. The image reaches the model as a numbered &lt;Picture N&gt;
-                with prose, so every reference{projectHasSong ? ' and the song slice' : ''} survives and
-                there is no checkpoint flip. Measures <b>0.776</b> frame-0 similarity.</small
-              ></button
             >
+              <b>Open on this image</b><small>
+                Stays on <b>ref2va</b>. The image reaches the model as a numbered &lt;Picture N&gt;
+                with prose, so every reference{projectHasSong ? ' and the song slice' : ''} survives and
+                there is no checkpoint flip. Measures <b>0.776</b> frame-0 similarity.
+              </small>
+            </button>
             <button
-              class="mode"
-              class:on={mode === 'pin'}
+              class={['mode', { on: mode === 'pin' }]}
               onclick={() => onclip(f.clip.id, { h3_frame_mode: 'pin' })}
-              ><b>Match this frame exactly</b><small
-                ><b>0.968</b> frame-0 similarity — but it renders on <b>fl2va</b>, which drops every
+            >
+              <b>Match this frame exactly</b><small>
+                <b>0.968</b> frame-0 similarity — but it renders on <b>fl2va</b>, which drops every
                 reference{projectHasSong ? ' and this shot’s slice of the song' : ''}, isolates this
                 {v.renderUnit} on both sides, and costs a ~{H3_CHECKPOINT_FLIP_SECONDS}s checkpoint
-                flip.</small
-              ></button
-            >
+                flip.
+              </small>
+            </button>
           </div>
           {#if mode === 'pin' && projectHasSong}
             <!-- 🔴 The one combination that is silently destructive: `fl2va` has no audio-reference
@@ -1810,13 +1814,13 @@
       <div class="modes" style="margin-bottom:8px">
         {#each CONTINUATION_MODES as m (m)}
           <button
-            class="mode"
-            class:on={continuation.mode === m}
+            class={['mode', { on: continuation.mode === m }]}
             onclick={() => setContinuation({ mode: m })}
-            ><b
-              >{m === 'latents' ? 'Carry latents' : m === 'frame' ? 'Carry a frame' : 'Hard cut'}</b
-            ><small>{MODE_BLURB[m]}</small></button
           >
+            <b>
+              {m === 'latents' ? 'Carry latents' : m === 'frame' ? 'Carry a frame' : 'Hard cut'}
+            </b><small>{MODE_BLURB[m]}</small>
+          </button>
         {/each}
       </div>
       {#if continuation.mode !== 'none' && joinPinNote}
@@ -1836,8 +1840,8 @@
              k and nothing else, and k=7 IS 22 pixel frames. Whatever the dropdown said went out on
              the wire and came back as a warning saying it did not apply. -->
         <div class="rowgrid">
-          <label class="field" style="margin:0"
-            ><span>Pin depth (k)</span><input
+          <label class="field" style="margin:0">
+            <span>Pin depth (k)</span><input
               class="inp"
               type="number"
               min="1"
@@ -1845,8 +1849,8 @@
               step="1"
               value={continuation.k}
               oninput={(e) => setContinuation({ k: parseInt(e.currentTarget.value, 10) || 7 })}
-            /></label
-          >
+            />
+          </label>
         </div>
         <p class="hint" style="margin-top:5px">
           7 latent frames is 22 pixel frames and the measured saturation point — k=2 scores 6%, k=7
@@ -1871,8 +1875,10 @@
           class="btn sm"
           disabled={!!mergeBlocked}
           title="Removes the boundary so this {v.renderUnit} and the one before it render as a single call. It does not join any {v.subUnitPlural} together — the timeline's Merge is the one that does that."
-          onclick={onmerge}>Dissolve this boundary into the previous {v.renderUnit}</button
+          onclick={onmerge}
         >
+          Dissolve this boundary into the previous {v.renderUnit}
+        </button>
         {#if mergeBlocked}<span class="hint">{mergeBlocked}</span>{/if}
       </div>
     </div>
@@ -1886,9 +1892,9 @@
          own summary without opening it. It is a STATE marker, not a verdict — an unwritten section
          is the normal look of a fresh shot, which is why it is a dash and not a red note. -->
     <div class="lbl-row">
-      <span>Style opening</span><span class="tl-meta"
-        >{isRef ? (parsed.styleOpening ? '✓' : '— not written') : 'inside [Shot 1]'}</span
-      >
+      <span>Style opening</span><span class="tl-meta">
+        {isRef ? (parsed.styleOpening ? '✓' : '— not written') : 'inside [Shot 1]'}
+      </span>
     </div>
     {#if isRef}
       <textarea
@@ -1917,9 +1923,9 @@
     <!-- ── subject_definitions ────────────────────────────────────────────────────────── -->
     <div class="sec">
       <div class="lbl-row">
-        <span>Subject definitions</span><span class="tl-meta"
-          >{parsed.subjectDefinitions.length || '— none'}</span
-        >
+        <span>Subject definitions</span><span class="tl-meta">
+          {parsed.subjectDefinitions.length || '— none'}
+        </span>
       </div>
       <details class="why" style="margin-bottom:8px">
         <summary class="tl-meta">When a picture needs its own line</summary>
@@ -1930,12 +1936,12 @@
         </p>
       </details>
       {#each parsed.subjectDefinitions as d, i (i)}
-        <!-- `{@const}` has to be an immediate child of the block, not of the row div below. -->
-        {@const writeDef = (v: string) => {
+        <!-- `{const}` has to be an immediate child of the block, not of the row div below. -->
+        {const writeDef = $derived((v: string) => {
           const next = [...parsed.subjectDefinitions];
           next[i] = { ...d, text: v };
           setDefs(next);
-        }}
+        })}
         <div class="defrow">
           <div class="rowhead">
             <!-- Blank when the line carried no recognisable label. Kept and shown rather than
@@ -1945,8 +1951,10 @@
             <button
               class="btn sm danger"
               title="Remove this subject. Every later <Subject N> is renumbered through the whole block."
-              onclick={() => removeSubject(i)}>✕</button
+              onclick={() => removeSubject(i)}
             >
+              ✕
+            </button>
           </div>
           <textarea
             class="inp prosebox"
@@ -1963,26 +1971,31 @@
           class="btn sm"
           onclick={() =>
             setDefs([...parsed.subjectDefinitions, { label: nextSubjectLabel(), text: '' }])}
-          >＋ Subject</button
         >
+          ＋ Subject
+        </button>
         {#each ordinals as o (o.id)}
-          {@const defined = parsed.subjectDefinitions.some((d) => d.label === o.label)}
+          {const defined = $derived(parsed.subjectDefinitions.some((d) => d.label === o.label))}
           <button
             class="btn sm"
             disabled={defined}
             title={o.labelText ? `your note: ${o.labelText}` : undefined}
             onclick={() => setDefs([...parsed.subjectDefinitions, { label: o.label, text: '' }])}
-            >＋ {o.label}</button
           >
+            ＋ {o.label}
+          </button>
           {#if o.audioLabel}
-            {@const audioDefined = parsed.subjectDefinitions.some((d) => d.label === o.audioLabel)}
+            {const audioDefined = $derived(
+              parsed.subjectDefinitions.some((d) => d.label === o.audioLabel)
+            )}
             <button
               class="btn sm"
               disabled={audioDefined}
               onclick={() =>
                 setDefs([...parsed.subjectDefinitions, { label: o.audioLabel!, text: '' }])}
-              >＋ {o.audioLabel}</button
             >
+              ＋ {o.audioLabel}
+            </button>
           {/if}
         {/each}
       </div>
@@ -2008,19 +2021,20 @@
   {#if isRef}
     <div class="sec">
       <div class="lbl-row">
-        <span>Summary</span><span class="tl-meta"
-          >the prompt's own <code>summary:</code>
-          · {parsed.summary ? '✓' : '— not written'}</span
-        >
+        <span>Summary</span><span class="tl-meta">
+          the prompt's own <code>summary:</code>
+          · {parsed.summary ? '✓' : '— not written'}
+        </span>
       </div>
       <div class="chiprow" style="margin-bottom:8px">
         {#each H3_TASK_TYPES as t (t)}
           <button
-            class="chip"
-            class:on={parsed.taskTypes.includes(t)}
+            class={['chip', { on: parsed.taskTypes.includes(t) }]}
             title={TASK_TYPE_HELP[t]}
-            onclick={() => toggleTaskType(t)}>{t}</button
+            onclick={() => toggleTaskType(t)}
           >
+            {t}
+          </button>
         {/each}
       </div>
       <details class="why" style="margin-bottom:8px">
@@ -2072,9 +2086,9 @@
 {#snippet secGist()}
   <div class="sec">
     <div class="lbl-row">
-      <span>What happens in this {v.renderUnit}</span><span class="tl-meta"
-        >the timeline's label · <b>not sent to the model</b></span
-      >
+      <span>What happens in this {v.renderUnit}</span><span class="tl-meta">
+        the timeline's label · <b>not sent to the model</b>
+      </span>
     </div>
     <div class="inline-row">
       <input
@@ -2089,12 +2103,13 @@
           disabled={promptBusy || !sent.trim()}
           title="Reads this {v.renderUnit}'s WHOLE prompt — every {v.subUnit} in it — and writes one plain-language sentence. It does not touch the prompt, and the sentence is never sent to the engine."
           onclick={() => onsummarise?.()}
-          >{promptBusy
+        >
+          {promptBusy
             ? '…'
             : doc.gist?.trim()
               ? '↻ Re-summarise'
-              : `Summarise this ${v.renderUnit}`}</button
-        >
+              : `Summarise this ${v.renderUnit}`}
+        </button>
       {/if}
     </div>
     {#if !doc.gist?.trim() && gistFallback}
@@ -2112,9 +2127,9 @@
   {#if isRef}
     <div class="sec">
       <div class="lbl-row">
-        <span>Retention analysis</span><span class="tl-meta"
-          >{parsed.retentionAnalysis.length || '— none'}</span
-        >
+        <span>Retention analysis</span><span class="tl-meta">
+          {parsed.retentionAnalysis.length || '— none'}
+        </span>
       </div>
       <details class="why" style="margin-bottom:8px">
         <summary class="tl-meta">What a marker claims</summary>
@@ -2125,11 +2140,11 @@
         </p>
       </details>
       {#each parsed.retentionAnalysis as e, i (i)}
-        {@const patch = (p: Partial<H3RetentionEntry>) => {
+        {const patch = $derived((p: Partial<H3RetentionEntry>) => {
           const next = [...parsed.retentionAnalysis];
           next[i] = { ...e, ...p };
           setRetention(next);
-        }}
+        })}
         <!-- The line reads `<Label N> (role): marker - text`, and the row is laid out in that order:
              the two pickers that decide WHICH claim this is on the head line with the delete, and
              the two things the author writes below it, each on the full width. -->
@@ -2157,8 +2172,9 @@
             <button
               class="btn sm danger"
               onclick={() => setRetention(parsed.retentionAnalysis.filter((_, j) => j !== i))}
-              >✕</button
             >
+              ✕
+            </button>
           </div>
           <label class="field">
             <span>role</span>
@@ -2192,8 +2208,10 @@
               marker: availableLabels[0].startsWith('<Audio') ? 'reference' : 'fully_preserved',
               text: ''
             }
-          ])}>＋ Retention line</button
+          ])}
       >
+        ＋ Retention line
+      </button>
       {@render notes('retention_analysis')}
     </div>
   {/if}
@@ -2247,8 +2265,9 @@
       <span>{capitalise(v.subUnitPlural ?? '')} in this {v.renderUnit}</span><span
         class="tl-meta"
         title="[Shot N] is the model's own tag for a beat — the vocabulary it was trained on, written verbatim in the prompt."
-        >written as <code>[Shot N]</code> in the prompt</span
       >
+        written as <code>[Shot N]</code> in the prompt
+      </span>
     </div>
     <details class="why" style="margin-bottom:8px">
       <summary class="tl-meta">Beat or cut?</summary>
@@ -2262,15 +2281,15 @@
     </details>
 
     {#each beatRows.filter((r) => beatFocus === null || r.index === beatFocus) as row (row.index)}
-      {@const si = row.index}
-      {@const at = row.atSeconds}
-      {@const isCut = h3ShotIsCut(row)}
+      {const si = $derived(row.index)}
+      {const at = $derived(row.atSeconds)}
+      {const isCut = $derived(h3ShotIsCut(row))}
       <div class="shot">
         <div class="inline-row" style="gap:6px;align-items:baseline">
           <b>{capitalise(v.subUnit ?? '')} {si + 1}</b>
-          <span class="tl-meta"
-            >{at === null ? `opens the ${v.renderUnit}` : `at ${formatCutTime(at)}`}</span
-          >
+          <span class="tl-meta">
+            {at === null ? `opens the ${v.renderUnit}` : `at ${formatCutTime(at)}`}
+          </span>
           {#if at !== null && markIsTrimmed(at, runUp)}
             <span
               class="tl-warn"
@@ -2279,8 +2298,9 @@
                 `re-rendered as its own head and then trimmed. A time at or under that lands in ` +
                 `the discarded head: the model will perform it and nobody will ever see it. Move ` +
                 `it past ${formatCutTime(runUp)}, or make it the opening ${v.subUnit} instead.`}
-              >never delivered — inside the {runUp.toFixed(2)}s run-up</span
             >
+              never delivered — inside the {runUp.toFixed(2)}s run-up
+            </span>
           {/if}
           <span class="grow"></span>
           {#if beatRows.length > 1}
@@ -2288,8 +2308,10 @@
               class="btn sm danger"
               title="Remove this {v.subUnit}'s line from the prompt. The {v.renderUnit} keeps its length."
               onclick={() => writeShots(placements.filter((_, j) => j !== si))}
-              >Remove {v.subUnit} {si + 1}</button
             >
+              Remove {v.subUnit}
+              {si + 1}
+            </button>
           {/if}
         </div>
 
@@ -2337,8 +2359,9 @@
                   `appears in the cut: it re-renders the previous ${v.renderUnit}'s last ` +
                   `${H3_TRIM_JOIN} frames as a run-up and delivery trims them. Times at or under ` +
                   `${runUp.toFixed(2)}s are rendered but never delivered.`}
-                >· delivered from {formatCutTime(runUp)}</span
               >
+                · delivered from {formatCutTime(runUp)}
+              </span>
             {/if}
           </div>
           <!-- 🔴 Read from the BLOCK alone, via `h3ShotIsCut`. The `<select>` this replaced fell back
@@ -2347,8 +2370,7 @@
           <div class="inline-row" style="gap:6px;flex-wrap:wrap;align-items:center;margin-top:5px">
             <span class="tl-meta">camera</span>
             <button
-              class="chip"
-              class:on={!isCut}
+              class={['chip', { on: !isCut }]}
               title="A {v.subUnit}: the camera keeps rolling and this happens at the stated time."
               onclick={() =>
                 writeShots(
@@ -2357,11 +2379,12 @@
                     // `cutVerb` without it leaves the text still opening "the camera cuts to".
                     j === si ? { ...p, cutVerb: undefined, body: h3StripCutVerb(p.body) } : p
                   )
-                )}>keeps rolling</button
+                )}
             >
+              keeps rolling
+            </button>
             <button
-              class="chip"
-              class:on={isCut}
+              class={['chip', { on: isCut }]}
               title="A {v.subUnitCut}: a new setup starts here, in the same render."
               onclick={() =>
                 writeShots(
@@ -2374,8 +2397,10 @@
                         }
                       : p
                   )
-                )}>cuts to it</button
+                )}
             >
+              cuts to it
+            </button>
             {#if isCut}
               <select
                 class="inp"
@@ -2432,9 +2457,9 @@
          what says which. -->
     <div class="entry" style="margin-top:10px">
       <div class="lbl-row">
-        <span>Something changes here</span><span class="tl-meta"
-          >a sentence in a {v.subUnit}, or a new one</span
-        >
+        <span>Something changes here</span><span class="tl-meta">
+          a sentence in a {v.subUnit}, or a new one
+        </span>
       </div>
       <input
         class="inp"
@@ -2456,26 +2481,30 @@
           style="flex:none;width:84px"
           bind:value={changeAt}
         />
-        <span class="tl-meta"
-          >s of {gen.seconds.toFixed(1)}s{#if changeTarget}
-            · inside {v.subUnit} {changeTarget.index + 1}{/if}</span
-        >
+        <span class="tl-meta">
+          s of {gen.seconds.toFixed(1)}s{#if changeTarget}
+            · inside {v.subUnit} {changeTarget.index + 1}{/if}
+        </span>
       </label>
       <div class="inline-row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
         <button
           class="btn sm"
           disabled={!changeText.trim() || !changeTarget}
           title="Adds this sentence to the end of that {v.subUnit}'s body. The model reads the whole body as one description, so the change happens where the sentence puts it — the time is NOT sent, because there is no timestamp inside a {v.subUnit}."
-          onclick={foldChangeIn}>Fold it into that {v.subUnit}</button
+          onclick={foldChangeIn}
         >
+          Fold it into that {v.subUnit}
+        </button>
         <button
           class="btn sm"
           disabled={!changeText.trim() || !changeTarget}
           title={!changeTarget
             ? `Pick a moment inside a ${v.subUnit} — within 0.1s of a boundary there is nothing to split.`
             : `Writes a new [Shot N] line at this time, with this text, and gives the timeline a ${v.subUnit} for it. With no transition verb it is a BEAT — the camera keeps rolling.`}
-          onclick={addBeat}>Make it a new {v.subUnit}</button
+          onclick={addBeat}
         >
+          Make it a new {v.subUnit}
+        </button>
       </div>
     </div>
   </div>
@@ -2485,9 +2514,9 @@
 {#snippet secSoundscape()}
   <div class="sec">
     <div class="lbl-row">
-      <span>Soundscape</span><span class="tl-meta"
-        >{parsed.overallSoundscape ? '✓' : '— not written'}</span
-      >
+      <span>Soundscape</span><span class="tl-meta">
+        {parsed.overallSoundscape ? '✓' : '— not written'}
+      </span>
     </div>
     <details class="why" style="margin-bottom:8px">
       <summary class="tl-meta">What belongs in it, and what an empty one costs</summary>
@@ -2528,9 +2557,9 @@
 {#snippet secScore()}
   <div class="sec">
     <div class="lbl-row">
-      <span>Score</span><span class="tl-meta"
-        >{parsed.nonDiegeticMusic ? '✓' : '— not written'}</span
-      >
+      <span>Score</span><span class="tl-meta">
+        {parsed.nonDiegeticMusic ? '✓' : '— not written'}
+      </span>
     </div>
     <details class="why" style="margin-bottom:8px">
       <summary class="tl-meta">How the guide wants it written</summary>
@@ -2569,12 +2598,12 @@
 {#snippet secReferences()}
   <div class="sec">
     <div class="lbl-row">
-      <span>References</span><span class="tl-meta"
-        >{#if gen.task === 'fl2va'}none — this {v.renderUnit} pins a frame{:else}{scopedIds.length}/{references.length}
+      <span>References</span><span class="tl-meta">
+        {#if gen.task === 'fl2va'}none — this {v.renderUnit} pins a frame{:else}{scopedIds.length}/{references.length}
           in scope{#if keyframes.length}
             · {gen.references.length} sent{/if}{#if shotAudio.length}
-            · {shotAudio.length} audio{/if}{/if}</span
-      >
+            · {shotAudio.length} audio{/if}{/if}
+      </span>
     </div>
     {#if gen.task === 'fl2va'}
       <!-- 🔴 Not "none selected" — none is POSSIBLE. A wire-pinned shot renders on `fl2va`, a
@@ -2591,9 +2620,11 @@
     {:else if references.length}
       <div class="pills">
         {#each references as r (r.id)}
-          {@const on = inScope(r.id)}
-          {@const o = ordinals.find((x) => x.id === r.id)}
-          {@const name = r.label?.trim() || (r.id === H3_SOUNDTRACK_REF_ID ? 'project song' : '—')}
+          {const on = $derived(inScope(r.id))}
+          {const o = $derived(ordinals.find((x) => x.id === r.id))}
+          {const name = $derived(
+            r.label?.trim() || (r.id === H3_SOUNDTRACK_REF_ID ? 'project song' : '—')
+          )}
           <div class="pillwrap">
             <!-- 🔴 Two controls in one pill, and they are deliberately separate gestures. The BODY
                  writes the ordinal into the prose (the number stops being something to remember);
@@ -2603,8 +2634,7 @@
                  `preventDefault` on mousedown so the textarea keeps focus AND its caret — without
                  it the insert has nowhere to go and the control silently does nothing. -->
             <button
-              class="pill"
-              class:on
+              class={['pill', { on }]}
               disabled={!on}
               onmousedown={(e) => e.preventDefault()}
               onclick={() => o && insertLabel(o.label)}
@@ -2615,26 +2645,27 @@
               {#if r.kind === 'image' && r.image}
                 <img class="thumb" src={assetSrc(r.image)} alt={name} />
               {:else}
-                <span class="thumb glyph"
-                  >{r.kind === 'video' ? '🎞' : r.id === H3_SOUNDTRACK_REF_ID ? '♪' : '🔊'}</span
-                >
+                <span class="thumb glyph">
+                  {r.kind === 'video' ? '🎞' : r.id === H3_SOUNDTRACK_REF_ID ? '♪' : '🔊'}
+                </span>
               {/if}
               <span class="pilltext">
                 <b>{name}</b>
-                <small
-                  >{#if on}{#if o?.audioLabel}{o.audioLabel} +
-                    {/if}{o?.label ?? ''}{:else}not in this shot{/if}</small
-                >
+                <small>
+                  {#if on}{#if o?.audioLabel}{o.audioLabel} +
+                    {/if}{o?.label ?? ''}{:else}not in this shot{/if}
+                </small>
               </span>
             </button>
             <button
-              class="scope"
-              class:on
+              class={['scope', { on }]}
               title={on
                 ? 'In scope for this shot. Click to take it out — it keeps its place in the References list, so nothing else is renumbered.'
                 : 'Out of scope. Click to bring it into this shot; it takes its number from its position in the References list.'}
-              onclick={() => toggleScope(r.id)}>{on ? '✓' : '＋'}</button
+              onclick={() => toggleScope(r.id)}
             >
+              {on ? '✓' : '＋'}
+            </button>
             <!-- The hover card. Deliberately the FULL image and the DECLARED ROLE together: the
                  role is what the summary's task-type bracket is derived from, so "which picture is
                  this and what did I say it was for" is one question, not two. -->
@@ -2662,16 +2693,16 @@
           <button
             class="miniai"
             title="Go back to letting the References panel decide — that is the ABSENT state, which is not the same as an empty one."
-            onclick={followProject}>Follow the reference list</button
+            onclick={followProject}
           >
+            Follow the reference list
+          </button>
         {/if}
         {@render addScoped()}
         <span class="grow"></span>
-        <span class="tl-meta"
-          >{proseTarget
-            ? 'click a reference to write its number in'
-            : 'click into a text box first'}</span
-        >
+        <span class="tl-meta">
+          {proseTarget ? 'click a reference to write its number in' : 'click into a text box first'}
+        </span>
       </div>
       <details style="margin-top:6px">
         <summary class="tl-meta">Where the numbers come from</summary>
@@ -2707,11 +2738,11 @@
               onclick={() => insertLabel(k.label)}
             >
               <span class="thumb glyph">🎬</span>
-              <span class="pilltext"
-                ><b>{capitalise(v.subUnit ?? '')} {k.shotNumber} · {k.edge} frame</b><small
-                  >{k.label}</small
-                ></span
-              >
+              <span class="pilltext">
+                <b>{capitalise(v.subUnit ?? '')} {k.shotNumber} · {k.edge} frame</b><small>
+                  {k.label}
+                </small>
+              </span>
             </button>
           {/each}
         </div>
@@ -2721,8 +2752,9 @@
               class="btn sm"
               title="Writes the four declarations MiniMax's guide specifies — a subject_definitions line, the keyframe completion task type, a retention_analysis row, and the opening sentence of the {v.subUnit}'s body. Each is written only if it is missing."
               onclick={declareKeyframes}
-              >Write the keyframe declarations ({undeclaredKeyframes.length})</button
             >
+              Write the keyframe declarations ({undeclaredKeyframes.length})
+            </button>
           </div>
         {/if}
       </div>
@@ -2735,19 +2767,19 @@
          panel and takes its number from where it lands. -->
     <div class="lbl-row" style="margin-top:10px">
       <span>What this {v.renderUnit} will hear</span>
-      <span class="tl-meta"
-        >{shotAudio.length
+      <span class="tl-meta">
+        {shotAudio.length
           ? `${shotAudio.length} in scope`
-          : 'none — the model invents the whole bed'}</span
-      >
+          : 'none — the model invents the whole bed'}
+      </span>
     </div>
     {#if shotAudio.length}
       <div class="audiorefs">
         {#each shotAudio as a (a.ordinal)}
-          <span class="aref"
-            ><b>{a.ordinal}</b>
-            {a.name}{#if a.fromSong}<span class="tl-meta"> · project song slice</span>{/if}</span
-          >
+          <span class="aref">
+            <b>{a.ordinal}</b>
+            {a.name}{#if a.fromSong}<span class="tl-meta"> · project song slice</span>{/if}
+          </span>
         {/each}
       </div>
     {:else}
@@ -2769,11 +2801,11 @@
 {#snippet secKnobs()}
   <div class="sec">
     <div class="lbl-row">
-      <span>Steps &amp; LoRAs</span><span class="tl-meta"
-        >{inheritsSteps || inheritsLoras
+      <span>Steps &amp; LoRAs</span><span class="tl-meta">
+        {inheritsSteps || inheritsLoras
           ? `overrides the project default for this ${v.renderUnit}`
-          : `this ${v.renderUnit} only`}</span
-      >
+          : `this ${v.renderUnit} only`}
+      </span>
     </div>
     <!-- 🔴 No `oncanvas`, and that is what removes the control: the shared component draws the
          canvas fields only for a caller that can take them, and a canvas is not a property of one
@@ -2811,9 +2843,9 @@
 {#snippet secSeed()}
   <div class="sec">
     <div class="lbl-row">
-      <span>Seed</span><span class="tl-meta"
-        >{doc.seed === undefined || doc.seed < 0 ? 'rolled fresh each render' : 'pinned'}</span
-      >
+      <span>Seed</span><span class="tl-meta">
+        {doc.seed === undefined || doc.seed < 0 ? 'rolled fresh each render' : 'pinned'}
+      </span>
     </div>
     <div class="inline-row" style="gap:6px;flex-wrap:wrap">
       <input
@@ -2961,26 +2993,28 @@
     {#if draftFailed}
       <div class="warn-bar" style="margin:0 0 8px">
         <span class="sev warn">draft failed</span>
-        <span style="flex:1"
-          >Auto-draft gave up on this {v.renderUnit} after {draftTries} tries.</span
-        >
-        <button class="btn sm" onclick={() => onretrydraft?.()} disabled={draftAllRunning}
-          >Retry</button
-        >
+        <span style="flex:1">
+          Auto-draft gave up on this {v.renderUnit} after {draftTries} tries.
+        </span>
+        <button class="btn sm" onclick={() => onretrydraft?.()} disabled={draftAllRunning}>
+          Retry
+        </button>
       </div>
     {/if}
 
     {#if !ideaOpen}
       <div class="ideabar">
         <span class="tl-meta">WRITTEN FROM</span>
-        <em class="ideaecho"
-          >{ideaText || `nothing yet — this ${v.renderUnit} has no idea written`}</em
-        >
+        <em class="ideaecho">
+          {ideaText || `nothing yet — this ${v.renderUnit} has no idea written`}
+        </em>
         <button
           class="miniai"
           title="Open the idea and the rework box. Both of them replace the whole prompt."
-          onclick={() => setIdeaOpen(true)}>Redraft or rework</button
+          onclick={() => setIdeaOpen(true)}
         >
+          Redraft or rework
+        </button>
       </div>
     {:else}
       <div class="ideahead">
@@ -2989,10 +3023,12 @@
         <button
           class="xclose"
           title="Collapse this back to one line. Nothing is lost — the idea stays on the {v.subUnit} it is stored on."
-          onclick={() => setIdeaOpen(false)}>✕</button
+          onclick={() => setIdeaOpen(false)}
         >
+          ✕
+        </button>
       </div>
-      <div class="ideagrid" class:stack={narrow}>
+      <div class={['ideagrid', { stack: narrow }]}>
         <div class="ideacell">
           <div class="lbl-row">
             <span>Your idea</span><span class="tl-meta">what you want, in your own words</span>
@@ -3010,15 +3046,19 @@
               class="miniai"
               disabled={promptBusy || !ondraft}
               title="Hands MiniMax's own prompt-writing guide, this {v.renderUnit}'s length, and the references above to the writer, and REPLACES the prompt with what comes back."
-              onclick={() => ondraft?.()}>✨ {promptBusy ? 'Working…' : 'Draft the prompt'}</button
+              onclick={() => ondraft?.()}
             >
+              ✨ {promptBusy ? 'Working…' : 'Draft the prompt'}
+            </button>
             {#if prompt.trim()}
               <button
                 class="miniai"
                 disabled={promptBusy || !onreroll}
                 title="Same intent, fresh wording. Also replaces the prompt."
-                onclick={() => onreroll?.()}>Reroll</button
+                onclick={() => onreroll?.()}
               >
+                Reroll
+              </button>
             {/if}
           </div>
           <p class="hint warnmsg" style="margin-top:6px">
@@ -3028,9 +3068,9 @@
 
         <div class="ideacell">
           <div class="lbl-row">
-            <span>Rework what is there</span><span class="tl-meta"
-              >send the prompt back through with a direction</span
-            >
+            <span>Rework what is there</span><span class="tl-meta">
+              send the prompt back through with a direction
+            </span>
           </div>
           <!-- ⚠️ A textarea now, and Enter still submits — `preventDefault` keeps it from also
                inserting the newline it would otherwise leave behind. Shift+Enter is the newline.
@@ -3051,8 +3091,9 @@
               class="btn sm"
               onclick={() => onrework?.()}
               disabled={promptBusy || !reworkText.trim() || !onrework}
-              >{promptBusy ? '…' : 'Rework'}</button
             >
+              {promptBusy ? '…' : 'Rework'}
+            </button>
             <span class="tl-meta">keeps what is there and edits it</span>
           </div>
         </div>
@@ -3076,14 +3117,12 @@
     <div class="lidx">
       {#each lensRows as r (r.key)}
         <button
-          class="lrow"
-          class:on={r.key === lensKey}
-          class:bare={r.empty}
+          class={['lrow', { on: r.key === lensKey, bare: r.empty }]}
           onclick={() => setLens(r.key)}
         >
           <!-- A STATE marker, never a verdict. A hollow dot is the normal look of a fresh shot —
                several of them — so it is drawn as an outline rather than as anything coloured. -->
-          <span class="dot" class:filled={!r.empty}></span>
+          <span class={['dot', { filled: !r.empty }]}></span>
           <span class="lname">{r.name}</span>
           <span class="lcount">{r.count}</span>
         </button>
@@ -3140,12 +3179,15 @@
        sit below, which put the shot's identity, its two budgets and its references inside one of
        the two things they label. -->
   <div class="tabs">
-    <button class="tab" class:on={activeTab === 'prompt'} onclick={() => (activeTab = 'prompt')}
-      >Prompt</button
+    <button class={['tab', { on: activeTab === 'prompt' }]} onclick={() => (activeTab = 'prompt')}>
+      Prompt
+    </button>
+    <button
+      class={['tab', { on: activeTab === 'details' }]}
+      onclick={() => (activeTab = 'details')}
     >
-    <button class="tab" class:on={activeTab === 'details'} onclick={() => (activeTab = 'details')}
-      >{capitalise(v.renderUnit)} details</button
-    >
+      {capitalise(v.renderUnit)} details
+    </button>
   </div>
 
   {#if activeTab === 'prompt'}
@@ -3157,7 +3199,7 @@
          it rewrites were never visible at once. `align-items:start` keeps the lens pinned to the top
          of the block rather than centred against a 22-row editor, and the stack threshold is the
          COMPONENT's width — see `narrow`. -->
-    <div class="split" class:stack={narrow}>
+    <div class={['split', { stack: narrow }]}>
       <div class="scol">
         {@render secArtifact()}
         {@render secShape()}

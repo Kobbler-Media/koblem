@@ -59,9 +59,9 @@
       }}
     >
       <div class="pi">
-        {#if ref.image}<img src={ref.image} alt="" />{:else}<span class="gl" aria-hidden="true"
-            >{MOBILE_REF_GLYPH[ref.kind]}</span
-          >{/if}
+        {#if ref.image}<img src={ref.image} alt="" />{:else}<span class="gl" aria-hidden="true">
+            {MOBILE_REF_GLYPH[ref.kind]}
+          </span>{/if}
         <span class="ord">{ref.label}</span>
       </div>
       <div class="pb">

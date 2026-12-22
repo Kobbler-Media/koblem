@@ -291,9 +291,9 @@
     {/each}
   </div>
   {#if !all && shots.length > PARTIAL_CAP}
-    <button class="btn sm ghost" style="align-self:flex-start" onclick={showAll}
-      >Show all {shots.length} — mounts {shots.length - PARTIAL_CAP} more players</button
-    >
+    <button class="btn sm ghost" style="align-self:flex-start" onclick={showAll}>
+      Show all {shots.length} — mounts {shots.length - PARTIAL_CAP} more players
+    </button>
   {/if}
 {/snippet}
 
@@ -309,8 +309,10 @@
   Rendered strictly from what this client holds, so it is honest after a reload as well as live.
 -->
 {#snippet gaps(shots: HeldClip[])}
-  {@const have = new Set(shots.map((s) => s.index))}
-  {@const missing = Array.from({ length: expectedShots }, (_, i) => i).filter((i) => !have.has(i))}
+  {const have = $derived(new Set(shots.map((s) => s.index)))}
+  {const missing = $derived(
+    Array.from({ length: expectedShots }, (_, i) => i).filter((i) => !have.has(i))
+  )}
   {#if expectedShots > 0 && missing.length > 0 && shots.length > 0}
     <div class="partials-head" style="color:var(--warning)">
       {missing.length} not rendered — the cut is incomplete until {missing.length > 1
@@ -326,9 +328,10 @@
           title={onrenderunit
             ? 'Render only this one — everything else is already on disk'
             : 'This engine renders a prefix, not a single unit — use “render through” this shot'}
-          >{onrenderunit ? 'Render' : 'Shot'}
-          {partialShotNo(idx)}</button
         >
+          {onrenderunit ? 'Render' : 'Shot'}
+          {partialShotNo(idx)}
+        </button>
       {/each}
     </div>
   {/if}
@@ -345,18 +348,18 @@
         {#if v2vMissingSource.length > 0 || (continueFromLast && continueMisaligned)}
           <div class="warns">
             {#if v2vMissingSource.length > 0}<div class="wrow">
-                ⚠ <span
-                  >{v2vMissingSource.length} v2v shot{v2vMissingSource.length > 1
+                ⚠ <span>
+                  {v2vMissingSource.length} v2v shot{v2vMissingSource.length > 1
                     ? 's have'
                     : ' has'} no source — render{v2vMissingSource.length > 1 ? '' : 's'} as plain text-to-video
-                  until you attach one.</span
-                >
+                  until you attach one.
+                </span>
               </div>{/if}
             {#if continueFromLast && continueMisaligned}<div class="wrow">
-                ⚠ <span
-                  >Continue-from-last can't line up (shots were reordered/edited), so this run
-                  renders the whole cut fresh.</span
-                >
+                ⚠ <span>
+                  Continue-from-last can't line up (shots were reordered/edited), so this run
+                  renders the whole cut fresh.
+                </span>
               </div>{/if}
           </div>
         {/if}
@@ -452,20 +455,20 @@
             <div class="pfill" style="width:{telemetry?.percent ?? progressPct}%"></div>
           </div>
           <div style="display:flex;justify-content:space-between;margin:6px 0 12px">
-            <span class="hint"
-              >{renderElsewhere
+            <span class="hint">
+              {renderElsewhere
                 ? `Rendering “${renderOwnerName}”`
                 : activeRenderTier === 'proxy'
                   ? 'Proxy preview'
                   : 'Rendering'} · {elapsed.toFixed(0)}s{activeExpectedSec
                 ? ` / ~${activeExpectedSec.toFixed(0)}s`
-                : ''}</span
-            ><button class="btn sm danger" onclick={oncancel}>Cancel</button>
+                : ''}
+            </span><button class="btn sm danger" onclick={oncancel}>Cancel</button>
           </div>
           {#if telemetry?.known}
             <!-- The job-level line: which generation of how many, what the engine is doing, and its
                  own whole-job ETA. Each piece appears only if the engine reported it. -->
-            <div class="h3-job" class:swap={telemetry.swapping}>
+            <div class={['h3-job', { swap: telemetry.swapping }]}>
               <div class="h3-job-line">
                 {#if telemetry.phaseLabel}<b>{telemetry.phaseLabel}</b>{/if}
                 {#if telemetry.generationLabel}<span>{telemetry.generationLabel}</span>{/if}
@@ -473,8 +476,9 @@
                 {#if telemetry.percent !== null}<span>{telemetry.percent.toFixed(0)}%</span>{/if}
                 {#if telemetry.etaSeconds !== null}<span
                     title="The engine's own estimate for the whole job at submit time, including any checkpoint reload a mixed fl2va/ref2va chain forces"
-                    >~{formatDuration(telemetry.etaSeconds)} for the job</span
-                  >{/if}
+                  >
+                    ~{formatDuration(telemetry.etaSeconds)} for the job
+                  </span>{/if}
               </div>
               {#if telemetry.phaseNote}
                 <!-- 🔴 Minutes of frozen counter with a cause. Undrawn, this is the moment an
@@ -495,19 +499,20 @@
           <p class="hint err" style="margin:0 0 8px">⚠ {reachableNote}</p>
         {/if}
         <div class="inline-row" style="flex-wrap:wrap;gap:7px">
-          <button class="btn sm primary" onclick={onrender} disabled={nothingToRender}
-            >{renderTier === 'proxy'
+          <button class="btn sm primary" onclick={onrender} disabled={nothingToRender}>
+            {renderTier === 'proxy'
               ? 'Preview all'
               : continueFromLast && !continueMisaligned
                 ? 'Render new shots'
-                : 'Render all'}</button
-          >
+                : 'Render all'}
+          </button>
           <QueueChip kind={queueKind} bind:options={queueOptions} response={queueAccepted} />
           <span
             class="btn sm"
             style="gap:4px"
             title="Cheap proxy preview (with audio) of the first N prompted shots"
-            >Proxy preview · first <input
+          >
+            Proxy preview · first <input
               value={previewShots}
               oninput={(e) => (previewShots = parseInt(e.currentTarget.value, 10) || 1)}
               style="width:34px;background:var(--bg-3);border:1px solid var(--ring);border-radius:5px;color:var(--ink);padding:1px 4px;font-size:11px"
@@ -521,26 +526,29 @@
               disabled={!canRetake}
               title={canRetake
                 ? `A new seed for the last shot. It ${retakeNote}`
-                : (resumeNote ?? UNAVAILABLE.resume)}>Retake last shot</button
-            >{/if}
-          <button class="btn sm" onclick={onsummarise} disabled={summarizing}
-            >{summarizing ? 'Summarising…' : 'Summarise'}</button
-          >
-          {#if resultUrl}<a class="btn sm" href={resultUrl} download="director.webm">Download</a
-            >{/if}
+                : (resumeNote ?? UNAVAILABLE.resume)}
+            >
+              Retake last shot
+            </button>{/if}
+          <button class="btn sm" onclick={onsummarise} disabled={summarizing}>
+            {summarizing ? 'Summarising…' : 'Summarise'}
+          </button>
+          {#if resultUrl}<a class="btn sm" href={resultUrl} download="director.webm">
+              Download
+            </a>{/if}
         </div>
         {#if priorRenders.length > 0 && resume}
           <label
             class="field"
             style="margin-top:11px;display:flex;flex-direction:row;align-items:center;gap:8px"
-            ><input
+          >
+            <input
               type="checkbox"
               bind:checked={continueFromLast}
               disabled={running}
               style="accent-color:var(--accent)"
-            /><span>Continue from last render — reuse rendered shots, only render new ones</span
-            ></label
-          >
+            /><span>Continue from last render — reuse rendered shots, only render new ones</span>
+          </label>
         {:else if priorRenders.length > 0}
           <!-- Explained where the control was, rather than left as an unexplained absence: "why
                does it re-render everything" is the question this answers. -->
@@ -559,20 +567,16 @@
         {#if onloadbank}
           <div style="margin-top:11px">
             <div class="inline-row">
-              <button class="btn sm" onclick={onloadbank} disabled={bankBusy}
-                >{bankBusy
-                  ? 'Reading…'
-                  : bank
-                    ? 'Re-read the bank'
-                    : 'Check the latent bank'}</button
-              >
+              <button class="btn sm" onclick={onloadbank} disabled={bankBusy}>
+                {bankBusy ? 'Reading…' : bank ? 'Re-read the bank' : 'Check the latent bank'}
+              </button>
               {#if bank}
-                <span class="hint"
-                  >{bank.count}
+                <span class="hint">
+                  {bank.count}
                   {bank.count === 1 ? 'segment' : 'segments'} · {gb(bank.bytes)} of {gb(
                     bank.cap_bytes
-                  )}</span
-                >
+                  )}
+                </span>
               {/if}
             </div>
             {#if bankError}
@@ -592,8 +596,9 @@
                   <span
                     class="bank-key"
                     title="{e.width}×{e.height} · {e.frames} frames · {gb(e.size_bytes)}"
-                    >{e.key}</span
                   >
+                    {e.key}
+                  </span>
                 {/each}
                 {#if bank.entries.length > BANK_KEYS_SHOWN}
                   <span class="hint">+{bank.entries.length - BANK_KEYS_SHOWN} more</span>
@@ -605,8 +610,9 @@
         {#if summary}
           <div class="callout" style="margin-top:6px">
             {summary}
-            {#if summaryStale}<span style="color:var(--warning)">Shots changed — re-summarise.</span
-              >{/if}
+            {#if summaryStale}<span style="color:var(--warning)">
+                Shots changed — re-summarise.
+              </span>{/if}
           </div>
         {/if}
         {#if renderError}<p class="hint" style="color:var(--danger);margin-top:8px">
@@ -632,11 +638,11 @@
             ></span>
             <div style="flex:1">
               <b>{renderElsewhere ? renderOwnerName : `Full cut · ${promptedCount} shots`}</b><br
-              /><small
-                >rendering — {elapsed.toFixed(0)}s elapsed{renderElsewhere
+              /><small>
+                rendering — {elapsed.toFixed(0)}s elapsed{renderElsewhere
                   ? ' (another project)'
-                  : ''}</small
-              >
+                  : ''}
+              </small>
             </div>
             <button class="btn sm ghost" onclick={oncancel}>Cancel</button>
           </div>

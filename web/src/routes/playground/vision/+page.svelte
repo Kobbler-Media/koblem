@@ -237,23 +237,24 @@
     <div class="card">
       <h3>Embeddings</h3>
       <div class="meta">
-        <span
-          >shape: [{embedResult.embeddings.length}, {embedResult.embeddings[0]?.length ?? 0}]</span
-        >
+        <span>
+          shape: [{embedResult.embeddings.length}, {embedResult.embeddings[0]?.length ?? 0}]
+        </span>
         {#if embedResult.duration_ms != null}<span>· {embedResult.duration_ms} ms</span>{/if}
-        {#if embedResult.gate_wait_ms != null}<span>· gate wait {embedResult.gate_wait_ms} ms</span
-          >{/if}
+        {#if embedResult.gate_wait_ms != null}<span>
+            · gate wait {embedResult.gate_wait_ms} ms
+          </span>{/if}
       </div>
       <div class="emb-preview">
         {#each embedResult.embeddings as emb, i (i)}
           <details>
             <summary>Image {i + 1} — first 16 dims</summary>
-            <code
-              >[{emb
+            <code>
+              [{emb
                 .slice(0, 16)
                 .map((v) => v.toFixed(4))
-                .join(', ')}, …]</code
-            >
+                .join(', ')}, …]
+            </code>
           </details>
         {/each}
       </div>
@@ -272,10 +273,9 @@
     <div class="card">
       <h3>Text embeddings</h3>
       <div class="meta">
-        <span
-          >shape: [{textEmbedResult.embeddings.length}, {textEmbedResult.embeddings[0]?.length ??
-            0}]</span
-        >
+        <span>
+          shape: [{textEmbedResult.embeddings.length}, {textEmbedResult.embeddings[0]?.length ?? 0}]
+        </span>
         {#if textEmbedResult.duration_ms != null}
           <span>· {textEmbedResult.duration_ms} ms</span>
         {/if}
@@ -287,12 +287,12 @@
         {#each textEmbedResult.embeddings as emb, i (i)}
           <details>
             <summary>"{parsePrompts()[i] ?? `prompt ${i + 1}`}" — first 16 dims</summary>
-            <code
-              >[{emb
+            <code>
+              [{emb
                 .slice(0, 16)
                 .map((v) => v.toFixed(4))
-                .join(', ')}, …]</code
-            >
+                .join(', ')}, …]
+            </code>
           </details>
         {/each}
       </div>
@@ -311,9 +311,9 @@
       </p>
       <div class="meta">
         {#if classifyResult.duration_ms != null}<span>{classifyResult.duration_ms} ms</span>{/if}
-        {#if classifyResult.gate_wait_ms != null}<span
-            >gate wait {classifyResult.gate_wait_ms} ms</span
-          >{/if}
+        {#if classifyResult.gate_wait_ms != null}<span>
+            gate wait {classifyResult.gate_wait_ms} ms
+          </span>{/if}
       </div>
       <table>
         <thead>

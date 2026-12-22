@@ -434,31 +434,32 @@
     {#if engine === 'acestep' && props}
       <p class="muted">
         ACE-Step ·
-        {#if props.healthy}<span class="ok">engine up</span>{:else}<span class="down"
-            >engine unreachable</span
-          >{/if}
+        {#if props.healthy}<span class="ok">engine up</span>{:else}<span class="down">
+            engine unreachable
+          </span>{/if}
       </p>
     {:else if engine === 'songgen' && songgenProps}
       <p class="muted">
         songgen (LeVo2) ·
-        {#if songgenProps.healthy}<span class="ok">engine up</span>{:else}<span class="down"
-            >engine unreachable</span
-          >{/if}
+        {#if songgenProps.healthy}<span class="ok">engine up</span>{:else}<span class="down">
+            engine unreachable
+          </span>{/if}
       </p>
     {:else if engine === 'sa3' && sa3Props}
       <p class="muted">
         Stable Audio 3 ·
-        {#if sa3Props.healthy}<span class="ok">engine up</span>{:else}<span class="down"
-            >engine unreachable</span
-          >{/if}
+        {#if sa3Props.healthy}<span class="ok">engine up</span>{:else}<span class="down">
+            engine unreachable
+          </span>{/if}
       </p>
     {:else if engine === 'music3' && music3Props}
       <p class="muted">
         MiniMax Music 3 ·
-        {#if music3Props.healthy}<span class="ok">engine up</span
-          >{:else if !music3Props.configured}<span class="down">not configured</span>{:else}<span
-            class="down">engine unreachable</span
-          >{/if}
+        {#if music3Props.healthy}<span class="ok">
+            engine up
+          </span>{:else if !music3Props.configured}<span class="down">
+            not configured
+          </span>{:else}<span class="down">engine unreachable</span>{/if}
       </p>
     {/if}
   </div>
@@ -525,9 +526,9 @@
     <!-- Core inputs -->
     <div class="card">
       <label>
-        Idea <span class="hint"
-          >— a casual one-liner; the model expands it into a detailed caption</span
-        >
+        Idea <span class="hint">
+          — a casual one-liner; the model expands it into a detailed caption
+        </span>
         <div class="idea-row">
           <input
             type="text"
@@ -579,9 +580,9 @@
       {#if mode === 'generate'}
         <label>
           Lyrics
-          <span class="hint"
-            >— blank = written for you; <code>[Instrumental]</code> for no vocals</span
-          >
+          <span class="hint">
+            — blank = written for you; <code>[Instrumental]</code> for no vocals
+          </span>
           <textarea rows="6" bind:value={lyrics} placeholder="one line per lyric line…"></textarea>
         </label>
 
@@ -599,9 +600,9 @@
                   <code>{f.a} / {f.b}</code>
                 {/each}
               </span>
-              <span class="hint"
-                >Same letters, different vowel. Fine if you meant a slant rhyme.</span
-              >
+              <span class="hint">
+                Same letters, different vowel. Fine if you meant a slant rhyme.
+              </span>
             </div>
             <button
               type="button"
@@ -642,10 +643,10 @@
 
         {#if suggestedSeconds != null && lyrics.trim()}
           <div class="length-hint">
-            <span
-              >✨ Suggested length: <strong>~{Math.round(suggestedSeconds)}s</strong>
-              <span class="hint">(the model's guess for these lyrics)</span></span
-            >
+            <span>
+              ✨ Suggested length: <strong>~{Math.round(suggestedSeconds)}s</strong>
+              <span class="hint">(the model's guess for these lyrics)</span>
+            </span>
             <button type="button" class="btn-sec" onclick={useSuggestedLength}>Use</button>
           </div>
         {/if}
@@ -663,9 +664,9 @@
             </label>
             {#if lyricsSource === 'llm'}
               <label>
-                Lyric brief <span class="hint"
-                  >— what the words are about (theme/story); caption stays the music</span
-                >
+                Lyric brief <span class="hint">
+                  — what the words are about (theme/story); caption stays the music
+                </span>
                 <textarea
                   rows="2"
                   bind:value={lyricsPrompt}
@@ -726,12 +727,12 @@
         {:else}
           <label>
             Lyrics
-            {#if mode === 'cover' && !coverReference}<span class="hint"
-                >— full replacement lyrics, matching the source structure</span
-              >{/if}
-            {#if mode === 'cover' && coverReference}<span class="hint"
-                >— any lyrics (or [Instrumental]); reference mode won't force them onto the source</span
-              >{/if}
+            {#if mode === 'cover' && !coverReference}<span class="hint">
+                — full replacement lyrics, matching the source structure
+              </span>{/if}
+            {#if mode === 'cover' && coverReference}<span class="hint">
+                — any lyrics (or [Instrumental]); reference mode won't force them onto the source
+              </span>{/if}
             <textarea
               rows="6"
               bind:value={lyrics}
@@ -798,10 +799,10 @@
             </label>
           {/if}
         {:else}
-          <span class="hint" style="grid-column: 1 / -1;"
-            >Length follows the source song (cover/repaint can't change it — use Repaint to add an
-            intro/outro).</span
-          >
+          <span class="hint" style="grid-column: 1 / -1;">
+            Length follows the source song (cover/repaint can't change it — use Repaint to add an
+            intro/outro).
+          </span>
         {/if}
 
         <label class="toggle">
@@ -818,12 +819,12 @@
           <label>
             Cover style
             <select bind:value={coverReference}>
-              <option value={false}
-                >Faithful remix — stay close to the source (needs matching lyrics)</option
-              >
-              <option value={true}
-                >Loose reference — a new song "in the style of" it (any lyrics)</option
-              >
+              <option value={false}>
+                Faithful remix — stay close to the source (needs matching lyrics)
+              </option>
+              <option value={true}>
+                Loose reference — a new song "in the style of" it (any lyrics)
+              </option>
             </select>
             <span class="hint">
               {coverReference
@@ -834,16 +835,16 @@
           <label>
             Faithfulness <span class="muted">{coverStrength.toFixed(2)}</span>
             <input type="range" min="0.2" max="1" step="0.05" bind:value={coverStrength} />
-            <span class="hint"
-              >low = follows your new lyrics · high = keeps the source (may ignore new lyrics)</span
-            >
+            <span class="hint">
+              low = follows your new lyrics · high = keeps the source (may ignore new lyrics)
+            </span>
           </label>
           <label>
             Start from source <span class="muted">{coverNoise.toFixed(2)}</span>
             <input type="range" min="0" max="1" step="0.05" bind:value={coverNoise} />
-            <span class="hint"
-              >0 = start from pure noise (most freedom) · higher = begin nearer the source waveform</span
-            >
+            <span class="hint">
+              0 = start from pure noise (most freedom) · higher = begin nearer the source waveform
+            </span>
           </label>
         {/if}
 
@@ -876,8 +877,9 @@
             <input type="checkbox" bind:checked={overrideSteps} /> Override steps
           </label>
           {#if overrideSteps}
-            <label>Steps<input type="number" min="1" max="100" bind:value={inferenceSteps} /></label
-            >
+            <label>
+              Steps<input type="number" min="1" max="100" bind:value={inferenceSteps} />
+            </label>
           {/if}
           <label class="toggle">
             <input type="checkbox" bind:checked={overrideShift} /> Override shift
@@ -887,10 +889,9 @@
           {/if}
         </div>
         <div class="ref-timbre">
-          <span class="writer-label"
-            >Reference timbre <span class="hint">— optional clip to match the tone/voice</span
-            ></span
-          >
+          <span class="writer-label">
+            Reference timbre <span class="hint">— optional clip to match the tone/voice</span>
+          </span>
           <FileDropzone
             accept="audio/*"
             bind:files={refFiles}
@@ -916,18 +917,18 @@
         <div class="meta">
           <span>{result.tracks.length} track{result.tracks.length === 1 ? '' : 's'}</span>
           <span>· {result.duration_used.toFixed(0)}s</span>
-          {#if result.duration_ms != null}<span
-              >· {(result.duration_ms / 1000).toFixed(1)}s wall</span
-            >{/if}
+          {#if result.duration_ms != null}<span>
+              · {(result.duration_ms / 1000).toFixed(1)}s wall
+            </span>{/if}
         </div>
         {#each result.tracks as track, i (track.filename)}
           <div class="track">
             <div class="track-head">
               <span class="track-name">Track {i + 1}</span>
               <span class="muted">seed {track.seed < 0 ? 'random' : track.seed}</span>
-              <a class="btn-sec" href={trackUrls[i]} download={track.filename}
-                >Download .{ext(outputFormat)}</a
-              >
+              <a class="btn-sec" href={trackUrls[i]} download={track.filename}>
+                Download .{ext(outputFormat)}
+              </a>
             </div>
             {#if trackUrls[i]}<audio controls src={trackUrls[i]}></audio>{/if}
           </div>

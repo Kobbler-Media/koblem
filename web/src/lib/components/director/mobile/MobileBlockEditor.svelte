@@ -143,9 +143,9 @@
 <div class="ed">
   <div class="ed-rail" bind:this={railEl}>
     {#each spans as s (s.start)}
-      <button type="button" aria-current={caretSection === s.name} onclick={() => jump(s.name)}
-        >{sectionLabel(s.name)}</button
-      >
+      <button type="button" aria-current={caretSection === s.name} onclick={() => jump(s.name)}>
+        {sectionLabel(s.name)}
+      </button>
     {/each}
   </div>
 
@@ -166,20 +166,22 @@
 
   <div class="ed-dock">
     <div class="ed-ctx">
-      <span class="cx-th" class:warn={ctx.bad} aria-hidden="true">
+      <span class={['cx-th', { warn: ctx.bad }]} aria-hidden="true">
         {#if ctx.image}<img src={ctx.image} alt="" />{:else}{ctx.bad ? '⚠' : '◧'}{/if}
       </span>
       <span class="cx-tx">
         <b>{ctx.name}</b>
-        <span class:warn={ctx.bad}>{ctx.desc}</span>
+        <span class={{ warn: ctx.bad }}>{ctx.desc}</span>
       </span>
       <button
         class="cx-go"
         type="button"
         aria-label="Open this reference"
         disabled={!ctx.ref}
-        onclick={() => (card = ctx.ref)}>ⓘ</button
+        onclick={() => (card = ctx.ref)}
       >
+        ⓘ
+      </button>
     </div>
 
     <div class="ed-ins">
@@ -187,23 +189,24 @@
         <button class="ord" type="button" onclick={() => insert(r.label)}>{r.label}</button>
       {/each}
       {#if refs.length}<span class="sep"></span>{/if}
-      <button type="button" onclick={() => insert(`[Shot ${parsed.shots.length + 1}]`)}
-        >[Shot N]</button
-      >
+      <button type="button" onclick={() => insert(`[Shot ${parsed.shots.length + 1}]`)}>
+        [Shot N]
+      </button>
       <button type="button" onclick={() => insert('At 00:00.000,')}>At 00:00.000,</button>
       <button type="button" onclick={() => insert('<scenetrans>')}>&lt;scenetrans&gt;</button>
       <button type="button" onclick={() => insert('fully_copy')}>fully_copy</button>
     </div>
 
     <div class="ed-foot">
-      <span class:over={value.length > H3_PROMPT_MAX_CHARS}
-        >{value.length.toLocaleString()} / {H3_PROMPT_MAX_CHARS.toLocaleString()}</span
-      >
+      <span class={{ over: value.length > H3_PROMPT_MAX_CHARS }}>
+        {value.length.toLocaleString()} / {H3_PROMPT_MAX_CHARS.toLocaleString()}
+      </span>
       <span class="grow"></span>
       {#if dead.length}
-        <span class="over"
-          >{dead.length} {dead.length === 1 ? 'label names' : 'labels name'} nothing</span
-        >
+        <span class="over">
+          {dead.length}
+          {dead.length === 1 ? 'label names' : 'labels name'} nothing
+        </span>
       {/if}
       <button class="btn sm" type="button" onclick={onclose}>Done</button>
     </div>

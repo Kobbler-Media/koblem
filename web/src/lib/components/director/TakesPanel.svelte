@@ -52,25 +52,29 @@
     </span>
   </div>
   <div class="inline-row">
-    <button class="btn sm" onclick={onload} disabled={takesBusy}
-      >{takesBusy ? 'Loading…' : 'Show takes'}</button
-    >
+    <button class="btn sm" onclick={onload} disabled={takesBusy}>
+      {takesBusy ? 'Loading…' : 'Show takes'}
+    </button>
     <button
       class="btn sm"
       title="Gemma watches the rendered frames and judges them against each shot's prompt"
-      onclick={() => onreview(false)}>Dailies review</button
+      onclick={() => onreview(false)}
     >
+      Dailies review
+    </button>
     <button
       class="btn sm"
       title="Judge, and re-roll failed shots as NEW takes (spends GPU time; nothing is overwritten)"
-      onclick={() => onreview(true)}>Review + re-roll</button
+      onclick={() => onreview(true)}
     >
+      Review + re-roll
+    </button>
   </div>
   {#if criticNote}
     <p class="hint" style="margin-top:6px">{criticNote}</p>
   {/if}
   {#each takes as take, ti (take.variant)}
-    <div class="take-row" class:chosen={take.selected}>
+    <div class={['take-row', { chosen: take.selected }]}>
       {#if takeUrls[ti]}
         <video
           class="take-vid"
@@ -96,9 +100,9 @@
           {/if}
         </span>
         {#if take.critic}
-          <span class="take-verdict" class:fail={take.critic.verdict === 'fail'}
-            >{take.critic.verdict} · {take.critic.score.toFixed(2)}</span
-          >
+          <span class={['take-verdict', { fail: take.critic.verdict === 'fail' }]}>
+            {take.critic.verdict} · {take.critic.score.toFixed(2)}
+          </span>
           {#if take.critic.note}
             <span class="hint">{take.critic.note}</span>
           {/if}
@@ -115,9 +119,9 @@
       </div>
       <div class="take-actions">
         {#if !take.selected}
-          <button class="btn sm" disabled={takesBusy} onclick={() => onpick(take.variant)}
-            >Use</button
-          >
+          <button class="btn sm" disabled={takesBusy} onclick={() => onpick(take.variant)}>
+            Use
+          </button>
         {/if}
         {#if characters.length}
           <button
@@ -126,25 +130,27 @@
             title={promoteTarget
               ? `Freeze the frame this preview is paused on and make it ${promoteTarget.name || 'that character'}'s reference`
               : 'Pick a character below first'}
-            onclick={() => onpromote(take.variant, ti)}>→ reference</button
+            onclick={() => onpromote(take.variant, ti)}
           >
+            → reference
+          </button>
         {/if}
       </div>
     </div>
   {/each}
   {#if takes.length && characters.length}
     <div class="inline-row" style="margin-top:6px">
-      <label class="field" style="flex:1"
-        ><span>Promote frames to</span>
+      <label class="field" style="flex:1">
+        <span>Promote frames to</span>
         <select
           class="inp sm"
           value={promoteTarget?.id ?? ''}
           onchange={(e) => (promoteTargetId = e.currentTarget.value || null)}
         >
           <option value="">— pick a character —</option>
-          {#each characters as ch (ch.id)}<option value={ch.id}
-              >{ch.name || 'unnamed'} #{ch.source_id}</option
-            >{/each}
+          {#each characters as ch (ch.id)}<option value={ch.id}>
+              {ch.name || 'unnamed'} #{ch.source_id}
+            </option>{/each}
         </select>
       </label>
     </div>

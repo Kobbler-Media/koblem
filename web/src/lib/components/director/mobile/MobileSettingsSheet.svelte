@@ -83,8 +83,8 @@
 
   <div class="grp">
     <p class="eye">Canvas</p>
-    <label class="field"
-      ><span>Size</span>
+    <label class="field">
+      <span>Size</span>
       <select class="inp" value={sizeSel} onchange={(e) => onsize(e.currentTarget.value)}>
         {#each sizeTiers as t (t.key)}
           <option value={t.key}>{t.w} × {t.h}</option>
@@ -102,14 +102,14 @@
       </p>
     {/if}
     <!-- The list is bare numbers; the aspect and the reason live down here, where a line can wrap. -->
-    <p class="hint" class:bad={!!canvas.error} class:warn={!canvas.error && !!canvas.warning}>
+    <p class={['hint', { bad: !!canvas.error, warn: !canvas.error && !!canvas.warning }]}>
       {canvas.error ??
         canvas.warning ??
         `${sizeTiers.find((t) => t.key === sizeSel)?.label ?? 'Custom'} — ${outW}×${outH}, ${(outW / outH).toFixed(2)}:1.`}
     </p>
     {#if snapNote}<p class="hint warn">{snapNote}</p>{/if}
-    <label class="field"
-      ><span>Frame rate</span>
+    <label class="field">
+      <span>Frame rate</span>
       <input
         class="inp"
         type="number"
@@ -131,8 +131,8 @@
         preview is the final one under-converged, not a small version of it.
       </p>
     {:else}
-      <label class="field"
-        ><span>Preview size</span>
+      <label class="field">
+        <span>Preview size</span>
         <select
           class="inp"
           value={previewSel}

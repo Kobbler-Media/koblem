@@ -192,7 +192,7 @@
       <h3>Live occupancy</h3>
       <div class="cards-grid">
         {#each occupancy as occ (occ.uuid)}
-          <div class="gpu-card" class:disabled={!occ.enabled}>
+          <div class={['gpu-card', { disabled: !occ.enabled }]}>
             <div class="gpu-head">
               <span class="gpu-name">
                 {cardLabel(occ.uuid)}
@@ -213,9 +213,9 @@
             <div class="gpu-meta">
               {occ.used_mb} / {occ.total_mb} MiB used · {occ.free_mb} MiB free
               {#if occ.measured_free_mb != null}
-                · <span class:drift={occ.measured_free_mb < occ.free_mb}
-                  >{occ.measured_free_mb} MiB measured free</span
-                >
+                · <span class={{ drift: occ.measured_free_mb < occ.free_mb }}>
+                  {occ.measured_free_mb} MiB measured free
+                </span>
               {/if}
               {#if occ.reserved_mb != null}
                 · {occ.reserved_mb} MiB held by Beefy
@@ -247,7 +247,7 @@
       </p>
       <div class="engines">
         {#each engines as eng (eng.service)}
-          {@const d = drafts[eng.service]}
+          {const d = $derived(drafts[eng.service])}
           {#if d}
             <div class="engine-row">
               <div class="engine-name">{serviceLabel(eng.service)}</div>
@@ -270,8 +270,7 @@
                   {#each cards as c (c.uuid)}
                     <button
                       type="button"
-                      class="chip"
-                      class:on={d.candidate_gpus.includes(c.uuid)}
+                      class={['chip', { on: d.candidate_gpus.includes(c.uuid) }]}
                       onclick={() => toggleCandidate(eng.service, c.uuid)}
                     >
                       {c.label}
@@ -285,8 +284,7 @@
                   {#each allServiceIds.filter((s) => s !== eng.service) as svc (svc)}
                     <button
                       type="button"
-                      class="chip"
-                      class:on={d.evictable_by.includes(svc)}
+                      class={['chip', { on: d.evictable_by.includes(svc) }]}
                       onclick={() => toggleEvictor(eng.service, svc)}
                     >
                       {serviceLabel(svc)}

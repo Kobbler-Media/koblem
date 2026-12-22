@@ -82,7 +82,7 @@
             {#if message.role === 'assistant' && message.edits?.length}
               <div class="edits">
                 {#each message.edits as edit (edit.id)}
-                  <div class="edit-card {edit.kind}" class:reverted={edit.reverted}>
+                  <div class={['edit-card', edit.kind, { reverted: edit.reverted }]}>
                     <div class="edit-head">
                       <span class="edit-label">{edit.label}</span>
                       {#if edit.reverted}

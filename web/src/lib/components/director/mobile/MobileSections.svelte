@@ -57,8 +57,10 @@
       type="button"
       aria-label="Previous section"
       disabled={(current ? names.indexOf(current as H3SectionName) : 0) <= 0}
-      onclick={() => step(-1)}>‹</button
+      onclick={() => step(-1)}
     >
+      ‹
+    </button>
     <select
       class="inp"
       aria-label="Section"
@@ -73,8 +75,10 @@
       type="button"
       aria-label="Next section"
       disabled={(current ? names.indexOf(current as H3SectionName) : 0) >= names.length - 1}
-      onclick={() => step(1)}>›</button
+      onclick={() => step(1)}
     >
+      ›
+    </button>
   </div>
 
   <textarea
@@ -90,9 +94,9 @@
   </div>
 
   <div class="aibar">
-    <button class="btn sm" type="button" onclick={() => current && onrework(current)}
-      >⌁ Rework this section…</button
-    >
+    <button class="btn sm" type="button" onclick={() => current && onrework(current)}>
+      ⌁ Rework this section…
+    </button>
   </div>
   <!-- 🔴 There is no section-scoped draft on the wire: the LLM entry points rewrite the whole block.
        So the one AI action here is a rework whose INSTRUCTION names the section, which is the only

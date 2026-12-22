@@ -123,8 +123,9 @@
           title="This {v.renderUnit} re-renders the previous one's tail as its own head, to get itself moving into the join, and delivery trims it. Those frames are rendered, the model hears their audio, and they never reach the cut — so a timed moment at or under {runUpSeconds.toFixed(
             2
           )}s is performed and then thrown away. Nothing is missing from the cut: the previous {v.renderUnit} already delivered that stretch."
-          ><i class="mk run"></i>first {runUpSeconds.toFixed(2)}s is run-up</span
-        >{/if}
+        >
+          <i class="mk run"></i>first {runUpSeconds.toFixed(2)}s is run-up
+        </span>{/if}
       {#if opensOnImage}<span><i class="mk img"></i>opens on an image</span>{/if}
       {#if closesOnImage}<span><i class="mk end"></i>closes on one</span>{/if}
     </span>
@@ -132,20 +133,19 @@
 </div>
 
 <div
-  class="ribbon"
-  class:framed
+  class={['ribbon', { framed }]}
   role="tablist"
   aria-label="{capitalise(v.subUnitPlural ?? 'beats')} in this {v.renderUnit}"
 >
   {#each cells as c (c.index)}
-    {@const cut = h3ShotIsCut(c.row)}
-    {@const marks = marksFor(c.index)}
-    {@const frame = frameFor?.(c.row)}
+    {const cut = $derived(h3ShotIsCut(c.row))}
+    {const marks = $derived(marksFor(c.index))}
+    {const frame = $derived(frameFor?.(c.row))}
     <button
-      class="beat"
-      class:cut={c.index > 0 && cut}
-      class:roll={c.index > 0 && !cut}
-      class:sel={selected === c.index}
+      class={[
+        'beat',
+        { cut: c.index > 0 && cut, roll: c.index > 0 && !cut, sel: selected === c.index }
+      ]}
       style="flex:{c.seconds} 1 0"
       role="tab"
       aria-selected={selected === c.index}
@@ -190,9 +190,9 @@
      audience sees. Both ends are labelled from the render, because that is the clock the `At` times
      on the cells above are written on. -->
 <div class="rib-ruler">
-  <span
-    >0.00s{#if runUpSeconds > 0}<i> · delivered from {runUpSeconds.toFixed(2)}s</i>{/if}</span
-  >
+  <span>
+    0.00s{#if runUpSeconds > 0}<i> · delivered from {runUpSeconds.toFixed(2)}s</i>{/if}
+  </span>
   <span>{totalSeconds.toFixed(2)}s</span>
 </div>
 

@@ -26,8 +26,10 @@
           type="button"
           title="Remove {img.name}"
           aria-label="Remove {img.name}"
-          onclick={() => onRemove(img.id)}>×</button
+          onclick={() => onRemove(img.id)}
         >
+          ×
+        </button>
         <div class="chip-meta">{formatBytes(img.size)}</div>
       </div>
     {/each}
@@ -45,8 +47,10 @@
             type="button"
             title="Remove {a.name}"
             aria-label="Remove {a.name}"
-            onclick={() => onRemove(a.id)}>×</button
+            onclick={() => onRemove(a.id)}
           >
+            ×
+          </button>
         </div>
         <audio class="audio-preview" controls src={a.dataUrl}></audio>
         <div class="chip-meta right">{formatBytes(a.size)}</div>
@@ -56,7 +60,7 @@
 {/if}
 
 {#if attachments.length > 0}
-  <div class="budget" class:tight>
+  <div class={['budget', { tight }]}>
     <div class="budget-bar">
       <div
         class="budget-fill"

@@ -273,8 +273,10 @@
           type="button"
           title="Clear (inherit)"
           aria-label="Clear {fieldLabel}"
-          onclick={() => clearField(fieldKey)}>×</button
+          onclick={() => clearField(fieldKey)}
         >
+          ×
+        </button>
       {/if}
     </span>
     <input
@@ -298,8 +300,7 @@
     {#if collapsible}
       <button class="sampling-toggle" type="button" onclick={() => (expanded = !expanded)}>
         <svg
-          class="chevron"
-          class:expanded
+          class={['chevron', { expanded }]}
           viewBox="0 0 24 24"
           width="12"
           height="12"

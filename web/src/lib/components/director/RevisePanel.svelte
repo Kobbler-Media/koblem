@@ -76,8 +76,8 @@
   const overCap = $derived(scriptUnits > scriptUnitCap);
 </script>
 
-<label class="field"
-  ><span>Rework whole script</span>
+<label class="field">
+  <span>Rework whole script</span>
   <input
     class="inp"
     bind:value={reworkInstruction}
@@ -86,25 +86,26 @@
   />
 </label>
 <div class="inline-row" style="flex-wrap:wrap;gap:6px;margin-bottom:11px">
-  <button class="btn sm" onclick={onrework} disabled={reworking || !reworkInstruction.trim()}
-    >{reworking ? 'Reworking…' : 'Rework'}</button
-  >
-  <button class="btn sm" onclick={onreview} disabled={reviewing}
-    >{reviewing ? 'Reviewing…' : 'Review'}</button
-  >
-  <button class="btn sm" onclick={ongistall} disabled={gistingAll}
-    >{gistingAll ? 'Summarising…' : 'Gist all'}</button
-  >
+  <button class="btn sm" onclick={onrework} disabled={reworking || !reworkInstruction.trim()}>
+    {reworking ? 'Reworking…' : 'Rework'}
+  </button>
+  <button class="btn sm" onclick={onreview} disabled={reviewing}>
+    {reviewing ? 'Reviewing…' : 'Review'}
+  </button>
+  <button class="btn sm" onclick={ongistall} disabled={gistingAll}>
+    {gistingAll ? 'Summarising…' : 'Gist all'}
+  </button>
   <button
     class="btn sm"
     onclick={ondraftall}
     disabled={draftAllRunning || scriptingAll}
     title="Draft a full prompt for every shot that has an idea but no prompt"
-    >{draftAllRunning ? 'Drafting…' : 'Draft all'}</button
   >
-  <button class="btn sm" onclick={onstoryboardall} disabled={storyboarding || !imageEngineReady}
-    >{storyboarding ? `Storyboarding ${storyboardProgress}…` : 'Storyboard all'}</button
-  >
+    {draftAllRunning ? 'Drafting…' : 'Draft all'}
+  </button>
+  <button class="btn sm" onclick={onstoryboardall} disabled={storyboarding || !imageEngineReady}>
+    {storyboarding ? `Storyboarding ${storyboardProgress}…` : 'Storyboard all'}
+  </button>
   <!-- ⚠️ The one destructive button in this row, and it says so twice: in the label ("Rewrite") and
        in the tooltip. The caller also asks before it runs — a single-unit draft replaces one prompt
        and warns on its own button, and doing it to every unit at once deserves at least as much. -->
@@ -115,13 +116,12 @@
     title={overCap
       ? `One pass writes at most ${scriptUnitCap} ${unitPlural} and this project has ${scriptUnits}. Use Draft all, which writes them one at a time.`
       : `Write all ${scriptUnits} ${unitPlural} in ONE LLM pass, told the timeline's order, lengths and beat counts. REPLACES every prompt, hand-written text included.`}
-    >{scriptingAll
-      ? 'Writing…'
-      : `Rewrite all${scriptUnits ? ` ${scriptUnits}` : ''} in one pass`}</button
   >
+    {scriptingAll ? 'Writing…' : `Rewrite all${scriptUnits ? ` ${scriptUnits}` : ''} in one pass`}
+  </button>
 </div>
-<label class="field"
-  ><span>Extend story</span>
+<label class="field">
+  <span>Extend story</span>
   <div class="inline-row">
     <input
       class="inp"
@@ -131,9 +131,9 @@
       placeholder="where next? — wrap it up, add a twist…"
     />
     <input class="inp" type="number" min="1" max="12" bind:value={extendCount} style="width:52px" />
-    <button class="btn sm" onclick={onextend} disabled={extending}
-      >{extending ? '…' : 'Extend'}</button
-    >
+    <button class="btn sm" onclick={onextend} disabled={extending}>
+      {extending ? '…' : 'Extend'}
+    </button>
   </div>
 </label>
 {#if reviewRan}
@@ -144,8 +144,8 @@
     <p class="hint" style="margin:0 0 9px">
       {findingCount} issue{findingCount > 1 ? 's' : ''} — affected shots are flagged on the timeline.
     </p>
-    <button class="btn sm" style="width:100%;justify-content:center" onclick={onopenfindings}
-      >Review findings</button
-    >
+    <button class="btn sm" style="width:100%;justify-content:center" onclick={onopenfindings}>
+      Review findings
+    </button>
   {/if}
 {/if}

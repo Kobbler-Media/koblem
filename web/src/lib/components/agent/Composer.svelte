@@ -145,8 +145,7 @@
 </script>
 
 <div
-  class="composer"
-  class:drag-active={dragActive}
+  class={['composer', { 'drag-active': dragActive }]}
   ondragenter={onDragEnter}
   ondragover={onDragOver}
   ondragleave={onDragLeave}
@@ -206,16 +205,18 @@
   />
 
   <div class="composer-actions">
-    <button class="link-btn" type="button" onclick={() => imageInputEl?.click()}
-      >Attach Image</button
-    >
+    <button class="link-btn" type="button" onclick={() => imageInputEl?.click()}>
+      Attach Image
+    </button>
     <button
       class="link-btn"
       type="button"
       disabled={!audioSupported}
       title={audioSupported ? 'Attach an audio file' : `Unavailable: ${NO_AUDIO_REASON}`}
-      onclick={() => audioInputEl?.click()}>Attach Audio</button
+      onclick={() => audioInputEl?.click()}
     >
+      Attach Audio
+    </button>
     <span class="spacer"></span>
     {#if running}
       <button class="btn-danger-outline" type="button" onclick={onCancel} disabled={cancelling}>

@@ -135,13 +135,13 @@
   // What they do is a PROMPT edit, so they belong where the prompt is.
 </script>
 
-<div class="pane" class:on={active}>
+<div class={['pane', { on: active }]}>
   <div class="compose">
     <div>
       <div class="lbl-row">
-        <span>Idea</span><button class="miniai" onclick={ondraft} disabled={promptBusy}
-          >✨ {promptBusy ? 'Working…' : 'Draft prompt from idea'}</button
-        >
+        <span>Idea</span><button class="miniai" onclick={ondraft} disabled={promptBusy}>
+          ✨ {promptBusy ? 'Working…' : 'Draft prompt from idea'}
+        </button>
       </div>
       <!-- 🔴 MULTILINE, and that is a correction rather than a preference. It was a single-line
            `<input>`, and the owner's verdict 2026-08-08 was that one line "didn't cut it for 5s LTX
@@ -172,9 +172,9 @@
           placeholder="Describe this {unit}… or write an idea above and hit Draft."></textarea>
         <div class="tools">
           <button class="miniai" onclick={ondraft} disabled={promptBusy}>✨ Draft</button>
-          {#if clip.prompt.trim()}<button class="miniai" onclick={onreroll} disabled={promptBusy}
-              >Reroll</button
-            >{/if}
+          {#if clip.prompt.trim()}<button class="miniai" onclick={onreroll} disabled={promptBusy}>
+              Reroll
+            </button>{/if}
         </div>
       </div>
     </div>
@@ -189,9 +189,9 @@
          the prompt, and writing one only makes sense against the prompt it modifies. -->
       <div>
         <div class="lbl-row">
-          <span>Beats</span><span class="tl-meta"
-            >{(clip.beats ?? []).length ? `relay ×${(clip.beats ?? []).length}` : 'off'}</span
-          >
+          <span>Beats</span><span class="tl-meta">
+            {(clip.beats ?? []).length ? `relay ×${(clip.beats ?? []).length}` : 'off'}
+          </span>
         </div>
         <p class="hint" style="margin-bottom:8px">
           The prompt is the SETTING for the whole shot; a beat names what
@@ -209,8 +209,10 @@
               <button
                 class="btn sm"
                 title="Snap to the nearest lyric word"
-                onclick={() => onsnapbeat(i)}>♪</button
+                onclick={() => onsnapbeat(i)}
               >
+                ♪
+              </button>
             {/if}
             <button class="btn sm danger" onclick={() => onremovebeat(i)}>✕</button>
           </div>
@@ -230,11 +232,11 @@
          accepting a toggle that would do nothing. -->
       <div>
         <div class="lbl-row">
-          <span>Cast in this shot</span><span class="tl-meta"
-            >{refCount
+          <span>Cast in this shot</span><span class="tl-meta">
+            {refCount
               ? `${identityRegime === 'memory' ? 'memory' : 'ref_t2v'} · ${refCount} ref${refCount === 1 ? '' : 's'}`
-              : 'no refs'}</span
-          >
+              : 'no refs'}
+          </span>
         </div>
         {#if characters.length === 0}
           <p class="hint">
@@ -244,26 +246,26 @@
         {:else}
           <div class="castlist">
             {#each characters as ch (ch.id)}
-              {@const on = clipHasCharacter(clip, ch.id)}
-              {@const blocked = refExclusionReason(clip, ch, carried)}
-              <div class="castrow" class:off={!on}>
+              {const on = $derived(clipHasCharacter(clip, ch.id))}
+              {const blocked = $derived(refExclusionReason(clip, ch, carried))}
+              <div class={['castrow', { off: !on }]}>
                 <button
-                  class="casttoggle"
-                  class:on
+                  class={['casttoggle', { on }]}
                   role="switch"
                   aria-checked={on}
                   aria-label={`${ch.name || 'unnamed'} in this shot`}
                   title={on
                     ? 'In this shot — click to leave them out'
                     : 'Not in this shot — click to put them in'}
-                  onclick={() => oncast(ch.id)}>{on ? '✓' : ''}</button
+                  onclick={() => oncast(ch.id)}
                 >
-                <span class="castname"
-                  >{ch.name || 'unnamed'}
-                  <span class="tl-meta" title="identity tag (source_id)">#{ch.source_id}</span
-                  ></span
-                >
-                <span class="caststate" class:warn={on && !!blocked}>
+                  {on ? '✓' : ''}
+                </button>
+                <span class="castname">
+                  {ch.name || 'unnamed'}
+                  <span class="tl-meta" title="identity tag (source_id)">#{ch.source_id}</span>
+                </span>
+                <span class={['caststate', { warn: on && !!blocked }]}>
                   {#if !on}
                     not in this shot
                   {:else if blocked}
@@ -282,8 +284,10 @@
             <button
               class="miniai"
               title="Put every character back in this shot (the default)"
-              onclick={onresetcast}>All characters</button
+              onclick={onresetcast}
             >
+              All characters
+            </button>
             {#if shareNote}
               <span class="hint">{shareNote}</span>
             {/if}
@@ -313,8 +317,10 @@
           <span>Scene summary</span><button
             class="miniai"
             onclick={onsummarise}
-            disabled={promptBusy || !clip.prompt.trim()}>Re-summarise</button
+            disabled={promptBusy || !clip.prompt.trim()}
           >
+            Re-summarise
+          </button>
         </div>
         <textarea
           class="inp gist-edit"
@@ -361,16 +367,16 @@
             </select>
             <audio controls class="shot-audio" src={assetSrc(clip.audio_b64, 'audio/*')}></audio>
           </div>
-          <small class="hint"
-            >Replaces the project track for this shot only. Trimmed at the shot boundary; short
-            clips are padded with silence.</small
-          >
+          <small class="hint">
+            Replaces the project track for this shot only. Trimmed at the shot boundary; short clips
+            are padded with silence.
+          </small>
         {:else}
           <input class="inp" type="file" accept="audio/*" onchange={onshotaudio} />
-          <small class="hint"
-            >Optional — give this shot its own voice-over or effect. The project track plays
-            underneath as a bed.</small
-          >
+          <small class="hint">
+            Optional — give this shot its own voice-over or effect. The project track plays
+            underneath as a bed.
+          </small>
         {/if}
       </div>
     {/if}
@@ -383,9 +389,9 @@
           onkeydown={(e) => e.key === 'Enter' && onrework()}
           placeholder="she looks scared, add rain, cut to a wider angle…"
         />
-        <button class="btn sm" onclick={onrework} disabled={promptBusy || !reworkShotText.trim()}
-          >{promptBusy ? '…' : 'Rework'}</button
-        >
+        <button class="btn sm" onclick={onrework} disabled={promptBusy || !reworkShotText.trim()}>
+          {promptBusy ? '…' : 'Rework'}
+        </button>
       </div>
     </div>
   </div>

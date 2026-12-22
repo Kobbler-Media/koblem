@@ -30,8 +30,8 @@
   } = $props();
 </script>
 
-<label class="field"
-  ><span>Brief</span>
+<label class="field">
+  <span>Brief</span>
   <textarea
     class="inp"
     rows="3"
@@ -39,24 +39,24 @@
     placeholder="a moody neon noir chase, ending on a rooftop as the rain breaks"></textarea>
 </label>
 <div class="rowgrid">
-  <label class="field"
-    ><span>Max {vocab.subUnitPlural ?? vocab.renderUnitPlural}</span><input
+  <label class="field">
+    <span>Max {vocab.subUnitPlural ?? vocab.renderUnitPlural}</span><input
       class="inp"
       type="number"
       min="1"
       max="64"
       bind:value={autoMaxShots}
-    /></label
-  >
+    />
+  </label>
   <!-- Shown on both engines. The planner cuts to word onsets, which is timeline metadata rather
        than anything the engine sees; how the track then REACHES the engine is
        `caps.soundtrackRoute`'s business, and on H3 it does reach it as per-generation slices. -->
   {#if projectSoundtrack}
-    <label class="field"
-      ><span>Song (optional)</span>
+    <label class="field">
+      <span>Song (optional)</span>
       {#if !audioFile}
-        <label class="drop" style="min-height:34px;padding:0;font-size:11px"
-          >Add song
+        <label class="drop" style="min-height:34px;padding:0;font-size:11px">
+          Add song
           <input
             type="file"
             accept="audio/*"
@@ -65,9 +65,9 @@
           />
         </label>
       {:else}
-        <button class="drop" style="min-height:34px;padding:0;font-size:11px" onclick={onopenaudio}
-          >♪ {audioFile.name}</button
-        >
+        <button class="drop" style="min-height:34px;padding:0;font-size:11px" onclick={onopenaudio}>
+          ♪ {audioFile.name}
+        </button>
       {/if}
     </label>
   {/if}

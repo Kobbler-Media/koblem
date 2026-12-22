@@ -1155,15 +1155,17 @@
         class="tp-play"
         onclick={togglePlay}
         title={playing ? 'Pause (space)' : 'Play the song against the cut (space)'}
-        aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button
+        aria-label={playing ? 'Pause' : 'Play'}
       >
+        {playing ? '❚❚' : '▶'}
+      </button>
       <button
-        class="tp-mark"
-        class:copied
+        class={['tp-mark', { copied }]}
         onclick={copyMark}
         title="Copy this moment as a prompt mark, on the {vocab.renderUnit}'s own clock"
-        >{copied ? 'copied' : playMark}</button
       >
+        {copied ? 'copied' : playMark}
+      </button>
       <audio
         bind:this={audioEl}
         src={audioSrc}
@@ -1179,12 +1181,13 @@
     {/if}
     {#if audioLane}
       <button
-        class="tp-grid"
-        class:on={gridOn}
+        class={['tp-grid', { on: gridOn }]}
         onclick={() => (gridOn = !gridOn)}
         title="Bar lines at a tempo you set. Cuts snap to the downbeats."
-        aria-pressed={gridOn}>♩</button
+        aria-pressed={gridOn}
       >
+        ♩
+      </button>
     {/if}
     {#if gridOn}
       <span class="grid-fields">
@@ -1197,18 +1200,18 @@
           bind:value={bpm}
           title="Beats per minute"
         />
-        <button onclick={alignGridToPlayhead} title="Put the nearest downbeat on the playhead"
-          >set “1”</button
-        >
+        <button onclick={alignGridToPlayhead} title="Put the nearest downbeat on the playhead">
+          set “1”
+        </button>
       </span>
     {/if}
     {#if loop}
-      <button class="tp-loop" onclick={() => (loop = null)} title={loopNote}
-        >⟲ {h3Timecode(loop.start)}–{h3Timecode(loop.end)} ✕</button
-      >
+      <button class="tp-loop" onclick={() => (loop = null)} title={loopNote}>
+        ⟲ {h3Timecode(loop.start)}–{h3Timecode(loop.end)} ✕
+      </button>
     {/if}
     {#if hoverAt}
-      <div class="hover-readout" class:past={hoverAt.past} class:onset={!!hoverLyric}>
+      <div class={['hover-readout', { past: hoverAt.past, onset: !!hoverLyric }]}>
         {#if hoverLyric}
           <!-- Named, because this is an EXACT onset rather than wherever the cursor happens to be
                — and the two look identical once they are just a timecode. -->
@@ -1339,8 +1342,7 @@
              Drawn where it really lands, in the danger colour, rather than clamped to the block and
              made to look like a cue that works. -->
         <div
-          class="mark-guide"
-          class:trimmed={markTrimmed}
+          class={['mark-guide', { trimmed: markTrimmed }]}
           style="left:{mark.seconds * pxPerSec}px"
         >
           <span class="mark-tag">{mark.label}{markTrimmed ? ' · trimmed' : ''}</span>
@@ -1357,33 +1359,38 @@
 
            No `title` on either: the whole playhead is `pointer-events:none`, so a tooltip here
            could never be opened. The transport's mark chip carries the full spelling and copies it. -->
-      <div class="playhead" class:live={playing} style="left:{playhead * pxPerSec}px">
-        <span class="playhead-time"
-          >{h3Timecode(playhead)}{#if playAt.shot !== null}<i class="ph-shot"
-              >{unitCap.slice(0, 1)}{playAt.shot} {h3Timecode(playAt.localSeconds)}</i
-            >{/if}</span
-        >
+      <div class={['playhead', { live: playing }]} style="left:{playhead * pxPerSec}px">
+        <span class="playhead-time">
+          {h3Timecode(playhead)}{#if playAt.shot !== null}<i class="ph-shot">
+              {unitCap.slice(0, 1)}{playAt.shot}
+              {h3Timecode(playAt.localSeconds)}
+            </i>{/if}
+        </span>
       </div>
 
       <!-- Video lane -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="lane clips-lane" style="height:{LANE_H}px" onpointerdown={startSeek}>
         {#each clips as c, i (c.id)}
-          {@const left = offsets[i] * pxPerSec}
-          {@const width = Math.max(24, widths[i] * pxPerSec)}
-          {@const status = shotStatus ? shotStatus(c) : null}
-          {@const pstatus = proxyStatus ? proxyStatus(c) : null}
-          {@const flag = findingSeverity ? findingSeverity(c.id) : null}
-          {@const dfail = draftFailed ? draftFailed(c.id) : false}
-          {@const meta = shotMeta.get(c.id)}
+          {const left = $derived(offsets[i] * pxPerSec)}
+          {const width = $derived(Math.max(24, widths[i] * pxPerSec))}
+          {const status = $derived(shotStatus ? shotStatus(c) : null)}
+          {const pstatus = $derived(proxyStatus ? proxyStatus(c) : null)}
+          {const flag = $derived(findingSeverity ? findingSeverity(c.id) : null)}
+          {const dfail = $derived(draftFailed ? draftFailed(c.id) : false)}
+          {const meta = $derived(shotMeta.get(c.id))}
           <div
-            class="clip"
-            class:selected={selectedSet.has(c.id)}
-            class:dragging={drag?.kind === 'reorder' && drag.id === c.id}
-            class:none={status === 'none'}
-            class:flagged={!!flag}
-            class:draft-failed={dfail}
-            class:over={meta?.over}
+            class={[
+              'clip',
+              {
+                selected: selectedSet.has(c.id),
+                dragging: drag?.kind === 'reorder' && drag.id === c.id,
+                none: status === 'none',
+                flagged: !!flag,
+                'draft-failed': dfail,
+                over: meta?.over
+              }
+            ]}
             style="left:{left}px; width:{width}px"
             onpointerdown={(e) => startReorder(e, c, i)}
             onclick={(e) => selectClip(e, c)}
@@ -1437,8 +1444,7 @@
                    definition and there is nothing left to say about WHERE it is. What is still worth
                    a glyph is what crosses it, which is the continuation the composer sets. -->
               <span
-                class="clip-cut"
-                class:cut={meta.join === 'none'}
+                class={['clip-cut', { cut: meta.join === 'none' }]}
                 title={meta.join === 'none'
                   ? 'Hard cut — nothing is carried across the seam from the previous shot'
                   : `Continues the previous ${vocab.renderUnit}, joined by ${meta.join}.` +
@@ -1447,16 +1453,19 @@
                         `${vocab.renderUnit}'s last ${H3_TRIM_JOIN} frames, re-rendered as its own ` +
                         `head and then trimmed. Its prompt's 00:00.000 is that much before this ` +
                         `block starts.`
-                      : '')}>{meta.join === 'none' ? '⟂' : '→'}</span
+                      : '')}
               >
+                {meta.join === 'none' ? '⟂' : '→'}
+              </span>
             {:else if c.mode === 't2v' && i >= 1}
               <span
-                class="clip-cut"
-                class:cut={c.new_scene === true}
+                class={['clip-cut', { cut: c.new_scene === true }]}
                 title={c.new_scene === true
                   ? 'New scene — a hard cut, rendered fresh from the prompt'
-                  : 'Continues the previous shot'}>{c.new_scene === true ? '⟂' : '→'}</span
+                  : 'Continues the previous shot'}
               >
+                {c.new_scene === true ? '⟂' : '→'}
+              </span>
             {/if}
             {#if status}<span class="rs {status}" title="Final render: {status}"></span>{/if}
             {#if pstatus && pstatus !== 'none'}<span
@@ -1469,15 +1478,18 @@
                 title={c.audio_kind === 'bgm'
                   ? 'This shot has its own audio (sound only — no lip-sync)'
                   : 'This shot has its own audio (voice — drives lip-sync)'}
-                >{c.audio_kind === 'bgm' ? '♪' : '🗣'}</span
               >
+                {c.audio_kind === 'bgm' ? '♪' : '🗣'}
+              </span>
             {/if}
             <!-- Prompt Relay beats: draggable ticks on the clip body, so the timing of the beats
                  INSIDE a shot is edited where the shot itself is. -->
             {#each c.beats ?? [] as beat, bi (bi)}
               <button
-                class="beat-tick"
-                class:dragging={drag?.kind === 'beat' && drag.clipId === c.id && drag.index === bi}
+                class={[
+                  'beat-tick',
+                  { dragging: drag?.kind === 'beat' && drag.clipId === c.id && drag.index === bi }
+                ]}
                 style="left:{(Math.min(beat.seconds, c.seconds) /
                   Math.max(MIN_CLIP_SECONDS, widths[i])) *
                   100}%"
@@ -1486,9 +1498,9 @@
               ></button>
             {/each}
             {#if (c.beats ?? []).length}
-              <span class="clip-relay" title="Prompt relay: timed beats in this shot"
-                >⟡{(c.beats ?? []).length}</span
-              >
+              <span class="clip-relay" title="Prompt relay: timed beats in this shot">
+                ⟡{(c.beats ?? []).length}
+              </span>
             {/if}
             <!-- The `[Shot N]` marks in this shot's own block. Read-only, and that is the point: a
                  beat is a sentence with a time in it, so it is written where the sentence is and the
@@ -1500,9 +1512,7 @@
                    mode, not the fix. It sits on the block's head in the danger colour instead, and
                    its title says the frames it lands on are thrown away. -->
               <span
-                class="beat-mark"
-                class:cut={b.cut}
-                class:trimmed={b.trimmed}
+                class={['beat-mark', { cut: b.cut, trimmed: b.trimmed }]}
                 style="left:{(Math.min(Math.max(b.at, 0), widths[i]) /
                   Math.max(MIN_CLIP_SECONDS, widths[i])) *
                   100}%"
@@ -1512,8 +1522,10 @@
             {#if flag}<span class="flag">!</span>{/if}
             {#if dfail}<span
                 class="dfail"
-                title="Auto-draft failed on this {vocab.renderUnit} — it has no prompt">✕</span
-              >{/if}
+                title="Auto-draft failed on this {vocab.renderUnit} — it has no prompt"
+              >
+                ✕
+              </span>{/if}
             <!-- 🔴 The badge shows what the BLOCK is, which is the delivered length — it used to
                  show the rendered one, and with a 22-frame run-up that is a number 0.917 s longer
                  than the thing it is printed on. The full breakdown is in the title, because all
@@ -1527,8 +1539,10 @@
                     ? ` · of which the first ${runUps[i].toFixed(2)}s is the run-up it re-renders ` +
                       `from the previous ${vocab.renderUnit} and delivery drops` +
                       ` · plays ${widths[i].toFixed(2)}s in the cut`
-                    : ` · plays ${widths[i].toFixed(2)}s in the cut`)}>{widths[i].toFixed(2)}s</span
+                    : ` · plays ${widths[i].toFixed(2)}s in the cut`)}
               >
+                {widths[i].toFixed(2)}s
+              </span>
             {/if}
             {#if canPlay}
               <!-- 🔴 The loop covers the RENDER window, run-up included — not the block.
@@ -1538,8 +1552,7 @@
                    that plays what the model is actually shown. Identical to the block wherever the
                    run-up is 0 (the opening shot, a loose seam, all of LTX). -->
               <button
-                class="clip-loop"
-                class:on={loopsSpan(renderStarts[i], offsets[i] + widths[i])}
+                class={['clip-loop', { on: loopsSpan(renderStarts[i], offsets[i] + widths[i]) }]}
                 title={runUps[i] > 0
                   ? `Loop everything this ${vocab.renderUnit} renders — including the ` +
                     `${runUps[i].toFixed(2)}s run-up before its block, which is where its own ` +
@@ -1549,8 +1562,10 @@
                 onclick={(e) => {
                   e.stopPropagation();
                   loopSpan(renderStarts[i], offsets[i] + widths[i]);
-                }}>⟲</button
+                }}
               >
+                ⟲
+              </button>
             {/if}
             {#if meta && onopengeneration}
               <button
@@ -1560,11 +1575,14 @@
                 onclick={(e) => {
                   e.stopPropagation();
                   onopengeneration(meta.gi);
-                }}>✎</button
+                }}
               >
+                ✎
+              </button>
             {/if}
-            <span class="lbl" title={meta?.gist || c.prompt || ''}>{meta?.gist || shotGist(c)}</span
-            >
+            <span class="lbl" title={meta?.gist || c.prompt || ''}>
+              {meta?.gist || shotGist(c)}
+            </span>
             <div
               class="trim-handle"
               onpointerdown={(e) => startTrim(e, c)}
@@ -1597,10 +1615,12 @@
             <!-- Placed 1:1 from the block's start, not as a fraction of its drawn width: a pin is
                  a FRAME INDEX into the shot, and the shot's frames run second-for-second from its
                  head. Only the round-up at the tail is extra. -->
-            {@const abs = (offsets[i] + Math.min(kf.seconds, c.seconds)) * pxPerSec}
+            {const abs = $derived((offsets[i] + Math.min(kf.seconds, c.seconds)) * pxPerSec)}
             <div
-              class="pin"
-              class:selected={selectedPin?.clipId === c.id && selectedPin?.index === ki}
+              class={[
+                'pin',
+                { selected: selectedPin?.clipId === c.id && selectedPin?.index === ki }
+              ]}
               style="left:{abs}px"
               onpointerdown={(e) => startPinDrag(e, c.id, ki)}
               title={kf.label || `pin @ ${kf.seconds.toFixed(2)}s`}
@@ -1631,13 +1651,12 @@
                mark that lands where it points. -->
           <div class="lyrics">
             {#each phrases as p (p.start)}
-              {@const w = Math.max(6, (p.end - p.start) * pxPerSec)}
-              {@const label = fitPhraseLabel(p.text, w)}
-              {@const endShot = shotClockAt(songPlan, generations, p.end).shot}
-              {@const startShot = shotClockAt(songPlan, generations, p.start).shot}
+              {const w = $derived(Math.max(6, (p.end - p.start) * pxPerSec))}
+              {const label = $derived(fitPhraseLabel(p.text, w))}
+              {const endShot = $derived(shotClockAt(songPlan, generations, p.end).shot)}
+              {const startShot = $derived(shotClockAt(songPlan, generations, p.start).shot)}
               <button
-                class="phrase"
-                class:hovered={hoverLyric !== null && p.words.includes(hoverLyric)}
+                class={['phrase', { hovered: hoverLyric !== null && p.words.includes(hoverLyric) }]}
                 style="left:{p.start * pxPerSec}px; width:{w}px"
                 title={`“${p.text}” opens at ${markNote(p.start)}, and runs to song ` +
                   `${h3Timecode(p.end)}` +
@@ -1666,9 +1685,10 @@
                  trimmed head and be discarded. That is the case that bit for real, so it is drawn. -->
             {#each lyrics as w, i (i)}
               <button
-                class="lyric tick"
-                class:hovered={hoverLyric === w}
-                class:seam={runUpAt(songPlan, w.start) !== null}
+                class={[
+                  'lyric tick',
+                  { hovered: hoverLyric === w, seam: runUpAt(songPlan, w.start) !== null }
+                ]}
                 style="left:{w.start * pxPerSec}px"
                 title={`“${w.text}” — ${markNote(w.start)}. Click to put the playhead exactly on ` +
                   `it and copy that mark.`}

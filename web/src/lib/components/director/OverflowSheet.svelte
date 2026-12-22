@@ -33,8 +33,10 @@
   aria-expanded={open}
   aria-label={label}
   {title}
-  onclick={() => (open = !open)}>⋯</button
+  onclick={() => (open = !open)}
 >
+  ⋯
+</button>
 
 {#if open}
   <div class="overlay" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>

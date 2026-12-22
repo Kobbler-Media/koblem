@@ -140,9 +140,9 @@
     SPAR3D + RigAnything · a self-contained textured, rigged GLB for Paperworld or another glTF
     runtime ·
     {#if props}
-      {#if props.healthy}<span class="ok">engine up</span>{:else}<span class="down"
-          >engine offline</span
-        >{/if}
+      {#if props.healthy}<span class="ok">engine up</span>{:else}<span class="down">
+          engine offline
+        </span>{/if}
     {/if}
   </p>
 
@@ -182,25 +182,25 @@
     <section class="card">
       <h3>Texture</h3>
       <div class="knobs">
-        <label class="wide"
-          >Mode
+        <label class="wide">
+          Mode
           <select bind:value={textureMode}>
-            <option value="project_front"
-              >Project source onto front — recommended for characters</option
-            >
+            <option value="project_front">
+              Project source onto front — recommended for characters
+            </option>
             <option value="generated">Generated material only</option>
-            <option value="two_sided_mirror"
-              >Two-sided mirror — explicitly symmetric props only</option
-            >
-          </select></label
-        >
-        <label
-          >Source detail
+            <option value="two_sided_mirror">
+              Two-sided mirror — explicitly symmetric props only
+            </option>
+          </select>
+        </label>
+        <label>
+          Source detail
           <select bind:value={sourceTextureResolution}>
             <option value={1024}>1024 px (recommended)</option>
             <option value={512}>512 px</option>
-          </select></label
-        >
+          </select>
+        </label>
         {#if useSeed}
           <label>Seed <input type="number" min="0" step="1" bind:value={seed} /></label>
         {/if}
@@ -272,13 +272,13 @@
       <div class="downloads">
         <a class="btn-primary" href={resultUrl} download="asset.glb">Download GLB</a>
         {#each lodUrls as lodUrl, index (lodUrl)}
-          <a class="btn-sec" href={lodUrl} download={`asset.lod${index + 1}.glb`}
-            >Download LOD{index + 1} GLB</a
-          >
+          <a class="btn-sec" href={lodUrl} download={`asset.lod${index + 1}.glb`}>
+            Download LOD{index + 1} GLB
+          </a>
         {/each}
-        <a class="btn-sec" href={bundleUrl} download="image-to-rig-asset.zip"
-          >Download Paperworld asset bundle (ZIP)</a
-        >
+        <a class="btn-sec" href={bundleUrl} download="image-to-rig-asset.zip">
+          Download Paperworld asset bundle (ZIP)
+        </a>
       </div>
       <p class="hint">
         The GLB includes mesh, texture, skin weights and skeleton; runtime does not need the source
@@ -291,9 +291,9 @@
         stay unrepaired: they are separate meshes and nothing here verifies that an edit would land
         the same way on them.
         {#if repairsSaved}
-          <strong
-            >{repairsSaved} repaired {repairsSaved === 1 ? 'copy' : 'copies'} downloaded this session.</strong
-          >
+          <strong>
+            {repairsSaved} repaired {repairsSaved === 1 ? 'copy' : 'copies'} downloaded this session.
+          </strong>
         {/if}
       </p>
     </section>

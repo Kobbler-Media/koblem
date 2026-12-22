@@ -355,10 +355,10 @@
           {/each}
         </select>
       </label>
-      <span class="pf-count"
-        >{shown.length} of {docs.length}
-        {unitWord(docs.length)}</span
-      >
+      <span class="pf-count">
+        {shown.length} of {docs.length}
+        {unitWord(docs.length)}
+      </span>
     </div>
 
     <div class="pf-row">
@@ -386,51 +386,57 @@
         />
       </label>
       <button
-        class="btn sm ghost pf-tog"
-        class:on={caseSensitive}
+        class={['btn sm ghost pf-tog', { on: caseSensitive }]}
         title="Match case — applies to the filter as well"
         aria-pressed={caseSensitive}
         onclick={() => {
           caseSensitive = !caseSensitive;
           active = null;
-        }}>Aa</button
+        }}
       >
+        Aa
+      </button>
       <button
-        class="btn sm ghost pf-tog"
-        class:on={wholeWord}
+        class={['btn sm ghost pf-tog', { on: wholeWord }]}
         title="Whole words only — “Mia” stops matching inside “Miami”. A needle that starts or ends in punctuation (‹Subject 1›, [Shot 2]) is unaffected."
         aria-pressed={wholeWord}
         onclick={() => {
           wholeWord = !wholeWord;
           active = null;
-        }}>|ab|</button
+        }}
       >
+        |ab|
+      </button>
     </div>
 
     <div class="pf-row pf-actions">
-      <span class="pf-count"
-        >{#if !query}<i>nothing to find yet</i>{:else if matches.length === 0}<i
-            >no hits{section ? ` in ${sectionLabel(section)}` : ''}{filter
+      <span class="pf-count">
+        {#if !query}<i>nothing to find yet</i>{:else if matches.length === 0}<i>
+            no hits{section ? ` in ${sectionLabel(section)}` : ''}{filter
               ? ` in the ${vocab.renderUnitPlural} shown`
-              : ''}</i
-          >{:else}<b>{matches.length}</b>
+              : ''}
+          </i>{:else}<b>{matches.length}</b>
           {matches.length === 1 ? 'hit' : 'hits'} in {hitDocs}
           {unitWord(hitDocs)}{#if section}
             · <b>{sectionLabel(section)}</b> only{/if}{#if at >= 0}
-            · on <b>{at + 1}</b>{/if}{/if}</span
-      >
+            · on <b>{at + 1}</b>{/if}{/if}
+      </span>
       <button
         class="btn sm ghost"
         disabled={matches.length === 0}
         title="Previous hit — Shift+Enter in the Find box, or Shift+F3 anywhere"
-        onclick={() => step(-1)}>‹</button
+        onclick={() => step(-1)}
       >
+        ‹
+      </button>
       <button
         class="btn sm ghost"
         disabled={matches.length === 0}
         title="Next hit — Enter in the Find box, F3 or ⌘G anywhere"
-        onclick={() => step(1)}>›</button
+        onclick={() => step(1)}
       >
+        ›
+      </button>
       <button class="btn sm" disabled={matches.length === 0} onclick={replaceOne}>Replace</button>
       <!-- 🔴 The button says its own scope. `shown` is the filter's output, and a bare "Replace
            all" beside a filter box would be a claim about the whole project that is false the
@@ -442,10 +448,11 @@
           ? `in the ${shown.length} ${unitWord(shown.length)} the filter leaves on screen`
           : 'in every shot in the project'}"
         onclick={replaceAll}
-        >Replace all{#if section}
-          in {sectionLabel(section)}{/if}{#if filter}
-          · {shown.length} shown{/if}</button
       >
+        Replace all{#if section}
+          in {sectionLabel(section)}{/if}{#if filter}
+          · {shown.length} shown{/if}
+      </button>
       {#if note}<span class="pf-note">{note}</span>{/if}
     </div>
 
@@ -453,21 +460,21 @@
       <div class="pf-warn" role="alert">
         {#if overCap.length}
           <p>
-            <b
-              >{overCap.length}
+            <b>
+              {overCap.length}
               {overCap.length === 1 ? 'block is' : 'blocks are'} over the {H3_PROMPT_MAX_CHARS.toLocaleString()}-character
-              serving limit</b
-            >
+              serving limit
+            </b>
             — {overCap.map((d) => d.no).join(', ')}. The render is refused rather than trimmed, so
             these have to come down before the cut will go.
           </p>
         {/if}
         {#if notBlocks.length}
           <p>
-            <b
-              >{notBlocks.length}
-              {notBlocks.length === 1 ? 'block no' : 'blocks no'} longer reads as an H3 block</b
-            >
+            <b>
+              {notBlocks.length}
+              {notBlocks.length === 1 ? 'block no' : 'blocks no'} longer reads as an H3 block
+            </b>
             — {notBlocks.map((d) => d.no).join(', ')}. Neither <code>detailed_description</code> nor
             <code>integrated_multimodal_description</code> is present, so what is there is sent as prose
             and the checkpoint is chosen without it.
@@ -494,11 +501,9 @@
          to show its prompt would be the composer again. Filtering unmounts what it hides, which is
          what keeps a long project's cost proportional to what is being worked on. -->
     {#each shown as d (d.id)}
-      {@const hits = hitsByDoc.get(d.id) ?? 0}
+      {const hits = $derived(hitsByDoc.get(d.id) ?? 0)}
       <section
-        class="pf-card"
-        class:hit={hits > 0}
-        class:on={active?.docId === d.id}
+        class={['pf-card', { hit: hits > 0, on: active?.docId === d.id }]}
         bind:this={cardEls[d.id]}
       >
         <header>
@@ -511,13 +516,15 @@
               title="This block has no {sectionLabel(
                 section
               )} section, so the scope in force matches nothing in it — Replace all will not touch it."
-              >no {sectionLabel(section)}</span
-            >{/if}
+            >
+              no {sectionLabel(section)}
+            </span>{/if}
           {#if d.text.trim().length > 0 && !looksLikeH3Block(d.text)}<span
               class="pf-chip bad"
               title="No detailed_description and no integrated_multimodal_description — the two headers that decide the schema. This is sent as prose."
-              >not a block</span
-            >{/if}
+            >
+              not a block
+            </span>{/if}
           <span class="pf-grow"></span>
           <!-- The ratio only appears once it MATTERS. `12,004 ch` beside thirteen numbers that are
                fine is a column to scan; `12,004 / 7,000` on the one that is not is a sentence. -->
@@ -525,16 +532,19 @@
             <span
               class="pf-chars over"
               title="Past MiniMax's serving limit — the render is refused, not trimmed"
-              >{d.text.length.toLocaleString()} / {H3_PROMPT_MAX_CHARS.toLocaleString()}</span
             >
+              {d.text.length.toLocaleString()} / {H3_PROMPT_MAX_CHARS.toLocaleString()}
+            </span>
           {:else}
             <span class="pf-chars">{d.text.length.toLocaleString()} ch</span>
           {/if}
           <button
             class="btn sm ghost"
             title="Open this {vocab.renderUnit} in the composer"
-            onclick={() => ongoto(d.id)}>Open ↗</button
+            onclick={() => ongoto(d.id)}
           >
+            Open ↗
+          </button>
         </header>
         <!-- 🔴 `grow` on the phone: one scroller for the whole list instead of fourteen that each
              swallow a touch drag. See the prop's own note. -->

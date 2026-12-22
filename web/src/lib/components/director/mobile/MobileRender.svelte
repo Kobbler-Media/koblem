@@ -129,17 +129,17 @@
   {:else}
     <span class="ctl" aria-hidden="true">▶</span>
   {/if}
-  <span class="tag"
-    >{cutSource ? (cutSource.proxy ? 'Preview cut' : 'Cut') : 'No cut yet'} · {unitCount}
-    {unitCount === 1 ? vocab.renderUnit : vocab.renderUnitPlural}</span
-  >
+  <span class="tag">
+    {cutSource ? (cutSource.proxy ? 'Preview cut' : 'Cut') : 'No cut yet'} · {unitCount}
+    {unitCount === 1 ? vocab.renderUnit : vocab.renderUnitPlural}
+  </span>
 </div>
 
 <div class="tierseg" role="group" aria-label="Render quality">
   {#each TIERS as t (t.value)}
-    <button type="button" aria-pressed={tierPref === t.value} onclick={() => ontier(t.value)}
-      >{t.label}</button
-    >
+    <button type="button" aria-pressed={tierPref === t.value} onclick={() => ontier(t.value)}>
+      {t.label}
+    </button>
   {/each}
 </div>
 <p class="hint" style="margin:-4px 0 10px">{tierNote} Rendering and playing at <b>{tier}</b>.</p>
@@ -153,10 +153,10 @@
 {#if renderElsewhere}
   <div class="alert">
     <span class="gl">◈</span>
-    <span class="ab"
-      >A render started {renderOwnerName ? `on ${renderOwnerName}` : 'in another project'} is on the engine.
-      Starting one here queues behind it — the progress below stays that project's.</span
-    >
+    <span class="ab">
+      A render started {renderOwnerName ? `on ${renderOwnerName}` : 'in another project'} is on the engine.
+      Starting one here queues behind it — the progress below stays that project's.
+    </span>
   </div>
 {/if}
 
@@ -180,9 +180,9 @@
   </p>
 </div>
 
-<button class="btn primary full" type="button" onclick={onrender} disabled={nothingToRender}
-  >{buttonLabel}</button
->
+<button class="btn primary full" type="button" onclick={onrender} disabled={nothingToRender}>
+  {buttonLabel}
+</button>
 <p class="qline">
   <QueueChip kind={queueKind} bind:options={queueOptions} response={queueAccepted} />
 </p>
@@ -192,25 +192,23 @@
     <span class="pfill" style="width:{Math.round(progressPct)}%"></span>
   </div>
   <div class="telrow">
-    <span
-      >{telemetry?.generationLabel ??
-        telemetry?.phaseLabel ??
-        `${vocab.renderUnit} in flight`}</span
-    >
-    <span
-      >{telemetry?.stepLabel ?? `${elapsed.toFixed(0)}s`}{remaining > 0
+    <span>
+      {telemetry?.generationLabel ?? telemetry?.phaseLabel ?? `${vocab.renderUnit} in flight`}
+    </span>
+    <span>
+      {telemetry?.stepLabel ?? `${elapsed.toFixed(0)}s`}{remaining > 0
         ? ` · ~${formatDuration(remaining)} left`
-        : ''}</span
-    >
+        : ''}
+    </span>
   </div>
   {#if telemetry?.swapping}
     <p class="hint" style="margin-top:5px">
       {telemetry.phaseNote ?? 'Loading the other checkpoint — this is not a stall.'}
     </p>
   {/if}
-  <button class="btn danger full sm" type="button" onclick={oncancel} style="margin-top:8px"
-    >Cancel render</button
-  >
+  <button class="btn danger full sm" type="button" onclick={oncancel} style="margin-top:8px">
+    Cancel render
+  </button>
 {/if}
 
 <p class="eye" style="margin-top:14px">
@@ -224,12 +222,11 @@
 {:else}
   <div class="strip">
     {#each Array.from({ length: Math.max(expectedUnits, partials.length) }, (_, i) => i) as i (i)}
-      {@const p = partials.find((x) => x.index === i)}
-      {@const secs = partialSeconds(i)}
+      {const p = $derived(partials.find((x) => x.index === i))}
+      {const secs = $derived(partialSeconds(i))}
       <div class="tile">
         <button
-          class="tv"
-          class:pending={!p}
+          class={['tv', { pending: !p }]}
           type="button"
           onclick={() => onopenshot(i)}
           aria-label="Open {vocab.renderUnit} {partialLabel(i)}"
@@ -265,13 +262,13 @@
 <div class="mlist">
   <button class="mrow" type="button" onclick={onopenhistory}>
     <span class="gl" aria-hidden="true">▤</span>
-    <span class="tx"
-      ><b>Render history</b><span
-        >{historyCount === 0
+    <span class="tx">
+      <b>Render history</b><span>
+        {historyCount === 0
           ? 'No renders yet'
-          : `${historyCount} render${historyCount === 1 ? '' : 's'} for this project, newest first`}</span
-      ></span
-    >
+          : `${historyCount} render${historyCount === 1 ? '' : 's'} for this project, newest first`}
+      </span>
+    </span>
     <span class="ch" aria-hidden="true">›</span>
   </button>
 </div>

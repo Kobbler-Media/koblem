@@ -36,11 +36,12 @@
   <div class="opts" role="group" aria-label="Render and playback quality">
     {#each OPTIONS as o (o.value)}
       <button
-        class="opt"
-        class:on={pref === o.value}
+        class={['opt', { on: pref === o.value }]}
         aria-pressed={pref === o.value}
-        onclick={() => onchange(o.value)}>{o.label}</button
+        onclick={() => onchange(o.value)}
       >
+        {o.label}
+      </button>
     {/each}
   </div>
   <span class="now">{tier}</span>

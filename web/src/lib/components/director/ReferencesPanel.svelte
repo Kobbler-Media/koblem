@@ -160,8 +160,8 @@
 </p>
 
 {#each references as r, i (r.id)}
-  {@const role = r.role ?? defaultRoleFor(r.kind)}
-  {@const opts = H3_ROLES.filter((o) => o.kinds.includes(r.kind))}
+  {const role = $derived(r.role ?? defaultRoleFor(r.kind))}
+  {const opts = $derived(H3_ROLES.filter((o) => o.kinds.includes(r.kind)))}
   <div class="refrow">
     <!-- ── The tile CARRIES ITS ORDINAL ────────────────────────────────────────────────────────
          🔴 The ordinal is the only string the model resolves, and "which one is `<Picture 1>`" has
@@ -180,8 +180,9 @@
         <span
           class="reford"
           title="How the prompt refers to this reference. Derived from its POSITION in this list — move it and this changes. A clip whose soundtrack is turned into an Audio reference takes that number BEFORE its Video one, which is why these are not simply 1, 2, 3 per kind."
-          >{ordinals[i].label}</span
         >
+          {ordinals[i].label}
+        </span>
       {/if}
       {#if r.kind === 'image'}
         {#if r.image}
@@ -206,8 +207,8 @@
             />
           </label>
         {:else}
-          <label class="refimg empty"
-            ><span class="plus">＋</span> Picture
+          <label class="refimg empty">
+            <span class="plus">＋</span> Picture
             <input
               type="file"
               accept="image/*"
@@ -220,8 +221,8 @@
         <!-- The clip goes up WHOLE. The engine opens the container and does its own 2 fps sampling,
              so there is nothing for the browser to decode — an earlier attempt to send one entry per
              frame was both a needless main-thread decode and a shape the shim rejects outright. -->
-        <label class="refimg empty"
-          ><span class="plus">{r.video ? '🎞' : '＋'}</span>
+        <label class="refimg empty">
+          <span class="plus">{r.video ? '🎞' : '＋'}</span>
           {r.video ? 'Clip set' : 'Clip'}
           <input
             type="file"
@@ -239,8 +240,8 @@
           Project song
         </div>
       {:else}
-        <label class="refimg empty"
-          ><span class="plus">{r.audio ? '♪' : '＋'}</span>
+        <label class="refimg empty">
+          <span class="plus">{r.audio ? '♪' : '＋'}</span>
           {r.audio ? 'Audio set' : 'Audio'}
           <input
             type="file"
@@ -256,9 +257,10 @@
         <span
           class="tl-meta"
           title="How the prompt refers to this reference. Derived from its position in the list — move it and this changes. A clip whose soundtrack is turned into an Audio reference takes that number BEFORE its Video one, which is why these are not simply 1, 2, 3 per kind."
-          >{#if ordinals[i]?.audioLabel}{ordinals[i].audioLabel} +
-          {/if}{ordinals[i]?.label ?? ''}</span
         >
+          {#if ordinals[i]?.audioLabel}{ordinals[i].audioLabel} +
+          {/if}{ordinals[i]?.label ?? ''}
+        </span>
         <input
           bind:value={r.label}
           oninput={onchange}
@@ -268,14 +270,18 @@
           class="miniai"
           disabled={i === 0}
           title="Move earlier — renumbers this reference and the one above it"
-          onclick={() => onmove(r.id, -1)}>↑</button
+          onclick={() => onmove(r.id, -1)}
         >
+          ↑
+        </button>
         <button
           class="miniai"
           disabled={i === references.length - 1}
           title="Move later — renumbers this reference and the one below it"
-          onclick={() => onmove(r.id, 1)}>↓</button
+          onclick={() => onmove(r.id, 1)}
         >
+          ↓
+        </button>
         <!-- 🔴 The project soundtrack is AUTO-MANAGED and cannot be deleted here. It exists because
              a song is attached and it disappears when the song is removed, so a Delete on this row
              would be undone by the next re-derive — a button that visibly does nothing. Take a shot
@@ -286,9 +292,9 @@
              cannot see is one it cannot address — and an unaddressed audio reference conditions far
              more weakly, silently. -->
         {#if r.id === H3_SOUNDTRACK_REF_ID}
-          <span class="tl-meta" title="Auto-managed: remove the project song to remove this"
-            >from the project song</span
-          >
+          <span class="tl-meta" title="Auto-managed: remove the project song to remove this">
+            from the project song
+          </span>
         {:else}
           <button class="miniai" onclick={() => onremove(r.id)}>Delete</button>
         {/if}
@@ -420,8 +426,10 @@
             onclick={() => {
               r.segments = undefined;
               onchange();
-            }}>Drop it</button
+            }}
           >
+            Drop it
+          </button>
         </p>
       {/if}
     </div>
@@ -438,8 +446,10 @@
       : atCap.image
         ? `H3 takes at most ${maxImages} pictures per render${keyframePictures ? `, and ${keyframePictures} of them ${keyframePictures === 1 ? 'is a frame a cut opens on' : 'are frames cuts open on'}` : ''}`
         : ''}
-    onclick={() => onadd('image')}>＋ Picture</button
+    onclick={() => onadd('image')}
   >
+    ＋ Picture
+  </button>
   <button
     class="btn sm"
     style="flex:1;justify-content:center"
@@ -449,8 +459,10 @@
       : atCap.video
         ? `H3 takes at most ${maxVideos} clips`
         : ''}
-    onclick={() => onadd('video')}>＋ Clip</button
+    onclick={() => onadd('video')}
   >
+    ＋ Clip
+  </button>
   <button
     class="btn sm"
     style="flex:1;justify-content:center"
@@ -460,8 +472,10 @@
       : atCap.audio
         ? `H3 takes at most ${maxAudios} audio references`
         : ''}
-    onclick={() => onadd('audio')}>＋ Audio</button
+    onclick={() => onadd('audio')}
   >
+    ＋ Audio
+  </button>
 </div>
 <p class="hint" style="margin-top:8px">
   Up to {maxImages} pictures, {maxVideos} clips, {maxAudios} audio references and {maxTotal} total
@@ -483,8 +497,9 @@
   </p>
 {/if}
 <p class="hint" style="margin-top:8px">
-  <b>Which {vocab.renderUnitPlural} each of these reaches is set on the {vocab.renderUnit} itself</b
-  >
+  <b>
+    Which {vocab.renderUnitPlural} each of these reaches is set on the {vocab.renderUnit} itself
+  </b>
   — open a {vocab.renderUnit}'s <b>{capitalise(vocab.renderUnit)}</b>
   tab. That is the granularity the model has: it builds one reference presentation per render, and a render
   is a whole {vocab.renderUnit}. Nothing here narrows scope.

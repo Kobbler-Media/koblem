@@ -202,8 +202,10 @@
       class="sb-play"
       type="button"
       onclick={toggleSong}
-      aria-label={playing ? 'Pause the song' : 'Play the song'}>{playing ? '❚❚' : '▶'}</button
+      aria-label={playing ? 'Pause the song' : 'Play the song'}
     >
+      {playing ? '❚❚' : '▶'}
+    </button>
     <div class="track">
       <button
         class="seek"
@@ -253,18 +255,17 @@
 {/if}
 
 {#each clips as c, i (c.id)}
-  {@const meta = shotMeta.get(c.id)}
-  {@const fin = shotStatus(c)}
-  {@const prox = proxyStatus(c)}
-  {@const src = shotSource(c)}
-  {@const still = poster(c)}
-  {@const dfail = draftFailed ? draftFailed(c.id) : false}
-  {@const flag = findingSeverity ? findingSeverity(c.id) : null}
-  {@const written = meta ? meta.written : !!c.prompt.trim()}
+  {const meta = $derived(shotMeta.get(c.id))}
+  {const fin = $derived(shotStatus(c))}
+  {const prox = $derived(proxyStatus(c))}
+  {const src = $derived(shotSource(c))}
+  {const still = $derived(poster(c))}
+  {const dfail = $derived(draftFailed ? draftFailed(c.id) : false)}
+  {const flag = $derived(findingSeverity ? findingSeverity(c.id) : null)}
+  {const written = $derived(meta ? meta.written : !!c.prompt.trim())}
   <div class="shot" data-sel={selectedSet.has(c.id) ? 1 : 0} data-bad={dfail ? 1 : 0}>
     <button
-      class="thumb"
-      class:empty={!still && !src}
+      class={['thumb', { empty: !still && !src }]}
       type="button"
       onclick={() => tapPoster(c)}
       aria-label={src
@@ -274,7 +275,7 @@
         : `Open ${vocab.renderUnit} ${i + 1}`}
     >
       {#if playingShot === c.id && src}
-        <!-- svelte-ignore a11y_media_has_caption -->
+        <!-- svelte-ignore a11y_media_has_caption, a11y_autoplay -->
         <video {src} autoplay playsinline onended={() => (playingShot = null)}></video>
       {:else if still}
         <img src={still} alt="" />
@@ -284,9 +285,9 @@
       <!-- `caps.beats` is the `clip.beats` ARRAY, not "this engine has beats". Off it the compiler
            drops the array, so a dot per entry would count something the render never sees. -->
       {#if caps.beats && (c.beats ?? []).length}
-        <span class="bt"
-          >{#each c.beats ?? [] as _beat, bi (bi)}<span></span>{/each}</span
-        >
+        <span class="bt">
+          {#each c.beats ?? [] as _beat, bi (bi)}<span></span>{/each}
+        </span>
       {/if}
       <span class="idx">{i + 1}</span>
       <span class="dur">{(meta?.rendered ?? c.seconds).toFixed(1)}s</span>
@@ -301,18 +302,19 @@
         {/if}
         {#if tier === 'proxy'}
           <span class="pill {prox}"><i></i>preview · {shotStateLabel(prox)}</span>
-          {#if fin !== 'none'}<span class="pill {fin}"><i></i>final · {shotStateLabel(fin)}</span
-            >{/if}
+          {#if fin !== 'none'}<span class="pill {fin}">
+              <i></i>final · {shotStateLabel(fin)}
+            </span>{/if}
         {:else}
           <span class="pill {fin}"><i></i>{shotStateLabel(fin)}</span>
-          {#if prox !== 'none'}<span class="pill {prox}"
-              ><i></i>preview · {shotStateLabel(prox)}</span
-            >{/if}
+          {#if prox !== 'none'}<span class="pill {prox}">
+              <i></i>preview · {shotStateLabel(prox)}
+            </span>{/if}
         {/if}
         {#if meta?.first && i > 0 && meta.hardCut}<span class="pill cut"><i></i>hard cut</span>{/if}
         {#if flag}<span class="pill stale"><i></i>review finding</span>{/if}
       </span>
-      <span class="line" class:blank={!written}>
+      <span class={['line', { blank: !written }]}>
         {written ? meta?.gist || shotGist(c) : 'No prompt yet — tap to write one'}
       </span>
     </button>
@@ -322,14 +324,18 @@
         type="button"
         aria-label="Move {vocab.renderUnit} {i + 1} earlier"
         disabled={i === 0}
-        onclick={() => move(i, -1)}>↑</button
+        onclick={() => move(i, -1)}
       >
+        ↑
+      </button>
       <button
         type="button"
         aria-label="Move {vocab.renderUnit} {i + 1} later"
         disabled={i === clips.length - 1}
-        onclick={() => move(i, 1)}>↓</button
+        onclick={() => move(i, 1)}
       >
+        ↓
+      </button>
     </span>
   </div>
 {/each}
@@ -345,25 +351,34 @@
     type="button"
     aria-expanded={actionsOpen}
     aria-label="More {vocab.renderUnit} actions"
-    onclick={() => (actionsOpen = !actionsOpen)}>⋯</button
+    onclick={() => (actionsOpen = !actionsOpen)}
   >
+    ⋯
+  </button>
 </div>
 
 {#if actionsOpen}
   <div class="grp" style="margin-top:8px">
     <p class="eye">The selected {vocab.renderUnit}</p>
-    <button class="btn full" type="button" onclick={oncontinuescene} disabled={clips.length === 0}
-      >＋ Continue scene</button
+    <button class="btn full" type="button" onclick={oncontinuescene} disabled={clips.length === 0}>
+      ＋ Continue scene
+    </button>
+    <button
+      class="btn full"
+      type="button"
+      onclick={onduplicate}
+      disabled={selectedIds.length === 0}
     >
-    <button class="btn full" type="button" onclick={onduplicate} disabled={selectedIds.length === 0}
-      >⧉ Duplicate</button
-    >
+      ⧉ Duplicate
+    </button>
     <button
       class="btn full danger"
       type="button"
       onclick={ondelete}
-      disabled={selectedIds.length === 0}>✕ Delete</button
+      disabled={selectedIds.length === 0}
     >
+      ✕ Delete
+    </button>
     <p class="hint">
       Continue scene drafts the next {vocab.renderUnit} from the story so far — no render needed.
     </p>

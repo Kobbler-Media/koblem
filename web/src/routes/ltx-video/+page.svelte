@@ -787,9 +787,9 @@
     {#if props && (tab === 'ltx25' || tab === 'lipdub')}
       <p class="muted">
         {caps.label} · {mode} ·
-        {#if props.healthy}<span class="ok">engine up</span>{:else}<span class="down"
-            >engine offline</span
-          >{/if}
+        {#if props.healthy}<span class="ok">engine up</span>{:else}<span class="down">
+            engine offline
+          </span>{/if}
       </p>
     {/if}
   </div>
@@ -799,22 +799,24 @@
   {/if}
 
   <div class="tabs">
-    <button class="tab" class:on={tab === 'ltx25'} onclick={() => (tab = 'ltx25')}
-      >{caps.label}</button
-    >
-    <button class="tab" class:on={tab === 'lipdub'} onclick={() => (tab = 'lipdub')}>Lipdub</button>
-    <button class="tab" class:on={tab === 'upscale'} onclick={() => (tab = 'upscale')}
-      >Upscale</button
-    >
+    <button class={['tab', { on: tab === 'ltx25' }]} onclick={() => (tab = 'ltx25')}>
+      {caps.label}
+    </button>
+    <button class={['tab', { on: tab === 'lipdub' }]} onclick={() => (tab = 'lipdub')}>
+      Lipdub
+    </button>
+    <button class={['tab', { on: tab === 'upscale' }]} onclick={() => (tab = 'upscale')}>
+      Upscale
+    </button>
   </div>
 
   {#if tab === 'ltx25'}
     <section class="card">
       <h3>Inputs</h3>
       <div class="cap">
-        Reference image <span class="hint"
-          >— optional; the first shot becomes image-to-video, and the LLM reads it when drafting</span
-        >
+        Reference image <span class="hint">
+          — optional; the first shot becomes image-to-video, and the LLM reads it when drafting
+        </span>
       </div>
       <div class="dz">
         <FileDropzone bind:files={imageFiles} accept="image/*" />
@@ -848,9 +850,9 @@
             : 'Brief — e.g. a neon city at night, energetic'}
           bind:value={brief}
         />
-        <label class="inline"
-          >Shots <input type="number" min="1" max="16" bind:value={draftCount} /></label
-        >
+        <label class="inline">
+          Shots <input type="number" min="1" max="16" bind:value={draftCount} />
+        </label>
         <button
           class="btn-sec"
           onclick={draftScript}
@@ -866,20 +868,21 @@
         <strong>frame pins</strong> to inject a specific image at a time in the shot (identity swap /
         reveal / first &amp; last frame) — the model bridges the motion. Audio stays continuous throughout.
       </p>
-      <label class="pin-strength"
-        >Pin strength
+      <label class="pin-strength">
+        Pin strength
         <input type="range" min="0.5" max="1" step="0.05" bind:value={pinStrength} />
-        <span class="hint"
-          >{pinStrength >= 0.999 ? 'exact' : pinStrength.toFixed(2)} — higher = the pinned image is held
-          exactly; lower blends it into the motion</span
-        >
+        <span class="hint">
+          {pinStrength >= 0.999 ? 'exact' : pinStrength.toFixed(2)} — higher = the pinned image is held
+          exactly; lower blends it into the motion
+        </span>
       </label>
       {#each segments as seg, i (i)}
-        {@const pins = segKeyframes[i] ?? []}
-        {@const hasPins = pins.some((p) => p.image_b64.length > 0)}
-        {@const pinFresh =
-          i === 0 || pins.some((p) => p.image_b64.length > 0 && p.seconds <= 0.001)}
-        <div class="segment" class:scene-cut={!!segImages[i] || hasPins}>
+        {const pins = $derived(segKeyframes[i] ?? [])}
+        {const hasPins = $derived(pins.some((p) => p.image_b64.length > 0))}
+        {const pinFresh = $derived(
+          i === 0 || pins.some((p) => p.image_b64.length > 0 && p.seconds <= 0.001)
+        )}
+        <div class={['segment', { 'scene-cut': !!segImages[i] || hasPins }]}>
           <span class="seg-num">{i + 1}</span>
           <div class="seg-body">
             <div class="seg-prompt">
@@ -953,24 +956,26 @@
                     />
                   </div>
                   <PinTime bind:seconds={pin.seconds} shotSeconds={segSeconds} {fps} />
-                  <button class="btn-sec pin-rm" onclick={() => removePin(i, k)} title="Remove pin"
-                    >✕</button
-                  >
+                  <button class="btn-sec pin-rm" onclick={() => removePin(i, k)} title="Remove pin">
+                    ✕
+                  </button>
                 </div>
               {/each}
-              <button class="btn-sec pin-add" onclick={() => addPin(i)}
-                >+ frame pin <span class="hint"
-                  >— identity / reveal at a frame (Start / Middle / End)</span
-                ></button
-              >
+              <button class="btn-sec pin-add" onclick={() => addPin(i)}>
+                + frame pin <span class="hint">
+                  — identity / reveal at a frame (Start / Middle / End)
+                </span>
+              </button>
             </div>
           </div>
           <button
             class="btn-sec seg-rm"
             onclick={() => removeSegment(i)}
             disabled={segments.length <= 1}
-            title="Remove shot">✕</button
+            title="Remove shot"
           >
+            ✕
+          </button>
         </div>
       {/each}
       <button class="btn-sec add" onclick={addSegment}>+ Add shot</button>
@@ -979,25 +984,25 @@
     <section class="card">
       <h3>Settings</h3>
       <div class="knobs">
-        <label class="wide"
-          >Resolution
+        <label class="wide">
+          Resolution
           <select bind:value={resPreset} onchange={() => applyPreset(resPreset)}>
             <option value="720p">{RES_PRESETS['720p'].label}</option>
             <option value="1080p">{RES_PRESETS['1080p'].label}</option>
             <option value="custom">Custom (manual knobs)</option>
-          </select></label
-        >
+          </select>
+        </label>
         <label>FPS <input type="number" bind:value={fps} /></label>
         <label>Seconds / shot <input type="number" step="0.5" bind:value={segSeconds} /></label>
         {#if variantsShown}
-          <label
-            >Model
+          <label>
+            Model
             <select bind:value={model}>
               {#each variants as v (v)}
                 <option value={v}>{v}</option>
               {/each}
-            </select></label
-          >
+            </select>
+          </label>
         {/if}
       </div>
       {#if availableLoras.length}
@@ -1011,7 +1016,7 @@
           </p>
           <div class="lora-list">
             {#each availableLoras as l (l.path)}
-              {@const on = loras.some((x) => x.path === l.path)}
+              {const on = $derived(loras.some((x) => x.path === l.path))}
               <div class="lora-row">
                 <label class="lora-name">
                   <input type="checkbox" checked={on} onchange={() => toggleLora(l.path)} />
@@ -1066,53 +1071,43 @@
         </p>
         <div class="knobs advanced-knobs">
           {#if caps.upscaleChain}
-            <label
-              >Upscaler
+            <label>
+              Upscaler
               <select bind:value={upscalerRatio} onchange={() => (resPreset = 'custom')}>
                 <option value="none">none</option>
                 <option value="x1.5">×1.5</option>
                 <option value="x2">×2</option>
-              </select></label
-            >
+              </select>
+            </label>
           {/if}
-          <label
-            >Width
+          <label>
+            Width
             <input
               type="number"
               step="32"
               bind:value={width}
               oninput={() => (resPreset = 'custom')}
-            /></label
-          >
-          <label
-            >Height
+            />
+          </label>
+          <label>
+            Height
             <input
               type="number"
               step="32"
               bind:value={height}
               oninput={() => (resPreset = 'custom')}
-            /></label
-          >
+            />
+          </label>
           {#if caps.cfg}
-            <label
-              >CFG scale <input
-                type="number"
-                min="1"
-                max="20"
-                step="0.1"
-                bind:value={cfgScale}
-              /></label
-            >
+            <label>
+              CFG scale <input type="number" min="1" max="20" step="0.1" bind:value={cfgScale} />
+            </label>
           {/if}
           <label
             title="K overlap latent frames carried between continuation shots (default 3). Lower = harder cuts, less VRAM."
-            >Continuity overlap <input
-              type="number"
-              min="1"
-              max="8"
-              bind:value={contLatentFrames}
-            /></label
           >
+            Continuity overlap <input type="number" min="1" max="8" bind:value={contLatentFrames} />
+          </label>
           {#if caps.customRecipe}
             <label title="Sampler scheduler override (blank = server default).">
               Scheduler
@@ -1130,8 +1125,8 @@
           <div class="stage-group">
             <div class="stage-label">Stage 1 — Base</div>
             <div class="knobs advanced-knobs">
-              <label
-                >Base sampler
+              <label>
+                Base sampler
                 <select bind:value={samplingMethod}>
                   <option value="lcm">LCM</option>
                   <option value="euler">Euler</option>
@@ -1142,16 +1137,16 @@
                   <option value="dpm++2m_sde_bt">DPM++ 2M SDE (Bt)</option>
                   <option value="res_multistep">RES multistep</option>
                   <option value="er_sde">ER SDE</option>
-                </select></label
-              >
+                </select>
+              </label>
               <label>Base steps <input type="number" min="1" max="30" bind:value={steps} /></label>
             </div>
           </div>
           <div class="stage-group">
             <div class="stage-label">Stage 2 — Refine / hires</div>
             <div class="knobs advanced-knobs">
-              <label
-                >Refine sampler
+              <label>
+                Refine sampler
                 <select bind:value={refineSampler}>
                   <option value="euler">Euler</option>
                   <option value="lcm">LCM</option>
@@ -1162,16 +1157,11 @@
                   <option value="dpm++2m_sde_bt">DPM++ 2M SDE (Bt)</option>
                   <option value="res_multistep">RES multistep</option>
                   <option value="er_sde">ER SDE</option>
-                </select></label
-              >
-              <label
-                >Refine steps <input
-                  type="number"
-                  min="1"
-                  max="30"
-                  bind:value={refineSteps}
-                /></label
-              >
+                </select>
+              </label>
+              <label>
+                Refine steps <input type="number" min="1" max="30" bind:value={refineSteps} />
+              </label>
             </div>
           </div>
         {/if}
@@ -1234,28 +1224,22 @@
           2.3 rather than a figure measured here.
         </p>
         <div class="knobs advanced-knobs">
-          <label
-            >A2V guidance
-            <input type="number" step="0.5" min="1" max="3" bind:value={dubGuidance} /></label
-          >
-          <label
-            >LoRA strength
-            <input
-              type="number"
-              step="0.05"
-              min="-2"
-              max="2"
-              bind:value={dubLipdubStrength}
-            /></label
-          >
+          <label>
+            A2V guidance
+            <input type="number" step="0.5" min="1" max="3" bind:value={dubGuidance} />
+          </label>
+          <label>
+            LoRA strength
+            <input type="number" step="0.05" min="-2" max="2" bind:value={dubLipdubStrength} />
+          </label>
           {#if useSeed}
             <label>Seed <input type="number" bind:value={seed} /></label>
           {/if}
         </div>
         <div class="toggles">
-          <label class="toggle"
-            ><input type="checkbox" bind:checked={dubTwoStage} /> Two-stage (×2 latent upsampler + refine)</label
-          >
+          <label class="toggle">
+            <input type="checkbox" bind:checked={dubTwoStage} /> Two-stage (×2 latent upsampler + refine)
+          </label>
           <label class="toggle"><input type="checkbox" bind:checked={useSeed} /> Fixed seed</label>
         </div>
         <p class="hint locked-profile">
@@ -1294,9 +1278,9 @@
         <button class="btn-sec" onclick={cancel}>Cancel</button>
       {:else if tab === 'ltx25' && resumable}
         <button class="btn-sec" onclick={resume}>Resume from last segment</button>
-        <span class="muted"
-          >A previous render stopped partway — continue from its banked segments.</span
-        >
+        <span class="muted">
+          A previous render stopped partway — continue from its banked segments.
+        </span>
       {:else}
         <span class="muted">Render runs server-side; safe to navigate away or reload.</span>
       {/if}
@@ -1305,7 +1289,7 @@
 
   {#if (tab === 'ltx25' || tab === 'lipdub') && running}
     <div class="card progress">
-      <div class="bar" class:indeterminate={!expectedSec}>
+      <div class={['bar', { indeterminate: !expectedSec }]}>
         {#if expectedSec}
           <div class="fill" style="width:{Math.min(99, (elapsed / expectedSec) * 100)}%"></div>
         {/if}

@@ -109,8 +109,9 @@
                 type="button"
                 disabled={promoteBusy}
                 onclick={() => onpromote(take.variant, ti)}
-                >{promoteBusy ? 'Promoting…' : 'Use this frame'}</button
               >
+                {promoteBusy ? 'Promoting…' : 'Use this frame'}
+              </button>
             {/if}
           </div>
         </div>
@@ -129,9 +130,9 @@
     <div class="grp">
       <p class="eye">The vision critic</p>
       <button class="btn full" type="button" onclick={() => onreview(false)}>Dailies review</button>
-      <button class="btn full" type="button" onclick={() => onreview(true)}
-        >Review and re-roll failures</button
-      >
+      <button class="btn full" type="button" onclick={() => onreview(true)}>
+        Review and re-roll failures
+      </button>
       <p class="hint">
         Re-rolling adds a {tier} take per failed {unit}; nothing already rendered is replaced.
         Verdicts land on the rows above as they arrive.
@@ -143,9 +144,9 @@
     <p class="hint">{criticNote}</p>
   {/if}
 
-  <button class="btn full ghost" type="button" disabled={busy} onclick={onload}
-    >{busy ? 'Reading…' : 'Refresh'}</button
-  >
+  <button class="btn full ghost" type="button" disabled={busy} onclick={onload}>
+    {busy ? 'Reading…' : 'Refresh'}
+  </button>
   {#if selected >= 0}
     <p class="hint">Take {selected + 1} is the one the cut plays at {tier}.</p>
   {/if}

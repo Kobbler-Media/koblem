@@ -59,13 +59,13 @@
         beats can be placed against what is being sung.
       </p>
     {/if}
-    <button class="btn full" type="button" onclick={onopenfull}
-      >{name ? 'Replace, trim or clear the track…' : 'Add a track…'}</button
-    >
+    <button class="btn full" type="button" onclick={onopenfull}>
+      {name ? 'Replace, trim or clear the track…' : 'Add a track…'}
+    </button>
     {#if name}
-      <button class="btn full" type="button" onclick={ontranscribe} disabled={transcribing}
-        >{transcribing ? 'Transcribing…' : 'Re-transcribe lyrics'}</button
-      >
+      <button class="btn full" type="button" onclick={ontranscribe} disabled={transcribing}>
+        {transcribing ? 'Transcribing…' : 'Re-transcribe lyrics'}
+      </button>
     {/if}
     {#if fitNote}<p class="hint warn">{fitNote}</p>{/if}
   </div>
@@ -73,8 +73,8 @@
   {#if soundtrackIsReference && audioKind !== 'none'}
     <div class="grp">
       <p class="eye">How the engine hears it</p>
-      <label class="field"
-        ><span>Per-shot slice</span>
+      <label class="field">
+        <span>Per-shot slice</span>
         <select class="inp" bind:value={h3SoundtrackMode} {onchange}>
           <option value="replace">Replace</option>
           <option value="keep">Keep the model's own</option>
@@ -85,8 +85,8 @@
         Replace means performers sing to your track and the deliverable carries it. Shots under two
         seconds cannot carry a slice and render on the model's own bed.
       </p>
-      <label class="field"
-        ><span>Can the characters hear it?</span>
+      <label class="field">
+        <span>Can the characters hear it?</span>
         <select
           class="inp"
           value={h3SoundtrackDiegetic ? 'yes' : 'no'}

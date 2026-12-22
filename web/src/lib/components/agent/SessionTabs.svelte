@@ -24,7 +24,7 @@
 
 <div class="tabs">
   {#each sessions as s (s.id)}
-    <div class="tab" class:on={s.id === activeId}>
+    <div class={['tab', { on: s.id === activeId }]}>
       <button class="tab-label" type="button" title={label(s)} onclick={() => onSelect(s.id)}>
         {label(s)}
       </button>
@@ -33,8 +33,10 @@
         type="button"
         title="Delete this chat"
         aria-label="Delete chat {label(s)}"
-        onclick={() => onDelete(s)}>×</button
+        onclick={() => onDelete(s)}
       >
+        ×
+      </button>
     </div>
   {/each}
   <button class="tab new" type="button" title="New chat" onclick={onCreate} disabled={creating}>

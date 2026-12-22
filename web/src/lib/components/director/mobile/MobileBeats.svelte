@@ -113,28 +113,28 @@
 {/if}
 
 {#each rows as row, i (i)}
-  {@const cut = h3ShotIsCut(row)}
-  {@const at = i === 0 ? 0 : (row.atSeconds ?? 0)}
+  {const cut = $derived(h3ShotIsCut(row))}
+  {const at = $derived(i === 0 ? 0 : (row.atSeconds ?? 0))}
   <button class="beat" type="button" onclick={() => (open = open === i ? null : i)}>
     <span class="tc">{formatCutTime(at)}</span>
     <span class="bd">
-      <span class="pill" class:cut><i></i>{cut ? `Cut · ${row.cutVerb}` : 'Beat'}</span>
+      <span class={['pill', { cut }]}><i></i>{cut ? `Cut · ${row.cutVerb}` : 'Beat'}</span>
       <span class="tx">
         {#if cut && row.cutVerb}<u>{row.cutVerb}</u>&nbsp;{/if}{h3StripCutVerb(row.body) ||
           'Nothing written for this beat yet.'}
       </span>
       {#if frameFor}
-        {@const strip = Array.from({ length: RIBBON_CELLS }, (_, k) =>
-          frameFor(i, at + (k / RIBBON_CELLS) * 0.8)
+        {const strip = $derived(
+          Array.from({ length: RIBBON_CELLS }, (_, k) => frameFor(i, at + (k / RIBBON_CELLS) * 0.8))
         )}
         <!-- Four frames wide is enough to answer "did that beat land where I wrote it". Drawn only
              when the take's stills are already in the cache — four empty boxes answer nothing. -->
         {#if strip.some(Boolean)}
           <span class="ribbon" aria-hidden="true">
             {#each strip as src, k (k)}
-              <span
-                >{#if src}<img {src} alt="" />{/if}</span
-              >
+              <span>
+                {#if src}<img {src} alt="" />{/if}
+              </span>
             {/each}
           </span>
         {/if}
@@ -189,9 +189,9 @@
           writes a transition verb — <b>{row.cutVerb ?? 'the shot cuts to'}</b> — in front of the body,
           and that verb is the only thing that makes it a cut.
         </p>
-        <button class="btn full danger" type="button" onclick={() => removeBeat(i)}
-          >✕ Remove this beat</button
-        >
+        <button class="btn full danger" type="button" onclick={() => removeBeat(i)}>
+          ✕ Remove this beat
+        </button>
       {:else}
         <p class="hint">
           The first beat opens the render, so it carries no time and nothing to cut from.
@@ -202,9 +202,9 @@
 {/each}
 
 <div class="addrow">
-  <button class="btn full" type="button" disabled={nextAt === null} onclick={addBeat}
-    >＋ Add beat</button
-  >
+  <button class="btn full" type="button" disabled={nextAt === null} onclick={addBeat}>
+    ＋ Add beat
+  </button>
 </div>
 {#if nextAt === null}
   <p class="hint warn">

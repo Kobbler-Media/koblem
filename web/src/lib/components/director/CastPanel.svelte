@@ -127,8 +127,8 @@
     {:else if referencePreparing === ch.id}
       <div class="refimg empty"><span class="plus">…</span> Preparing</div>
     {:else}
-      <label class="refimg empty" title={referenceSpec(model, loras)}
-        ><span class="plus">＋</span> Reference
+      <label class="refimg empty" title={referenceSpec(model, loras)}>
+        <span class="plus">＋</span> Reference
         <input
           type="file"
           accept="image/*"
@@ -157,8 +157,9 @@
         <span
           class="tl-meta"
           title="This character's identity tag (source_id) — allocated once, never changes. Read only by the character-sheet regime; the memory regime runs untagged."
-          >#{ch.source_id}</span
         >
+          #{ch.source_id}
+        </span>
       </div>
       <textarea
         rows="2"
@@ -168,8 +169,8 @@
       ></textarea>
       <div class="inline-row" style="gap:6px">
         {#if ch.sheet_b64}
-          <label class="miniai" title={referenceSpec(model, loras)}
-            >Replace
+          <label class="miniai" title={referenceSpec(model, loras)}>
+            Replace
             <input
               type="file"
               accept="image/*"
@@ -186,8 +187,9 @@
               ? "Use the inspected shot's start frame as this character's reference — matted, flattened on white and letterboxed first, and refused if the subject is cut off at an edge"
               : "Use the inspected shot's start frame, uncropped, as this character's reference"}
             onclick={() => onstartframe(ch.id)}
-            >{referencePreparing === ch.id ? 'Preparing…' : "From shot's start frame"}</button
           >
+            {referencePreparing === ch.id ? 'Preparing…' : "From shot's start frame"}
+          </button>
         {/if}
         <button class="miniai" onclick={() => onremove(ch.id)}>Delete</button>
       </div>
@@ -208,5 +210,7 @@
   class="btn sm"
   style="width:100%;justify-content:center"
   title="Added to EVERY shot. Switch them off per shot under “Cast in this shot” in the shot panel."
-  onclick={onadd}>＋ Add character</button
+  onclick={onadd}
 >
+  ＋ Add character
+</button>

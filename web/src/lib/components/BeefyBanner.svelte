@@ -60,9 +60,9 @@
           {waiting} job{waiting === 1 ? '' : 's'} waiting (not cancelled).
         {/if}
         {#if starved > 0}
-          <span class="starved"
-            >{starved} job{starved === 1 ? '' : 's'} still marked running — forced over, and being starved.</span
-          >
+          <span class="starved">
+            {starved} job{starved === 1 ? '' : 's'} still marked running — forced over, and being starved.
+          </span>
         {/if}
         Audio input to the LLM is unavailable; images still work.
       </span>

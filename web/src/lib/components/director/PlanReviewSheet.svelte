@@ -62,10 +62,10 @@
       <div class="chat-badge">🎬</div>
       <div style="flex:1">
         <b>Review the plan</b>
-        <small
-          >{beats.length}
-          {beats.length === 1 ? unit : units} · {total.toFixed(1)}s — nothing is on the timeline yet</small
-        >
+        <small>
+          {beats.length}
+          {beats.length === 1 ? unit : units} · {total.toFixed(1)}s — nothing is on the timeline yet
+        </small>
       </div>
       <button class="btn icon-only ghost" onclick={onCancel}>✕</button>
     </div>
@@ -94,17 +94,21 @@
               class="btn icon-only ghost"
               title="Move up"
               disabled={i === 0}
-              onclick={() => move(i, -1)}>↑</button
+              onclick={() => move(i, -1)}
             >
+              ↑
+            </button>
             <button
               class="btn icon-only ghost"
               title="Move down"
               disabled={i === beats.length - 1}
-              onclick={() => move(i, 1)}>↓</button
+              onclick={() => move(i, 1)}
             >
-            <button class="btn icon-only ghost" title="Remove {unit}" onclick={() => remove(i)}
-              >✕</button
-            >
+              ↓
+            </button>
+            <button class="btn icon-only ghost" title="Remove {unit}" onclick={() => remove(i)}>
+              ✕
+            </button>
           </div>
           {#if b.gist?.trim()}
             <div class="hint">{b.gist}</div>
@@ -117,8 +121,8 @@
             placeholder="what happens in this {unit}…"
             bind:value={b.idea}></textarea>
           <div class="plan-row">
-            <label
-              >Length
+            <label>
+              Length
               <input
                 class="inp"
                 type="number"
@@ -158,8 +162,10 @@
         class="btn primary"
         disabled={beats.length === 0}
         onclick={() => onGo($state.snapshot(beats) as DirectorClip[])}
-        >Go — draft {beats.length} {beats.length === 1 ? unit : units}</button
       >
+        Go — draft {beats.length}
+        {beats.length === 1 ? unit : units}
+      </button>
     </div>
   </div>
 </div>

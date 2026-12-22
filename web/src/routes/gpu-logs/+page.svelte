@@ -118,8 +118,7 @@
           <tbody>
             {#each entries as e (e.id)}
               <tr
-                class:active={selected?.id === e.id}
-                class:err={e.status >= 400}
+                class={{ active: selected?.id === e.id, err: e.status >= 400 }}
                 onclick={() => (selected = e)}
               >
                 <td>#{e.id}</td>

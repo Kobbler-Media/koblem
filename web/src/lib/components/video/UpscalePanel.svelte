@@ -312,8 +312,8 @@
       <summary>Trim the source</summary>
       <p class="hint">Upscale a window of the clip instead of all of it.</p>
       <div class="knobs advanced-knobs">
-        <label
-          >Start (s)
+        <label>
+          Start (s)
           <input
             type="number"
             min="0"
@@ -321,10 +321,10 @@
             bind:value={startTime}
             disabled={running}
             onchange={refreshPlan}
-          /></label
-        >
-        <label
-          >Length (s, 0 = to the end)
+          />
+        </label>
+        <label>
+          Length (s, 0 = to the end)
           <input
             type="number"
             min="0"
@@ -332,8 +332,8 @@
             bind:value={duration}
             disabled={running}
             onchange={refreshPlan}
-          /></label
-        >
+          />
+        </label>
       </div>
     </details>
   </section>
@@ -346,18 +346,18 @@
       much has to be split.
     </p>
     <div class="knobs">
-      <label class="wide"
-        >Mode
+      <label class="wide">
+        Mode
         <select bind:value={scaleMode} disabled={running} onchange={refreshPlan}>
           <option value="multiplier">Multiply</option>
           <option value="shorter_side">Shorter side</option>
           <option value="longer_side">Longer side</option>
           <option value="dimensions">Exact size</option>
-        </select></label
-      >
+        </select>
+      </label>
       {#if scaleMode === 'multiplier'}
-        <label
-          >Multiplier
+        <label>
+          Multiplier
           <input
             type="number"
             step="0.5"
@@ -366,51 +366,51 @@
             bind:value={multiplier}
             disabled={running}
             onchange={refreshPlan}
-          /></label
-        >
+          />
+        </label>
       {:else if scaleMode === 'shorter_side'}
-        <label
-          >Shorter side (px)
+        <label>
+          Shorter side (px)
           <input
             type="number"
             step="16"
             bind:value={shorterSize}
             disabled={running}
             onchange={refreshPlan}
-          /></label
-        >
+          />
+        </label>
       {:else if scaleMode === 'longer_side'}
-        <label
-          >Longer side (px)
+        <label>
+          Longer side (px)
           <input
             type="number"
             step="16"
             bind:value={longerSize}
             disabled={running}
             onchange={refreshPlan}
-          /></label
-        >
+          />
+        </label>
       {:else}
-        <label
-          >Width
+        <label>
+          Width
           <input
             type="number"
             step="16"
             bind:value={width}
             disabled={running}
             onchange={refreshPlan}
-          /></label
-        >
-        <label
-          >Height
+          />
+        </label>
+        <label>
+          Height
           <input
             type="number"
             step="16"
             bind:value={height}
             disabled={running}
             onchange={refreshPlan}
-          /></label
-        >
+          />
+        </label>
       {/if}
     </div>
 
@@ -420,7 +420,7 @@
            than as "invalid settings", because they say what to change. -->
       <p class="plan-error">{planError}</p>
     {:else if plan}
-      <div class="plan" class:seamy={plan.seams > 0}>
+      <div class={['plan', { seamy: plan.seams > 0 }]}>
         <div class="plan-size">{plan.output_width}×{plan.output_height}</div>
         {#if plan.seams === 0}
           <p class="hint">
@@ -428,9 +428,9 @@
           </p>
         {:else}
           <p class="hint">
-            <strong
-              >{plan.segments} segments, {plan.seams} seam{plan.seams === 1 ? '' : 's'}.</strong
-            >
+            <strong>
+              {plan.segments} segments, {plan.seams} seam{plan.seams === 1 ? '' : 's'}.
+            </strong>
             Only {plan.frames_per_prompt} frames fit in one pass at this size, so the clip is split into
             {plan.segment_seconds?.toFixed(1)} s windows and joined afterwards.
           </p>
@@ -447,8 +447,8 @@
   <!-- ── the two knobs ──────────────────────────────────────────────── -->
   <section class="card">
     <h3>Refine</h3>
-    <label class="noise"
-      >Noise
+    <label class="noise">
+      Noise
       <input
         type="range"
         min="0"

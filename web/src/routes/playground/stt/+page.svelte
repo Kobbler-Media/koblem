@@ -313,9 +313,9 @@
       <div class="meta">
         {#if result.duration_ms != null}<span>{result.duration_ms} ms</span>{/if}
         {#if result.gate_wait_ms != null}<span>gate wait {result.gate_wait_ms} ms</span>{/if}
-        <span
-          >{result.segments.length} segments, {result.words.length} words, {result.chars.length} chars</span
-        >
+        <span>
+          {result.segments.length} segments, {result.words.length} words, {result.chars.length} chars
+        </span>
       </div>
       <div class="actions">
         <button class="btn-sec" onclick={downloadJson}>Download JSON</button>

@@ -177,13 +177,23 @@
 <div class="rowline">
   <span class="lbl">Length</span>
   <div class="dur-step">
-    <button type="button" aria-label="Shorter" disabled={atFloor} onclick={() => onseconds(shorter)}
-      >−</button
+    <button
+      type="button"
+      aria-label="Shorter"
+      disabled={atFloor}
+      onclick={() => onseconds(shorter)}
     >
+      −
+    </button>
     <span class="val">{clip.seconds.toFixed(2)}s</span>
-    <button type="button" aria-label="Longer" disabled={atCeiling} onclick={() => onseconds(longer)}
-      >+</button
+    <button
+      type="button"
+      aria-label="Longer"
+      disabled={atCeiling}
+      onclick={() => onseconds(longer)}
     >
+      +
+    </button>
   </div>
 </div>
 <p class="hint" style="margin:-4px 0 11px">
@@ -216,29 +226,29 @@
   {:else if caps.keyframesAndRefsCompose}
     <button class="btn full" type="button" onclick={onremoveframe}>Remove the opening image</button>
   {:else if frameMode === 'pin'}
-    <button class="btn full" type="button" onclick={() => onframemode('keyframe')}
-      >Keep the references instead</button
-    >
+    <button class="btn full" type="button" onclick={() => onframemode('keyframe')}>
+      Keep the references instead
+    </button>
     <p class="hint">
       A pinned frame takes {refsInScope}
       {refsInScope === 1 ? 'reference' : 'references'} out of scope — a {unit} holds one or the other,
       not both — and flips the checkpoint, which costs about {H3_CHECKPOINT_FLIP_SECONDS}s of reload
       per switch.
     </p>
-    <button class="btn full ghost" type="button" onclick={onremoveframe}
-      >Remove the opening image</button
-    >
+    <button class="btn full ghost" type="button" onclick={onremoveframe}>
+      Remove the opening image
+    </button>
   {:else}
-    <button class="btn full" type="button" onclick={() => onframemode('pin')}
-      >Pin an exact opening frame</button
-    >
+    <button class="btn full" type="button" onclick={() => onframemode('pin')}>
+      Pin an exact opening frame
+    </button>
     <p class="hint">
       Declared as a reference, the image holds the references and the song slice but only
       approximates frame 0. Pinning it is exact and drops both.
     </p>
-    <button class="btn full ghost" type="button" onclick={onremoveframe}
-      >Remove the opening image</button
-    >
+    <button class="btn full ghost" type="button" onclick={onremoveframe}>
+      Remove the opening image
+    </button>
   {/if}
 </div>
 
@@ -292,11 +302,11 @@
      this fold's other two rows are generation state that only the structured engine has. -->
 {#if caps.loraIdentity === 'path' && ltxLoras.length}
   <details class="fold">
-    <summary
-      >Runtime LoRAs · {clip.loras?.length
+    <summary>
+      Runtime LoRAs · {clip.loras?.length
         ? loraSummary(clip.loras, true, ltxLoras)
-        : 'inherited'}<span class="chev" aria-hidden="true">›</span></summary
-    >
+        : 'inherited'}<span class="chev" aria-hidden="true">›</span>
+    </summary>
     <div class="fbody">
       <p class="hint">
         Ticking here REPLACES the project set — it is not additive. Untick everything to inherit
@@ -305,8 +315,8 @@
       </p>
       <div class="mlist">
         {#each ltxLoras as l (l.path)}
-          {@const on = hasLora(clip.loras, l.path)}
-          {@const inherited = !clip.loras?.length && hasLora(projectLtxLoras, l.path)}
+          {const on = $derived(hasLora(clip.loras, l.path))}
+          {const inherited = $derived(!clip.loras?.length && hasLora(projectLtxLoras, l.path))}
           <button
             class="mrow"
             type="button"
@@ -323,11 +333,11 @@
                  on when it goes stale. An undescribed adapter labels itself, so it is not twice. -->
             <span class="tx">
               <b>{l.label}</b>
-              <span
-                >{l.path !== l.label ? l.path : ''}{inherited
+              <span>
+                {l.path !== l.label ? l.path : ''}{inherited
                   ? `${l.path !== l.label ? ' · ' : ''}inherited`
-                  : ''}</span
-              >
+                  : ''}
+              </span>
             </span>
             <span class="ch" aria-hidden="true">{on ? '✓' : ''}</span>
           </button>
@@ -358,10 +368,10 @@
 
 {#if doc}
   <details class="fold">
-    <summary
-      >{caps.loraIdentity === 'filename' ? 'LoRAs · steps · canvas' : 'Steps · canvas'}
-      <span class="chev" aria-hidden="true">›</span></summary
-    >
+    <summary>
+      {caps.loraIdentity === 'filename' ? 'LoRAs · steps · canvas' : 'Steps · canvas'}
+      <span class="chev" aria-hidden="true">›</span>
+    </summary>
     <div class="fbody">
       {#if caps.loraIdentity === 'filename'}
         <div class="field">

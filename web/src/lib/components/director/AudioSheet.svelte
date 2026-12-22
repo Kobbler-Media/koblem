@@ -73,9 +73,9 @@
     <div class="chat-h">
       <div class="chat-badge">♪</div>
       <div style="flex:1">
-        <b>Audio &amp; lyrics</b><small
-          >{audioFile ? `1 track · ${lyrics.length} words aligned` : 'no track yet'}</small
-        >
+        <b>Audio &amp; lyrics</b><small>
+          {audioFile ? `1 track · ${lyrics.length} words aligned` : 'no track yet'}
+        </small>
       </div>
       <button class="btn icon-only ghost" onclick={onclose}>✕</button>
     </div>
@@ -87,14 +87,14 @@
             style="background:linear-gradient(90deg,var(--accent-2),var(--accent))"
           ></div>
           <div style="flex:1">
-            <b>{audioFile.name}</b><br /><small
-              >{waveDuration.toFixed(1)}s track · cuts snap to lyric onsets</small
-            >
+            <b>{audioFile.name}</b><br /><small>
+              {waveDuration.toFixed(1)}s track · cuts snap to lyric onsets
+            </small>
           </div>
           <button class="btn sm danger" onclick={onclear}>Remove</button>
         </div>
-        <label class="field" style="margin-top:12px"
-          ><span>Audio kind</span>
+        <label class="field" style="margin-top:12px">
+          <span>Audio kind</span>
           <select class="inp" bind:value={audioKind} {onchange}>
             <option value="voice">Voice (drives lip-sync)</option>
             <option value="mixed">Mixed (song — voice extracted)</option>
@@ -103,8 +103,8 @@
           </select>
         </label>
         {#if soundtrackIsReference && audioKind !== 'none'}
-          <label class="field"
-            ><span>The model's own audio</span>
+          <label class="field">
+            <span>The model's own audio</span>
             <select class="inp" bind:value={h3SoundtrackMode} {onchange}>
               <option value="replace">Replace it with this track</option>
               <option value="keep">Keep it — this track only guides the performance</option>
@@ -120,8 +120,8 @@
                supplied rather than the song. That is a lossy cover version of a file you already
                have, which is why it is not the default despite sounding like the conservative
                choice. -->
-          <label class="field"
-            ><span>Can the characters hear it?</span>
+          <label class="field">
+            <span>Can the characters hear it?</span>
             <select class="inp" bind:value={h3SoundtrackDiegetic} {onchange}>
               <option value={true}>Yes — it plays in the scene and they perform to it</option>
               <option value={false}>No — audience-only score</option>
@@ -158,8 +158,10 @@
           class="btn"
           style="width:100%;justify-content:center"
           onclick={ontranscribe}
-          disabled={transcribing}>{transcribing ? 'Transcribing…' : 'Align lyrics'}</button
+          disabled={transcribing}
         >
+          {transcribing ? 'Transcribing…' : 'Align lyrics'}
+        </button>
         <p class="hint" style="margin-top:10px">
           The waveform + lyric chips appear on the timeline's audio lane. Drop a new track to
           replace.

@@ -299,7 +299,7 @@
       answers 501.
     </div>
   {:else if beefy}
-    <div class="card beefy" class:on={beefy.on}>
+    <div class={['card beefy', { on: beefy.on }]}>
       {#if beefy.on}
         <div class="beefy-head">
           <div>
@@ -309,9 +309,9 @@
               {#if current}({current.label}){/if}
               {#if beefyOnSince}· on for {beefyOnSince}{/if}
               {#if !beefy.loaded}
-                · <span class="warn-text"
-                  >weights NOT resident — the next request loads them (~40 s)</span
-                >
+                · <span class="warn-text">
+                  weights NOT resident — the next request loads them (~40 s)
+                </span>
               {/if}
             </div>
           </div>
@@ -409,11 +409,11 @@
       <ul class="rows">
         {#each services as svc (svc.name)}
           <li class="row">
-            <span class="dot" class:on={svc.enabled} title={svc.enabled ? 'enabled' : 'disabled'}>
+            <span class={['dot', { on: svc.enabled }]} title={svc.enabled ? 'enabled' : 'disabled'}>
               {svc.enabled ? '●' : '○'}
             </span>
             <span class="name">{label(svc.name)}</span>
-            <span class="state-tag" class:on={svc.enabled} class:busy={svc.busy}>
+            <span class={['state-tag', { on: svc.enabled, busy: svc.busy }]}>
               {#if svc.busy}busy{:else if svc.enabled}enabled{:else}disabled{/if}
             </span>
             <button

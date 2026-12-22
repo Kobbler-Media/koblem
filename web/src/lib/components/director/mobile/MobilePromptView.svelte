@@ -70,16 +70,18 @@
       oninput={(e) => onidea(e.currentTarget.value)}
       placeholder="One line: what happens in this {unit}."></textarea>
     <div class="orow">
-      <button class="btn" type="button" disabled={busy || !idea.trim()} onclick={ondraft}
-        >✦ Draft the prompt</button
-      >
+      <button class="btn" type="button" disabled={busy || !idea.trim()} onclick={ondraft}>
+        ✦ Draft the prompt
+      </button>
       <button
         class="btn icn"
         type="button"
         aria-label="Reroll the prompt"
         disabled={busy || !hasPrompt}
-        onclick={onreroll}>↻</button
+        onclick={onreroll}
       >
+        ↻
+      </button>
     </div>
     <!-- The idea drafts the PROMPT. Sections are how it is stored, not what the button's scope is. -->
     <p class="hint warn">Replaces the whole prompt, including hand edits.</p>
@@ -104,7 +106,7 @@
   <!-- ⚠️ `foreign` is a header line the parser does NOT recognise, so `h3SectionSpans` has no span
        for it and Sections would silently load the FIRST section instead. Marked, not tappable. -->
   <!-- prettier-ignore -->
-  <div class="block">{#each tokens as t (t.start)}{#if t.kind === 'header'}<button class="sec" type="button" onclick={() => onsection(sectionOf(t.text))}>{t.text.trim()}</button>{:else if t.kind === 'foreign'}<span class="sec foreign">{t.text.trim()}</span>{:else if t.kind === 'label'}<button class="ord" class:dead={isDead(t.text)} type="button" onclick={() => onordinal(t.text)}>{t.text}</button>{:else if t.kind === 'shot' || t.kind === 'tasktypes'}<span class="tag">{t.text}</span>{:else if t.kind === 'time' || t.kind === 'marker'}<span class="tc">{t.text}</span>{:else}{t.text}{/if}{/each}</div>
+  <div class="block">{#each tokens as t (t.start)}{#if t.kind === 'header'}<button class="sec" type="button" onclick={() => onsection(sectionOf(t.text))}>{t.text.trim()}</button>{:else if t.kind === 'foreign'}<span class="sec foreign">{t.text.trim()}</span>{:else if t.kind === 'label'}<button class={['ord', { dead: isDead(t.text) }]} type="button" onclick={() => onordinal(t.text)}>{t.text}</button>{:else if t.kind === 'shot' || t.kind === 'tasktypes'}<span class="tag">{t.text}</span>{:else if t.kind === 'time' || t.kind === 'marker'}<span class="tc">{t.text}</span>{:else}{t.text}{/if}{/each}</div>
   <p class="hint" style="margin-top:6px">
     Tap a <b>section</b> to edit it, or an ordinal to see what it points at.
   </p>
@@ -114,8 +116,8 @@
   {#if structured}
     <button class="btn sm" type="button" onclick={onedit}>✎ Edit block</button>
   {/if}
-  <button class="btn sm" type="button" disabled={busy || !hasPrompt} onclick={onsummarise}
-    >≡ Summarise</button
-  >
+  <button class="btn sm" type="button" disabled={busy || !hasPrompt} onclick={onsummarise}>
+    ≡ Summarise
+  </button>
   <button class="btn sm" type="button" disabled={!hasPrompt} onclick={onrework}>⌁ Rework…</button>
 </div>

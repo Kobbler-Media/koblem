@@ -266,28 +266,34 @@
 </script>
 
 {#snippet row(job: Job, reorderable: boolean)}
-  <div class="row" class:dragging={drag?.id === job.id} bind:this={rowEls[job.id]}>
+  <div class={['row', { dragging: drag?.id === job.id }]} bind:this={rowEls[job.id]}>
     {#if reorderable}
       <div class="grip">
         <button
           class="handle"
           type="button"
           aria-label="Drag to reorder {job.label}"
-          onpointerdown={(e) => startDrag(e, job)}>⠿</button
+          onpointerdown={(e) => startDrag(e, job)}
         >
+          ⠿
+        </button>
         <span class="arrows">
           <button
             type="button"
             aria-label="Move {job.label} earlier"
             disabled={bandIndex(job) === 0 || busyId === job.id}
-            onclick={() => nudge(job, -1)}>↑</button
+            onclick={() => nudge(job, -1)}
           >
+            ↑
+          </button>
           <button
             type="button"
             aria-label="Move {job.label} later"
             disabled={bandIndex(job) >= bandSize(job) - 1 || busyId === job.id}
-            onclick={() => nudge(job, 1)}>↓</button
+            onclick={() => nudge(job, 1)}
           >
+            ↓
+          </button>
         </span>
       </div>
     {/if}
@@ -322,8 +328,8 @@
       {/if}
 
       {#if job.blocked_reason}
-        {@const waited = elapsedMs(job.blocked_since, now)}
-        <div class="blocked" class:stuck={stuckSet.has(job.id)}>
+        {const waited = $derived(elapsedMs(job.blocked_since, now))}
+        <div class={['blocked', { stuck: stuckSet.has(job.id) }]}>
           {#if stuckSet.has(job.id)}<span class="status-pill siren">BLOCKED</span>{/if}
           <span class="why">waiting: {blockedSummary(job.blocked_reason)}</span>
           {#if waited != null}<span class="waited">for {humanMs(waited)}</span>{/if}
@@ -331,7 +337,7 @@
       {/if}
 
       {#if isPending(job.state)}
-        {@const view = jobEta(job)}
+        {const view = $derived(jobEta(job))}
         {#if view}
           <div class="eta">
             {#if view.starts}<span>starts ~{view.starts}</span>{/if}
@@ -415,7 +421,7 @@
   <div class="section-header">
     <h2>GPU Queue</h2>
     <div class="header-actions">
-      <span class="status-chip feed" class:offline={!queue.streaming}>
+      <span class={['status-chip feed', { offline: !queue.streaming }]}>
         {queue.streaming ? 'live' : 'polling'}
       </span>
       {#if notifyOffered}
@@ -462,14 +468,14 @@
          can clear — a busy comfy lane is the queue working correctly. -->
     <div class="card siren-card">
       <div class="siren-head">
-        <strong
-          >{stuckJobs.length} job{stuckJobs.length === 1 ? '' : 's'} blocked on something you can clear</strong
-        >
+        <strong>
+          {stuckJobs.length} job{stuckJobs.length === 1 ? '' : 's'} blocked on something you can clear
+        </strong>
         <a class="btn-sec sm" href="/gpu-services">GPU Services</a>
       </div>
       <ul>
         {#each stuckJobs as job (job.id)}
-          {@const waited = elapsedMs(job.blocked_since, now)}
+          {const waited = $derived(elapsedMs(job.blocked_since, now))}
           <li>
             <span class="label">{job.label || job.kind}</span>
             <span class="why">{job.blocked_reason ? blockedSummary(job.blocked_reason) : ''}</span>
@@ -507,13 +513,13 @@
       {:else}
         <table class="stats">
           <thead>
-            <tr
-              ><th>kind</th><th>shape</th><th>runs</th><th>p50</th><th>p90</th><th>per unit</th></tr
-            >
+            <tr>
+              <th>kind</th><th>shape</th><th>runs</th><th>p50</th><th>p90</th><th>per unit</th>
+            </tr>
           </thead>
           <tbody>
             {#each stats as stat (`${stat.kind}:${stat.shape_key}`)}
-              <tr class:guess={!stat.confident}>
+              <tr class={{ guess: !stat.confident }}>
                 <td>{stat.kind}</td>
                 <td class="shape">{stat.shape_key}</td>
                 <td>{stat.samples}{stat.confident ? '' : ' (guess)'}</td>

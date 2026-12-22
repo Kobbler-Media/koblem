@@ -14,8 +14,7 @@
       {#each navItems as item (item.href)}
         <a
           href={item.href}
-          class="nav-item"
-          class:active={isActive(page.url.pathname, item.href)}
+          class={['nav-item', { active: isActive(page.url.pathname, item.href) }]}
           title={item.newTab ? `${item.label} (opens in a new tab)` : item.label}
           target={item.newTab ? '_blank' : undefined}
           rel={item.newTab ? 'noopener' : undefined}

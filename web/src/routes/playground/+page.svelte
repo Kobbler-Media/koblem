@@ -376,8 +376,10 @@
 {#snippet notesBanner(notes: string | undefined | null)}
   {#if notes}
     <div
-      class="notes-banner"
-      class:notes-warning={notes.startsWith('⚠') || notes.startsWith('LLM')}
+      class={[
+        'notes-banner',
+        { 'notes-warning': notes.startsWith('⚠') || notes.startsWith('LLM') }
+      ]}
     >
       <div class="notes-label">LLM Notes</div>
       <p class="notes-text">{notes}</p>
@@ -386,41 +388,43 @@
 {/snippet}
 
 {#snippet statsBadge(review: ReviewResponse)}
-  {@const candidateCount = review.agreed.length + review.vetoed.length + review.promoted.length}
+  {const candidateCount = $derived(
+    review.agreed.length + review.vetoed.length + review.promoted.length
+  )}
   <div class="stats-badge">
     {#if review.prompt_tokens != null}
-      <span class="stat"
-        ><span class="stat-label">in</span>
-        <span class="stat-value">{review.prompt_tokens.toLocaleString()}</span> tok</span
-      >
+      <span class="stat">
+        <span class="stat-label">in</span>
+        <span class="stat-value">{review.prompt_tokens.toLocaleString()}</span> tok
+      </span>
     {/if}
     {#if review.completion_tokens != null}
-      <span class="stat"
-        ><span class="stat-label">out</span>
-        <span class="stat-value">{review.completion_tokens}</span> tok</span
-      >
+      <span class="stat">
+        <span class="stat-label">out</span>
+        <span class="stat-value">{review.completion_tokens}</span> tok
+      </span>
     {/if}
     {#if review.llm_inference_ms != null}
-      <span class="stat"
-        ><span class="stat-label">llm</span>
-        <span class="stat-value">{(review.llm_inference_ms / 1000).toFixed(1)}</span> s</span
-      >
+      <span class="stat">
+        <span class="stat-label">llm</span>
+        <span class="stat-value">{(review.llm_inference_ms / 1000).toFixed(1)}</span> s
+      </span>
     {/if}
     {#if review.context_assembly_ms != null}
-      <span class="stat"
-        ><span class="stat-label">ctx</span>
-        <span class="stat-value">{review.context_assembly_ms}</span> ms</span
-      >
+      <span class="stat">
+        <span class="stat-label">ctx</span>
+        <span class="stat-value">{review.context_assembly_ms}</span> ms
+      </span>
     {/if}
-    <span class="stat"
-      ><span class="stat-label">surfaced</span>
-      <span class="stat-value">{candidateCount}</span></span
-    >
+    <span class="stat">
+      <span class="stat-label">surfaced</span>
+      <span class="stat-value">{candidateCount}</span>
+    </span>
     {#if review.dropped_indices && review.dropped_indices.length > 0}
-      <span class="stat stat-warning"
-        ><span class="stat-label">dropped idx</span>
-        <span class="stat-value">{review.dropped_indices.length}</span></span
-      >
+      <span class="stat stat-warning">
+        <span class="stat-label">dropped idx</span>
+        <span class="stat-value">{review.dropped_indices.length}</span>
+      </span>
     {/if}
   </div>
 {/snippet}
@@ -443,18 +447,25 @@
     {:else}
       <div class="bucket-list">
         {#each deltas as delta (delta.idx)}
-          {@const llmAccept = kind === 'agreed' || kind === 'promoted'}
-          {@const expected = expectedAccept?.has(delta.name)
-            ? 'accept'
-            : expectedReject?.has(delta.name)
-              ? 'reject'
-              : null}
-          {@const matchesExpected =
-            expected == null ? null : expected === 'accept' ? llmAccept : !llmAccept}
+          {const llmAccept = $derived(kind === 'agreed' || kind === 'promoted')}
+          {const expected = $derived(
+            expectedAccept?.has(delta.name)
+              ? 'accept'
+              : expectedReject?.has(delta.name)
+                ? 'reject'
+                : null
+          )}
+          {const matchesExpected = $derived(
+            expected == null ? null : expected === 'accept' ? llmAccept : !llmAccept
+          )}
           <div
-            class="bucket-card"
-            class:expected-pass={matchesExpected === true}
-            class:expected-fail={matchesExpected === false}
+            class={[
+              'bucket-card',
+              {
+                'expected-pass': matchesExpected === true,
+                'expected-fail': matchesExpected === false
+              }
+            ]}
           >
             <div class="bucket-card-name">
               {#if matchesExpected === true}
@@ -563,32 +574,28 @@
   <!-- Tab bar -->
   <div class="tab-bar">
     <button
-      class="tab-btn"
-      class:active={activeTab === 'search'}
+      class={['tab-btn', { active: activeTab === 'search' }]}
       type="button"
       onclick={() => (activeTab = 'search')}
     >
       Search & Review
     </button>
     <button
-      class="tab-btn"
-      class:active={activeTab === 'compare'}
+      class={['tab-btn', { active: activeTab === 'compare' }]}
       type="button"
       onclick={() => (activeTab = 'compare')}
     >
       Compare Releases
     </button>
     <button
-      class="tab-btn"
-      class:active={activeTab === 'testbed'}
+      class={['tab-btn', { active: activeTab === 'testbed' }]}
       type="button"
       onclick={() => (activeTab = 'testbed')}
     >
       Testbed
     </button>
     <button
-      class="tab-btn"
-      class:active={activeTab === 'custom'}
+      class={['tab-btn', { active: activeTab === 'custom' }]}
       type="button"
       onclick={() => (activeTab = 'custom')}
     >
@@ -682,15 +689,17 @@
         {#if showTestPromptEditor}
           <div class="inline-prompt-editor">
             <div class="prompt-editor-header">
-              <span class="muted"
-                >Inline prompt override — changes here only affect this run, not the global setting.</span
-              >
+              <span class="muted">
+                Inline prompt override — changes here only affect this run, not the global setting.
+              </span>
               {#if testPromptOverride}
                 <button
                   class="btn alt small"
                   type="button"
-                  onclick={() => (testPromptOverride = '')}>Clear (use default)</button
+                  onclick={() => (testPromptOverride = '')}
                 >
+                  Clear (use default)
+                </button>
               {/if}
             </div>
             <textarea
@@ -725,20 +734,26 @@
                 <h3>Run All Summary</h3>
                 <div class="runall-grid">
                   {#each scenarios as scenario (scenario.id)}
-                    {@const result = runAllResults.get(scenario.id)}
-                    {@const totalCorrect = result
-                      ? result.scoring.agreed_correct +
-                        result.scoring.promoted_correct +
-                        result.scoring.vetoed_correct +
-                        result.scoring.silent_correct
-                      : 0}
-                    {@const totalExpected = result ? result.expected.length : 0}
-                    {@const wrongCount = result ? result.scoring.wrong.length : 0}
+                    {const result = $derived(runAllResults.get(scenario.id))}
+                    {const totalCorrect = $derived(
+                      result
+                        ? result.scoring.agreed_correct +
+                            result.scoring.promoted_correct +
+                            result.scoring.vetoed_correct +
+                            result.scoring.silent_correct
+                        : 0
+                    )}
+                    {const totalExpected = $derived(result ? result.expected.length : 0)}
+                    {const wrongCount = $derived(result ? result.scoring.wrong.length : 0)}
                     <div
-                      class="runall-cell"
-                      class:runall-pass={result && wrongCount === 0}
-                      class:runall-fail={result && wrongCount > 0}
-                      class:runall-pending={!result}
+                      class={[
+                        'runall-cell',
+                        {
+                          'runall-pass': result && wrongCount === 0,
+                          'runall-fail': result && wrongCount > 0,
+                          'runall-pending': !result
+                        }
+                      ]}
                     >
                       <span class="runall-name">{scenario.name}</span>
                       {#if result}
@@ -766,11 +781,11 @@
                         </div>
                         <p class="scenario-desc">{scenario.description}</p>
                         <div class="scenario-meta">
-                          <span class="scenario-candidates"
-                            >{scenario.candidate_count} candidate{scenario.candidate_count === 1
+                          <span class="scenario-candidates">
+                            {scenario.candidate_count} candidate{scenario.candidate_count === 1
                               ? ''
-                              : 's'}</span
-                          >
+                              : 's'}
+                          </span>
                         </div>
                       </div>
                       <button
@@ -803,31 +818,37 @@
             {:else if testError}
               <div class="error-banner">{testError}</div>
             {:else if testResult}
-              {@const totalExpected = testResult.expected.length}
-              {@const totalCorrect =
+              {const totalExpected = $derived(testResult.expected.length)}
+              {const totalCorrect = $derived(
                 testResult.scoring.agreed_correct +
-                testResult.scoring.promoted_correct +
-                testResult.scoring.vetoed_correct +
-                testResult.scoring.silent_correct}
-              {@const allPassed = testResult.scoring.wrong.length === 0}
-              {@const expectedAcceptSet = new Set(
-                testResult.expected
-                  .filter((e) => e.expected.toLowerCase() === 'accept')
-                  .map((e) => e.release_name)
+                  testResult.scoring.promoted_correct +
+                  testResult.scoring.vetoed_correct +
+                  testResult.scoring.silent_correct
               )}
-              {@const expectedRejectSet = new Set(
-                testResult.expected
-                  .filter((e) => e.expected.toLowerCase() === 'reject')
-                  .map((e) => e.release_name)
+              {const allPassed = $derived(testResult.scoring.wrong.length === 0)}
+              {const expectedAcceptSet = $derived(
+                new Set(
+                  testResult.expected
+                    .filter((e) => e.expected.toLowerCase() === 'accept')
+                    .map((e) => e.release_name)
+                )
+              )}
+              {const expectedRejectSet = $derived(
+                new Set(
+                  testResult.expected
+                    .filter((e) => e.expected.toLowerCase() === 'reject')
+                    .map((e) => e.release_name)
+                )
               )}
               <div class="results-section">
                 <h3>Results: {testResult.scenario_name}</h3>
 
                 <!-- Pass/fail summary -->
                 <div
-                  class="testbed-summary"
-                  class:summary-pass={allPassed}
-                  class:summary-fail={!allPassed}
+                  class={[
+                    'testbed-summary',
+                    { 'summary-pass': allPassed, 'summary-fail': !allPassed }
+                  ]}
                 >
                   <span class="testbed-summary-count">{totalCorrect}/{totalExpected}</span>
                   <span class="testbed-summary-label">{allPassed ? 'PASSED' : 'FAILED'}</span>
@@ -864,15 +885,19 @@
                     <div class="wrong-list-title">Wrong verdicts</div>
                     {#each testResult.scoring.wrong as w, i (i)}
                       <div
-                        class="wrong-row"
-                        class:wrong-missed={w.sub_reason === 'missed'}
-                        class:wrong-spurious={w.sub_reason === 'spurious'}
+                        class={[
+                          'wrong-row',
+                          {
+                            'wrong-missed': w.sub_reason === 'missed',
+                            'wrong-spurious': w.sub_reason === 'spurious'
+                          }
+                        ]}
                       >
                         <span class="wrong-tag">{w.sub_reason}</span>
                         <span class="wrong-name">{w.release_name}</span>
-                        <span class="wrong-meta"
-                          >expected {w.expected} → actually {w.actual_bucket}</span
-                        >
+                        <span class="wrong-meta">
+                          expected {w.expected} → actually {w.actual_bucket}
+                        </span>
                       </div>
                     {/each}
                   </div>
@@ -909,9 +934,9 @@
               <!-- Session link -->
               {#if testResult.session_id}
                 <div class="results-section">
-                  <a href="/history?session={testResult.session_id}" class="session-link"
-                    >View Session {testResult.session_id.slice(0, 8)}...</a
-                  >
+                  <a href="/history?session={testResult.session_id}" class="session-link">
+                    View Session {testResult.session_id.slice(0, 8)}...
+                  </a>
                 </div>
               {/if}
 
@@ -1099,7 +1124,9 @@
                       <tbody>
                         {#each [...searchResults.search.candidates].sort((a, b) => b.total_score - a.total_score) as release (release.guid)}
                           <tr
-                            class:best-row={searchResults.search.best_pick?.name === release.name}
+                            class={{
+                              'best-row': searchResults.search.best_pick?.name === release.name
+                            }}
                           >
                             <td class="release-name-cell">{release.name}</td>
                             <td class="score-cell">{release.total_score.toFixed(2)}</td>
@@ -1125,8 +1152,10 @@
                               {:else}
                                 <span
                                   class="status-chip rejected"
-                                  title={release.reject_reason || ''}>Rejected</span
+                                  title={release.reject_reason || ''}
                                 >
+                                  Rejected
+                                </span>
                               {/if}
                             </td>
                           </tr>
@@ -1155,9 +1184,9 @@
                     <span>LLM: {(searchResults.review.llm_inference_ms / 1000).toFixed(1)}s</span>
                   {/if}
                   {#if searchResults.session_id}
-                    <a href="/history" class="session-link"
-                      >Session: {searchResults.session_id.slice(0, 8)}…</a
-                    >
+                    <a href="/history" class="session-link">
+                      Session: {searchResults.session_id.slice(0, 8)}…
+                    </a>
                   {/if}
                 </div>
               {/if}
@@ -1253,9 +1282,9 @@
                     {#if compareResults.review.context_assembly_ms != null}
                       <div class="timing-item">
                         <span class="timing-label">Context Assembly</span>
-                        <span class="timing-value"
-                          >{compareResults.review.context_assembly_ms}ms</span
-                        >
+                        <span class="timing-value">
+                          {compareResults.review.context_assembly_ms}ms
+                        </span>
                       </div>
                     {/if}
                     {#if compareResults.review.llm_inference_ms != null}
@@ -1271,9 +1300,9 @@
               <!-- Session link -->
               {#if compareResults.session_id}
                 <div class="results-section">
-                  <a href="/history?session={compareResults.session_id}" class="session-link"
-                    >View Session {compareResults.session_id.slice(0, 8)}...</a
-                  >
+                  <a href="/history?session={compareResults.session_id}" class="session-link">
+                    View Session {compareResults.session_id.slice(0, 8)}...
+                  </a>
                 </div>
               {/if}
 
@@ -1287,8 +1316,7 @@
                   >
                     <h3>Assembled Prompt</h3>
                     <svg
-                      class="chevron"
-                      class:expanded={showComparePrompt}
+                      class={['chevron', { expanded: showComparePrompt }]}
                       viewBox="0 0 24 24"
                       width="16"
                       height="16"
@@ -1378,8 +1406,9 @@
       </label>
     </div>
     <div class="modal-footer">
-      <button class="btn-sec" type="button" onclick={() => (correctionTarget = null)}>Cancel</button
-      >
+      <button class="btn-sec" type="button" onclick={() => (correctionTarget = null)}>
+        Cancel
+      </button>
       <button
         class="btn-primary"
         type="button"

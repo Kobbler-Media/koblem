@@ -34,8 +34,10 @@
       class="btn primary full"
       type="button"
       onclick={onrework}
-      disabled={busy || !instruction.trim()}>{busy ? 'Reworking…' : '⌁ Rework the prompt'}</button
+      disabled={busy || !instruction.trim()}
     >
+      {busy ? 'Reworking…' : '⌁ Rework the prompt'}
+    </button>
   </div>
   <p class="hint">
     {#if hasPrompt}

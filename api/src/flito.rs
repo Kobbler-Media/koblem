@@ -106,7 +106,7 @@ struct Submit<'a> {
 /// The knobs of a cut-out. `None` leaves flito's own default in place.
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct MatteOptions {
-    /// "ben3" | "rmbg".
+    /// "ben3" | "rmbg" | "drawing", the last of which follows outlines on paper.
     #[serde(rename = "matting", skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// Less drops what the network is unsure about, 0..1.

@@ -28,6 +28,10 @@
 //! and the sheet's values are substituted in here. `{image_rules}` and
 //! `{sound_rules}` stand for the wording in [`crate::summon_prompts`], which is
 //! edited on the Prompts page rather than deployed.
+//!
+//! **A player may send a picture instead of, or along with, the line of text.** The sheet is then
+//! made from the picture, and says whether the sprite is cut out of it or drawn anew from the
+//! sheet's subject. `crate::summon_picture` checks it before the stream opens, so a bad one is a 400.
 
 use std::convert::Infallible;
 use std::time::{Duration, Instant};
@@ -51,12 +55,13 @@ use tracing::warn;
 
 use crate::AppState;
 use crate::repositories::gpu_logs::CreateLog;
-use crate::routes::character_sheet;
+use crate::routes::character_sheet::{self, SheetReply};
 use crate::routes::oneshot::{self, ImageSpec, SoundSpec};
 use crate::routes::tier2_helpers::{extract_caller, log_async};
+use crate::summon_picture::{self, Picture, PictureRoute, PictureSpec};
 use crate::summon_prompts::{self, SummonPrompt};
 
-/// Prompt templates only, same as `/oneshot`.
+/// Prompt templates only, same as `/oneshot`. A picture has its own limit.
 const SUMMON_BODY_LIMIT: usize = 256 * 1024;
 
 const SERVICE: &str = "summon";
@@ -80,18 +85,24 @@ const SOUND_DESC: &str = "{sound_desc}";
 const IMAGE_RULES: &str = "{image_rules}";
 const SOUND_RULES: &str = "{sound_rules}";
 
+/// flito's cut-out for flat art: it keeps the paper inside the outlines.
+const DRAWING_MATTING: &str = "drawing";
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/summon", post(summon))
-        .layer(DefaultBodyLimit::max(SUMMON_BODY_LIMIT))
+        .layer(DefaultBodyLimit::max(summon_picture::BODY_LIMIT))
 }
 
 // ── wire types ───────────────────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
 pub struct SummonRequest {
-    /// What the player typed, verbatim. The sheet is made from this.
+    /// What the player typed, verbatim. The sheet is made from this, and from the picture if there
+    /// is one, beside which it may be empty.
     pub text: String,
+    #[serde(default)]
+    pub picture: Option<PictureSpec>,
     /// Omitted → the sheet's `subject` is the whole prompt. Otherwise the same
     /// spec `/oneshot` takes, with `{subject}` substituted in `positive`.
     #[serde(default)]
@@ -172,6 +183,10 @@ pub struct ReadyStage {
     pub render_ms: u64,
     /// The longest single gate wait, not the sum — the legs are concurrent.
     pub gate_wait_ms: u64,
+    /// What became of the picture that was sent. The `sheet` event says it first, but not when
+    /// that stage failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture_route: Option<PictureRoute>,
 }
 
 // ── handler ──────────────────────────────────────────────────────────────────
@@ -188,7 +203,8 @@ fn preflight(body: &[u8]) -> Result<SummonRequest, (StatusCode, String)> {
     })?;
     let req: SummonRequest = crate::strict_json::from_value_strict(value, "summon")
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    if req.text.trim().is_empty() {
+    summon_picture::words_fit(body.len(), req.picture.as_ref(), SUMMON_BODY_LIMIT)?;
+    if req.text.trim().is_empty() && req.picture.is_none() {
         return Err((StatusCode::BAD_REQUEST, "text is required".to_string()));
     }
     if let Some(i) = &req.image
@@ -208,7 +224,7 @@ async fn summon(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
     if let Some(resp) = oneshot::key_or_auth_gate(&state, &headers).await {
         return resp;
     }
-    let req = match preflight(&body) {
+    let mut req = match preflight(&body) {
         Ok(r) => r,
         Err((status, msg)) => return err(status, &msg),
     };
@@ -216,9 +232,17 @@ async fn summon(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
         return err(status, &msg);
     }
 
+    let picture = match req.picture.take() {
+        Some(spec) => match summon_picture::read(spec).await {
+            Ok(picture) => Some(picture),
+            Err(e) => return err(StatusCode::BAD_REQUEST, &e),
+        },
+        None => None,
+    };
+
     let caller = extract_caller(&headers);
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(CHANNEL);
-    tokio::spawn(run(state, req, caller, Emitter(tx)));
+    tokio::spawn(run(state, req, picture, caller, Emitter(tx)));
 
     Sse::new(ReceiverStream::new(rx))
         .keep_alive(KeepAlive::new().interval(KEEPALIVE))
@@ -254,12 +278,18 @@ impl Emitter {
     }
 }
 
-async fn run(state: AppState, req: SummonRequest, caller: Option<String>, emit: Emitter) {
+async fn run(
+    state: AppState,
+    req: SummonRequest,
+    picture: Option<Picture>,
+    caller: Option<String>,
+    emit: Emitter,
+) {
     let started = Instant::now();
     let text = req.text.trim().to_string();
 
     let (sheet, image_rules, sound_rules) = tokio::join!(
-        character_sheet::sheet_for(&state, &text, caller.clone()),
+        character_sheet::sheet_for(&state, &text, picture.as_ref(), caller.clone()),
         summon_prompts::text(&state.db, SummonPrompt::ImageRules),
         summon_prompts::text(&state.db, SummonPrompt::SoundRules),
     );
@@ -267,11 +297,16 @@ async fn run(state: AppState, req: SummonRequest, caller: Option<String>, emit: 
     // cost it the summon: the player's own line stands in as the subject so the
     // render still happens. The caller has its own fallback sheet for the rest.
     let (subject, sound_desc) = match &sheet {
-        Ok(s) => (s.subject.as_str(), s.sound_desc.as_str()),
+        Ok(s) => (s.sheet.subject.as_str(), s.sheet.sound_desc.as_str()),
         Err(_) => (text.as_str(), text.as_str()),
     };
     let image_spec = image_spec(req.image.as_ref(), subject, &image_rules);
-    let sound_spec = sound_spec(req.sound.as_ref(), sound_desc, &sound_rules);
+    let picture_route = picture.as_ref().map(|p| route(p, &sheet));
+    let source = source(picture.as_ref().zip(picture_route), &sheet);
+    let sound_spec = match source {
+        Source::Nothing(_) => None,
+        _ => sound_spec(req.sound.as_ref(), sound_desc, &sound_rules),
+    };
 
     let alive = match &sheet {
         Ok(s) => emit.stage(Stage::Sheet, s).await,
@@ -282,7 +317,7 @@ async fn run(state: AppState, req: SummonRequest, caller: Option<String>, emit: 
     }
 
     let (image, sound) = tokio::join!(
-        image_leg(&state, &emit, &image_spec),
+        image_leg(&state, &emit, &source, &image_spec),
         sound_leg(&state, &emit, sound_spec.as_ref()),
     );
 
@@ -297,6 +332,7 @@ async fn run(state: AppState, req: SummonRequest, caller: Option<String>, emit: 
             sound_ok: sound.error.is_none(),
             render_ms,
             gate_wait_ms,
+            picture_route,
         },
     )
     .await;
@@ -308,7 +344,9 @@ async fn run(state: AppState, req: SummonRequest, caller: Option<String>, emit: 
             endpoint: ENDPOINT.into(),
             request_meta: json!({
                 "text": text,
-                "prompt": image_spec.positive,
+                "prompt": matches!(source, Source::Draw).then_some(&image_spec.positive),
+                "picture": picture.as_ref().map(|p| p.mode),
+                "picture_route": picture_route,
                 "sound_prompt": sound_spec.as_ref().map(|s| &s.prompt),
                 "width": image.width,
                 "height": image.height,
@@ -333,10 +371,65 @@ async fn run(state: AppState, req: SummonRequest, caller: Option<String>, emit: 
     );
 }
 
+/// Where the sprite comes from.
+#[derive(Debug, PartialEq)]
+enum Source<'a> {
+    Draw,
+    CutOut {
+        picture: &'a Bytes,
+        matting: Option<&'static str>,
+    },
+    /// A picture that was to be redrawn and that nobody has described.
+    Nothing(&'a str),
+}
+
+/// Without a sheet nobody has looked at the picture, and it is taken for a photo.
+fn route(picture: &Picture, sheet: &Result<SheetReply, String>) -> PictureRoute {
+    sheet
+        .as_ref()
+        .ok()
+        .and_then(|s| s.picture_route)
+        .or(picture.mode.route())
+        .unwrap_or(PictureRoute::Photo)
+}
+
+fn source<'a>(
+    picture: Option<(&'a Picture, PictureRoute)>,
+    sheet: &'a Result<SheetReply, String>,
+) -> Source<'a> {
+    let Some((picture, route)) = picture else {
+        return Source::Draw;
+    };
+    let matting = match (route, sheet) {
+        (PictureRoute::Photo, _) => None,
+        (PictureRoute::Drawing, _) => Some(DRAWING_MATTING),
+        (PictureRoute::Redraw, Ok(_)) => return Source::Draw,
+        (PictureRoute::Redraw, Err(e)) => return Source::Nothing(e),
+    };
+    Source::CutOut {
+        picture: &picture.png,
+        matting,
+    }
+}
+
 /// drawing → matting → the `image` event.
-async fn image_leg(state: &AppState, emit: &Emitter, spec: &ImageSpec) -> oneshot::ImageOutcome {
+async fn image_leg(
+    state: &AppState,
+    emit: &Emitter,
+    source: &Source<'_>,
+    spec: &ImageSpec,
+) -> oneshot::ImageOutcome {
     let started = Instant::now();
-    let out = oneshot::render_image(state, spec).await;
+    let out = match *source {
+        Source::Draw => oneshot::render_image(state, spec).await,
+        Source::CutOut { picture, matting } => {
+            oneshot::cut_out_picture(state, picture.clone(), matting).await
+        }
+        Source::Nothing(e) => oneshot::ImageOutcome {
+            error: Some(e.to_string()),
+            ..Default::default()
+        },
+    };
     let render_ms = started.elapsed().as_millis() as u64;
 
     match &out.b64 {
@@ -437,6 +530,7 @@ fn err(status: StatusCode, msg: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::summon_picture::PictureMode;
     use serde_json::Value;
 
     fn parse(v: Value) -> Result<SummonRequest, (StatusCode, String)> {
@@ -460,6 +554,77 @@ mod tests {
         .unwrap();
         assert_eq!(req.image.as_ref().unwrap().seed, Some(7));
         assert_eq!(req.sound.as_ref().unwrap().seconds, Some(2.0));
+    }
+
+    #[test]
+    fn a_picture_needs_no_words() {
+        let req = parse(json!({ "text": "", "picture": { "image_b64": "AAAA" } })).unwrap();
+        assert_eq!(req.picture.unwrap().mode, PictureMode::Auto);
+        let large = "A".repeat(SUMMON_BODY_LIMIT + 1);
+        assert!(parse(json!({ "text": "", "picture": { "image_b64": large } })).is_ok());
+        assert_eq!(
+            parse(json!({ "text": large })).unwrap_err().0,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        for bad in [
+            json!({ "mode": "photo" }),
+            json!({ "image_b64": "AAAA", "mode": "sketch" }),
+            json!({ "image_b64": "AAAA", "mime": "image/png" }),
+        ] {
+            let (status, _) = parse(json!({ "text": "", "picture": bad })).unwrap_err();
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+    }
+
+    #[test]
+    fn the_route_decides_where_the_sprite_comes_from() {
+        let picture = |mode| Picture {
+            png: Bytes::from_static(b"png"),
+            mode,
+        };
+        let sheet = |picture_route| -> Result<SheetReply, String> {
+            Ok(SheetReply {
+                sheet: serde_json::from_value(json!({
+                    "name": "Heron", "subject": "a grey heron", "facing": "right",
+                    "sound_desc": "a squawk", "height_m": 1.0, "speed_mps": 11.0, "mass_kg": 1.5,
+                    "hp": 8, "strength": 3, "kind": "fighter", "locomotion": ["walk"],
+                    "roaming": true, "skills": [], "parts": [], "death": "ragdoll",
+                    "explosion_radius_m": 0.0, "mountable": false, "buoyant": true,
+                    "front_back_symmetric": false, "emits": "none",
+                }))
+                .unwrap(),
+                picture_route,
+            })
+        };
+        let from = |mode, sheet: &Result<SheetReply, String>| {
+            let picture = picture(mode);
+            let route = route(&picture, sheet);
+            match source(Some((&picture, route)), sheet) {
+                Source::Draw => "drawn".to_string(),
+                Source::CutOut { matting, .. } => {
+                    format!("cut out by {}", matting.unwrap_or("default"))
+                }
+                Source::Nothing(e) => e.to_string(),
+            }
+        };
+        let blind: Result<SheetReply, String> = Err("blind".to_string());
+
+        assert_eq!(source(None, &blind), Source::Draw);
+        for (route, wanted) in [
+            (PictureRoute::Photo, "cut out by default"),
+            (PictureRoute::Drawing, "cut out by drawing"),
+            (PictureRoute::Redraw, "drawn"),
+        ] {
+            assert_eq!(from(PictureMode::Auto, &sheet(Some(route))), wanted);
+        }
+        for (mode, wanted) in [
+            (PictureMode::Auto, "cut out by default"),
+            (PictureMode::Photo, "cut out by default"),
+            (PictureMode::Drawing, "cut out by drawing"),
+            (PictureMode::Redraw, "blind"),
+        ] {
+            assert_eq!(from(mode, &blind), wanted, "{mode:?}");
+        }
     }
 
     /// A typo in a template is a prompt the caller never sent and a summon that
@@ -526,6 +691,7 @@ mod tests {
                 sound_ok: false,
                 render_ms: 12_400,
                 gate_wait_ms: 4200,
+                picture_route: None,
             },
         )
         .await;

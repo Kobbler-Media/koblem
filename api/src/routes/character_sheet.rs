@@ -33,8 +33,10 @@ use tracing::warn;
 
 use crate::AppState;
 use crate::repositories::gpu_logs::CreateLog;
+use crate::routes::chat::build_user_message;
 use crate::routes::oneshot::{API_KEY_HEADER, key_ok};
 use crate::routes::tier2_helpers::{extract_caller, log_async};
+use crate::summon_picture::{self, Picture, PictureMode, PictureRoute, PictureSpec};
 use crate::summon_prompts::{self, SummonPrompt};
 
 /// One line of player text. Generous for a sentence, small enough that nobody parks the LLM behind
@@ -47,6 +49,20 @@ const ENDPOINT: &str = "character_sheet";
 
 /// The sheet is small and fixed-shape; the only thing that can run long is `parts`.
 const MAX_TOKENS: u32 = 600;
+/// A picture is first described and then has every feature of it carried into `subject`.
+const MAX_TOKENS_WITH_PICTURE: u32 = 900;
+
+/// What the reply to a picture carries beside the sheet. llama.cpp writes the keys in the order
+/// the schema lists them, which here is alphabetical: these come first, so the model looks, then
+/// chooses, and only then describes.
+const ABOUT_PICTURE: &str = "about_picture";
+const ABOUT_ROUTE: &str = "about_route";
+
+const NO_WORDS: &str = "(no words, only the picture)";
+const BLIND_REDRAW: &str = "the language model that is loaded cannot see pictures, so this one \
+                            cannot be redrawn; use it as it is, or describe it in words";
+const BLIND_AND_WORDLESS: &str = "the language model that is loaded cannot see pictures; say in \
+                                  words what this one shows";
 
 /// Low, but not zero: the sheet is mostly recall (how tall IS a heron), while `name` and
 /// `sound_desc` want a little life.
@@ -55,15 +71,26 @@ const TEMPERATURE: f64 = 0.3;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/character_sheet", post(character_sheet))
-        .layer(DefaultBodyLimit::max(CHARACTER_SHEET_BODY_LIMIT))
+        .layer(DefaultBodyLimit::max(summon_picture::BODY_LIMIT))
 }
 
 // ── wire types ───────────────────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
 pub struct CharacterSheetRequest {
-    /// What the player typed, verbatim.
+    /// What the player typed, verbatim. May be empty beside a picture.
     pub text: String,
+    #[serde(default)]
+    pub picture: Option<PictureSpec>,
+}
+
+/// The sheet, and for a request with a picture what is to be done with that picture.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SheetReply {
+    #[serde(flatten)]
+    pub sheet: CharacterSheet,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture_route: Option<PictureRoute>,
 }
 
 /// The sheet, returned as the whole response body. `Deserialize` is the load-bearing half — it is
@@ -269,17 +296,33 @@ List every structural part that should move independently and how many there are
 front_back_symmetric asks whether the far side of the thing looks like the near side: walk round a toaster and there is a toaster again, walk round a person and there is their back.
 Fill every field for whatever is asked for, however strange. Never refuse, never explain, never add a field."#;
 
-fn llm_body(system: &str, text: &str) -> Value {
+fn llm_body(system: &str, text: &str, picture: Option<&Picture>) -> Value {
+    let words = match picture {
+        Some(_) if text.is_empty() => NO_WORDS,
+        _ => text,
+    };
+    let images: Vec<String> = picture.map(Picture::data_url).into_iter().collect();
     json!({
         "messages": [
             {"role": "system", "content": system},
-            {"role": "user", "content": text},
+            build_user_message(words, &images, &[]),
         ],
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": if picture.is_some() { MAX_TOKENS_WITH_PICTURE } else { MAX_TOKENS },
         "temperature": TEMPERATURE,
-        "response_format": character_sheet_format(),
+        "response_format": character_sheet_format(picture.map(|p| p.mode)),
         "chat_template_kwargs": {"enable_thinking": false},
     })
+}
+
+fn with_picture_rules(system: &str, rules: &str, mode: PictureMode) -> String {
+    let chosen = match mode.route() {
+        None => String::new(),
+        Some(route) => format!(
+            "\n\nThe route is chosen already and is not part of the reply: {}.",
+            json!(route)
+        ),
+    };
+    format!("{system}\n\n{rules}{chosen}")
 }
 
 /// Constrain llama.cpp while it is sampling rather than asking the parser to
@@ -287,9 +330,9 @@ fn llm_body(system: &str, text: &str) -> Value {
 /// on Gemma it has produced syntactically valid objects made of duplicate empty
 /// keys. The full schema prevents that failure and the off-schema variants the
 /// semantic validator would otherwise have to reject after spending the call.
-fn character_sheet_format() -> Value {
+fn character_sheet_format(picture: Option<PictureMode>) -> Value {
     let strings = |values: &[&str]| json!({"type": "string", "enum": values});
-    json!({
+    let mut format = json!({
         "type": "json_schema",
         "json_schema": {
             "name": "paperworld_character_sheet",
@@ -344,7 +387,21 @@ fn character_sheet_format() -> Value {
                 ]
             }
         }
-    })
+    });
+    let schema = &mut format["json_schema"]["schema"];
+    let mut ask = |field: &str, kind: Value| {
+        schema["properties"][field] = kind;
+        if let Some(required) = schema["required"].as_array_mut() {
+            required.push(json!(field));
+        }
+    };
+    if picture.is_some() {
+        ask(ABOUT_PICTURE, json!({"type": "string"}));
+    }
+    if picture == Some(PictureMode::Auto) {
+        ask(ABOUT_ROUTE, strings(&["photo", "drawing", "redraw"]));
+    }
+    format
 }
 
 // ── handler ──────────────────────────────────────────────────────────────────
@@ -364,7 +421,8 @@ fn validate_body(body: &[u8]) -> Result<CharacterSheetRequest, (StatusCode, Stri
     let req: CharacterSheetRequest =
         crate::strict_json::from_value_strict(value, "character_sheet")
             .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    if req.text.trim().is_empty() {
+    summon_picture::words_fit(body.len(), req.picture.as_ref(), CHARACTER_SHEET_BODY_LIMIT)?;
+    if req.text.trim().is_empty() && req.picture.is_none() {
         return Err((StatusCode::BAD_REQUEST, "text is required".to_string()));
     }
     Ok(req)
@@ -395,8 +453,17 @@ async fn character_sheet(
         Err((status, msg)) => return err(status, &msg),
     };
 
-    match sheet_for(&state, req.text.trim(), extract_caller(&headers)).await {
-        Ok(sheet) => Json(sheet).into_response(),
+    let picture = match req.picture {
+        Some(spec) => match summon_picture::read(spec).await {
+            Ok(picture) => Some(picture),
+            Err(e) => return err(StatusCode::BAD_REQUEST, &e),
+        },
+        None => None,
+    };
+
+    let caller = extract_caller(&headers);
+    match sheet_for(&state, req.text.trim(), picture.as_ref(), caller).await {
+        Ok(reply) => Json(reply).into_response(),
         Err(e) => err(StatusCode::BAD_GATEWAY, &e),
     }
 }
@@ -410,12 +477,20 @@ async fn character_sheet(
 pub(crate) async fn sheet_for(
     state: &AppState,
     text: &str,
+    picture: Option<&Picture>,
     caller: Option<String>,
-) -> Result<CharacterSheet, String> {
+) -> Result<SheetReply, String> {
     let started = Instant::now();
 
-    let system = summon_prompts::text(&state.db, SummonPrompt::CharacterSheet).await;
-    let mut body = llm_body(&system, text);
+    let mode = picture.map(|p| p.mode);
+    let sees = picture.is_none() || state.llama.image_input_supported().await;
+    let shown = what_to_show(picture, sees, text)?;
+    let mut system = summon_prompts::text(&state.db, SummonPrompt::CharacterSheet).await;
+    if let Some(picture) = shown {
+        let rules = summon_prompts::text(&state.db, SummonPrompt::Picture).await;
+        system = with_picture_rules(&system, &rules, picture.mode);
+    }
+    let mut body = llm_body(&system, text, shown);
     crate::sampling::apply_sampling(&state.db, "sampling_character_sheet", &mut body).await;
     let reply = match state.llama.chat_completion_json(&body).await {
         Ok((_lease, r)) => r,
@@ -428,27 +503,45 @@ pub(crate) async fn sheet_for(
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let sheet = parse_sheet(content);
+    let reply = parse_reply(content, shown.map(|p| p.mode)).map(|(sheet, seen)| SheetReply {
+        sheet,
+        picture_route: mode.map(|m| m.route().or(seen).unwrap_or(PictureRoute::Photo)),
+    });
 
     log_async(
         state.db.clone(),
         CreateLog {
             service: SERVICE.into(),
             endpoint: ENDPOINT.into(),
-            request_meta: json!({ "text": text }),
-            response_meta: match &sheet {
+            request_meta: json!({ "text": text, "picture": mode }),
+            response_meta: match &reply {
                 Ok(s) => json!({ "sheet": s }),
                 Err(e) => json!({ "error": e, "reply": content }),
             },
             sample_id: None,
             gate_wait_ms: 0,
             duration_ms: started.elapsed().as_millis() as i64,
-            status: if sheet.is_ok() { 200 } else { 502 },
+            status: if reply.is_ok() { 200 } else { 502 },
             caller,
         },
     );
 
-    sheet.inspect_err(|e| warn!(error = %e, "character sheet: unusable model reply"))
+    reply.inspect_err(|e| warn!(error = %e, "character sheet: unusable model reply"))
+}
+
+/// A picture that is used as it is can do without being seen, as long as the player says what it
+/// shows; one that is to be redrawn cannot.
+fn what_to_show<'a>(
+    picture: Option<&'a Picture>,
+    sees: bool,
+    text: &str,
+) -> Result<Option<&'a Picture>, String> {
+    match picture {
+        Some(p) if !sees && p.mode == PictureMode::Redraw => Err(BLIND_REDRAW.to_string()),
+        Some(_) if !sees && text.is_empty() => Err(BLIND_AND_WORDLESS.to_string()),
+        Some(_) if !sees => Ok(None),
+        shown => Ok(shown),
+    }
 }
 
 /// Read the sheet out of a chat reply.
@@ -461,13 +554,28 @@ pub(crate) async fn sheet_for(
 /// Not routed through [`crate::strict_json::from_value_strict`]: its message is written for a
 /// client that posted the wrong body to an endpoint, which is the wrong story to tell about a
 /// model reply. Serde's own `deny_unknown_fields` error names the field and lists what was expected.
-fn parse_sheet(content: &str) -> Result<CharacterSheet, String> {
-    let value = crate::think::extract_json_payload(content, None)
+fn parse_reply(
+    content: &str,
+    picture: Option<PictureMode>,
+) -> Result<(CharacterSheet, Option<PictureRoute>), String> {
+    let mut value = crate::think::extract_json_payload(content, None)
         .ok_or_else(|| format!("model reply was not JSON: {}", clip(content)))?;
+    let mut route = None;
+    if picture.is_some()
+        && let Some(fields) = value.as_object_mut()
+    {
+        fields.remove(ABOUT_PICTURE);
+        if picture == Some(PictureMode::Auto) {
+            let said = fields.remove(ABOUT_ROUTE).unwrap_or_default();
+            let said = serde_json::from_value::<PictureRoute>(said)
+                .map_err(|e| format!("model reply was off-schema: {ABOUT_ROUTE}: {e}"))?;
+            route = Some(said);
+        }
+    }
     let sheet: CharacterSheet =
         serde_json::from_value(value).map_err(|e| format!("model reply was off-schema: {e}"))?;
     sheet.validate()?;
-    Ok(sheet)
+    Ok((sheet, route))
 }
 
 impl CharacterSheet {
@@ -546,6 +654,17 @@ mod tests {
             "front_back_symmetric": false,
             "emits": "none",
         })
+    }
+
+    fn parse_sheet(content: &str) -> Result<CharacterSheet, String> {
+        parse_reply(content, None).map(|(sheet, _)| sheet)
+    }
+
+    fn picture(mode: PictureMode) -> Picture {
+        Picture {
+            png: Bytes::from_static(b"png"),
+            mode,
+        }
     }
 
     fn sheet() -> CharacterSheet {
@@ -847,7 +966,7 @@ mod tests {
     /// the sheet needs and land the JSON in `reasoning_content`.
     #[test]
     fn the_call_is_one_shot_with_thinking_off() {
-        let body = llm_body(SYSTEM_PROMPT, "a heron");
+        let body = llm_body(SYSTEM_PROMPT, "a heron", None);
         assert_eq!(
             body["chat_template_kwargs"]["enable_thinking"],
             json!(false)
@@ -868,6 +987,107 @@ mod tests {
             sheet_json().as_object().unwrap().len()
         );
         assert!(body.get("stream").is_none());
+    }
+
+    #[test]
+    fn a_picture_is_shown_and_asked_about() {
+        for (mode, extra) in [
+            (PictureMode::Auto, vec![ABOUT_PICTURE, ABOUT_ROUTE]),
+            (PictureMode::Redraw, vec![ABOUT_PICTURE]),
+        ] {
+            let body = llm_body(SYSTEM_PROMPT, "", Some(&picture(mode)));
+            let parts = &body["messages"][1]["content"];
+            assert_eq!(parts[0]["text"], json!(NO_WORDS));
+            assert_eq!(
+                parts[1]["image_url"]["url"],
+                json!("data:image/png;base64,cG5n")
+            );
+            let schema = &body["response_format"]["json_schema"]["schema"];
+            let required = schema["required"].as_array().unwrap();
+            assert_eq!(
+                required.len(),
+                sheet_json().as_object().unwrap().len() + extra.len()
+            );
+            for field in extra {
+                assert!(required.contains(&json!(field)), "{mode:?}: {field}");
+                assert!(schema["properties"][field].is_object(), "{mode:?}: {field}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_looking_and_the_choosing_come_before_the_sheet() {
+        let format = character_sheet_format(Some(PictureMode::Auto));
+        let written = format["json_schema"]["schema"]["properties"].to_string();
+        let at = |field: &str| written.find(&format!("\"{field}\":")).unwrap();
+        assert!(at(ABOUT_PICTURE) < at(ABOUT_ROUTE));
+        for field in sheet_json().as_object().unwrap().keys() {
+            assert!(at(ABOUT_ROUTE) < at(field), "{field}");
+        }
+    }
+
+    #[test]
+    fn the_route_comes_off_the_reply_before_the_sheet_is_read() {
+        let mut reply = sheet_json();
+        reply[ABOUT_PICTURE] = json!("a scribble of a heron");
+        reply[ABOUT_ROUTE] = json!("redraw");
+        assert_eq!(
+            parse_reply(&reply.to_string(), Some(PictureMode::Auto)).unwrap(),
+            (sheet(), Some(PictureRoute::Redraw))
+        );
+        reply[ABOUT_ROUTE] = json!("collage");
+        for bad in [reply, sheet_json()] {
+            let e = parse_reply(&bad.to_string(), Some(PictureMode::Auto)).unwrap_err();
+            assert!(e.contains(ABOUT_ROUTE), "{e}");
+        }
+        assert_eq!(
+            parse_reply(&sheet_json().to_string(), Some(PictureMode::Photo)).unwrap(),
+            (sheet(), None)
+        );
+    }
+
+    #[test]
+    fn a_route_chosen_by_the_caller_is_told_to_the_model() {
+        assert_eq!(with_picture_rules("a", "b", PictureMode::Auto), "a\n\nb");
+        assert!(with_picture_rules("a", "b", PictureMode::Drawing).ends_with(": \"drawing\"."));
+    }
+
+    #[test]
+    fn a_blind_model_goes_by_the_words_unless_it_would_have_to_look() {
+        for mode in [PictureMode::Auto, PictureMode::Photo, PictureMode::Drawing] {
+            let sent = picture(mode);
+            assert!(what_to_show(Some(&sent), true, "").unwrap().is_some());
+            assert!(
+                what_to_show(Some(&sent), false, "a heron")
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(what_to_show(Some(&sent), false, "").is_err());
+        }
+        let sent = picture(PictureMode::Redraw);
+        assert!(what_to_show(Some(&sent), true, "").unwrap().is_some());
+        assert_eq!(
+            what_to_show(Some(&sent), false, "a heron").unwrap_err(),
+            BLIND_REDRAW
+        );
+        assert!(what_to_show(None, true, "a heron").unwrap().is_none());
+    }
+
+    #[test]
+    fn only_a_request_with_a_picture_is_told_the_route() {
+        let plain = SheetReply {
+            sheet: sheet(),
+            picture_route: None,
+        };
+        assert_eq!(serde_json::to_value(plain).unwrap(), sheet_json());
+        let pictured = SheetReply {
+            sheet: sheet(),
+            picture_route: Some(PictureRoute::Photo),
+        };
+        assert_eq!(
+            serde_json::to_value(pictured).unwrap()["picture_route"],
+            json!("photo")
+        );
     }
 
     fn headers(key: Option<&str>) -> HeaderMap {
@@ -920,6 +1140,12 @@ mod tests {
         assert_eq!(
             reject(&json!({ "text": "   " }).to_string()).0,
             StatusCode::BAD_REQUEST
+        );
+        let pictured = json!({ "text": "", "picture": { "image_b64": "A".repeat(20_000) } });
+        assert!(validate_body(pictured.to_string().as_bytes()).is_ok());
+        assert_eq!(
+            reject(&json!({ "text": "a".repeat(20_000) }).to_string()).0,
+            StatusCode::PAYLOAD_TOO_LARGE
         );
         // A field this endpoint doesn't have would be silently dropped by a plain parse, and the
         // caller would be left wondering why it had no effect. It must name itself.

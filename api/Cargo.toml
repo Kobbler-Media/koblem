@@ -43,9 +43,10 @@ argon2 = "0.6.0"
 sha2 = "0.11.3"
 rand = "0.10.5"
 base64 = "0.23.1"
-# PNG only. `/oneshot` must not hand back a cut-out that draws nothing, and the
-# only way to know is to decode the alpha channel — see routes::oneshot.
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+# PNG: `/oneshot` must not hand back a cut-out that draws nothing, and the only
+# way to know is to decode the alpha channel — see routes::oneshot.
+# JPEG and WebP: what players send — see summon_picture.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 kob-providers = { path = "../../koblibs/kob-providers" }
 kob-audio-norm = { path = "../../koblibs/kob-audio-norm" }
 kob-gpu-gate = { path = "../../koblibs/kob-gpu-gate" }

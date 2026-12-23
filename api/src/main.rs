@@ -34,6 +34,7 @@ mod sampling;
 mod songgen;
 mod strict_json;
 mod stt;
+mod summon_picture;
 mod summon_prompts;
 mod think;
 mod tool_rewrite;

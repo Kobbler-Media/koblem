@@ -335,12 +335,22 @@ pub(crate) struct ImageOutcome {
 /// `error`, never a fallback to the opaque picture.
 pub(crate) async fn render_image(state: &AppState, spec: &ImageSpec) -> ImageOutcome {
     let mut out = ImageOutcome::default();
-    match cutout_render(state, spec, &mut out).await {
-        Ok((b64, backend)) => {
-            out.b64 = Some(b64);
-            out.matting_backend = backend;
-        }
-        Err(e) => out.error = Some(e),
+    if let Err(e) = cutout_render(state, spec, &mut out).await {
+        out.error = Some(e);
+    }
+    out
+}
+
+/// [`render_image`] for a picture that exists already. `matting` names one of flito's
+/// networks or methods; `None` is its default.
+pub(crate) async fn cut_out_picture(
+    state: &AppState,
+    picture: Bytes,
+    matting: Option<&str>,
+) -> ImageOutcome {
+    let mut out = ImageOutcome::default();
+    if let Err(e) = sprite(state, picture, matting, &mut out).await {
+        out.error = Some(e);
     }
     out
 }
@@ -351,7 +361,7 @@ async fn cutout_render(
     state: &AppState,
     spec: &ImageSpec,
     out: &mut ImageOutcome,
-) -> Result<(String, Option<String>), String> {
+) -> Result<(), String> {
     let seed = spec
         .seed
         .unwrap_or_else(|| u64::from(rand::random::<u32>()));
@@ -365,24 +375,42 @@ async fn cutout_render(
         })?;
     out.gate_wait_ms = drawing.gate_wait.as_millis() as u64;
 
-    let (cutout, backend) = cut_out(state, drawing.png).await?;
+    sprite(state, drawing.png, None, out).await
+}
+
+/// matting → alpha check, written into `out`.
+async fn sprite(
+    state: &AppState,
+    picture: Bytes,
+    matting: Option<&str>,
+    out: &mut ImageOutcome,
+) -> Result<(), String> {
+    let (cutout, backend) = cut_out(state, picture, matting).await?;
     (out.width, out.height) = assert_renderable(cutout.to_vec()).await?;
 
     // The `/summon` reply is base64 by contract — a game client that cannot set an
     // Authorization header on an <img> reads the sprite out of the JSON. So this is the ONE
     // encode on the path, at the edge, rather than one on every internal hop (§5a-a).
-    let b64 = base64::engine::general_purpose::STANDARD;
-    Ok((b64.encode(&cutout), backend))
+    out.b64 = Some(base64::engine::general_purpose::STANDARD.encode(&cutout));
+    out.matting_backend = backend;
+    Ok(())
 }
 
 /// Ask flito for an RGBA cut-out, retrying once. Returns the PNG
 /// bytes and the network the service reported.
 ///
-/// Every knob is left unset on purpose: the service's own defaults are the alpha
+/// Every other knob is left unset on purpose: the service's own defaults are the alpha
 /// cut-out, and `bg_mode`/`mask_only` are the two that would quietly produce
 /// something unusable here (a flattened image, or a greyscale mask).
-async fn cut_out(state: &AppState, rendered: Bytes) -> Result<(Bytes, Option<String>), String> {
-    let opts = MatteOptions::default();
+async fn cut_out(
+    state: &AppState,
+    rendered: Bytes,
+    matting: Option<&str>,
+) -> Result<(Bytes, Option<String>), String> {
+    let opts = MatteOptions {
+        model: matting.map(str::to_string),
+        ..MatteOptions::default()
+    };
     let mut last = String::new();
     for attempt in 1..=MATTING_ATTEMPTS {
         match state

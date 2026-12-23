@@ -67,7 +67,7 @@
       <p class="desc">{p.description}</p>
       <textarea
         aria-label={p.label}
-        rows={p.slot === 'character_sheet' ? 24 : 6}
+        rows={['character_sheet', 'picture'].includes(p.slot) ? 24 : 6}
         spellcheck="false"
         bind:value={drafts[p.slot]}></textarea>
       <div class="actions">

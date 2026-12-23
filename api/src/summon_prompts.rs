@@ -34,18 +34,46 @@ visible detail in rich saturated colour, a definite saturated hue of its own whe
 colour is left open, every part clearly separated and readable, the requested medium, \
 style and appearance kept exactly";
 
+/// Follows the character sheet's own text when the player sent a picture. The LLM writes the
+/// `about_` fields first, so it has looked and counted before it decides or describes anything.
+const PICTURE: &str = r#"THE PLAYER SENT A PICTURE, of anything at all, and the thing in it becomes a model in the game. The player's words, when there are any, say what they want of it. Where these paragraphs differ from anything above, they win.
+
+LOOK FIRST. about_picture is written before everything else, in one to three sentences: what kind of picture it is, whether a photograph, a render, or a drawing by hand; which things are in it; which one is the subject, namely the one the player's words name, or else the most prominent; how many eyes, legs, arms, horns, wheels and other features that one has, counted one by one; and whether all of it is inside the frame and in plain view.
+
+THEN THE ROUTE, about_route:
+"photo" cuts the subject out of the picture and makes the model from that. It needs one real or lifelike thing, wholly inside the frame, sharp, hidden by nothing, standing so that its shape can be read: a person with the arms a little away from the body, a toy, a mug, a car from the side, a pet seen from nose to tail. A plain or busy background does not matter.
+"drawing" keeps flat art just as it was drawn, as a paper figure. Choose it only when the player's words ask to keep the drawing as it is.
+"redraw" has an artist who never sees the picture draw the thing afresh from subject. It is the route for everything that would make a poor model by itself: every scribble, sketch, cartoon or other flat drawing, because it has no depth; a person or animal cut off by the frame, such as a head and shoulders or someone sitting behind a table; several things that touch or overlap; heavy blur; arms folded, or something held in front of the body. It is also the route whenever the player's words change what the picture shows: "make him a pirate" is a redraw.
+
+SUBJECT FOR "photo" AND "drawing" says what the picture shows: what it is first, then its colours, materials and features as they are there, in the pose and from the angle they have there. Choose no pose, no angle and no open hands, and add nothing that cannot be seen. facing is where its front points in this picture: "right" or "left" for the side of the picture it looks or moves towards, "viewer" when it faces out of the picture or has no front. parts lists only moving parts that can be seen, with the number that can be seen.
+
+SUBJECT FOR "redraw" is all the artist gets, so whatever it leaves out is lost. Name the thing first, by the player's words when there are any, then give every part with its count as a word, its colour, its shape, its size beside the others and its place on the body, in 50 to 100 words. Keep everything that makes it this one: the colours, the odd proportions, the lopsided and misplaced bits, the silly additions, the expression. A dog with five legs and one enormous eye keeps five legs and one enormous eye; never correct it into the ordinary animal, and never swap a colour for a likelier one. Then make the changes the player's words ask for, and no others.
+From a drawing, begin subject with the thing as "a solid three-dimensional toy", smoothly rounded and shaded, and turn flat marks into solid things: a line that stands for a leg is a sturdy leg, a filled patch is a rounded volume, a dot is a bead of an eye. A part that was only outlined takes a colour that suits its neighbours. Colouring-in, however patchy or streaky, is one even colour. Say only what the thing has: paper, pens, crayons, strokes, scribbles and sketches are mentioned nowhere but in about_picture, not in subject, name or sound_desc.
+From a photograph, describe the real thing in its real materials, never as a toy. Describe it whole, from top to bottom, and put into words everything the frame cut off or something hid, in a plain, neutral way that matches the rest: a head and shoulders in a blue jumper is a person standing at full length in a blue jumper, plain dark trousers and brown shoes. When the feet, paws or wheels are outside the frame, subject always ends with what is worn or found from the waist down to the ground. Leave out the table, the other things and the surroundings.
+Pose, angle, facing and hands follow the rules further above, except that a thing shown from the front stays seen from the front and one shown from the side stays seen from the side, its head or front end pointing the same way as in the picture. Subject always says which, "seen from the side, its head pointing to the left", and facing agrees with it.
+
+PEOPLE are described only by what is seen, as a game character: hair, build, clothes, colours, accessories, fully dressed in the clothes of the picture. Never identify anybody or guess at a name, not even of someone famous; name is a short description, such as "Woman in a Yellow Raincoat", unless the player's words give one.
+
+height_m, speed_mps and mass_kg are those of the real thing the picture stands for, never of a toy, a screen or a sheet of paper."#;
+
 const SOUND_RULES: &str = "single short sound effect, dry, close-miked, mono, no reverb, no echo, \
 no background noise, no music, no speech, starts immediately";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SummonPrompt {
     CharacterSheet,
+    Picture,
     ImageRules,
     SoundRules,
 }
 
 impl SummonPrompt {
-    pub const ALL: [Self; 3] = [Self::CharacterSheet, Self::ImageRules, Self::SoundRules];
+    pub const ALL: [Self; 4] = [
+        Self::CharacterSheet,
+        Self::Picture,
+        Self::ImageRules,
+        Self::SoundRules,
+    ];
 
     pub fn from_slot(slot: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|p| p.slot() == slot)
@@ -54,6 +82,7 @@ impl SummonPrompt {
     pub fn slot(self) -> &'static str {
         match self {
             Self::CharacterSheet => "character_sheet",
+            Self::Picture => "picture",
             Self::ImageRules => "image_rules",
             Self::SoundRules => "sound_rules",
         }
@@ -62,6 +91,7 @@ impl SummonPrompt {
     pub fn label(self) -> &'static str {
         match self {
             Self::CharacterSheet => "Character sheet",
+            Self::Picture => "Player's picture",
             Self::ImageRules => "Picture rules",
             Self::SoundRules => "Sound rules",
         }
@@ -73,6 +103,11 @@ impl SummonPrompt {
                 "The system message that turns a player's line into a sheet: what the thing looks \
                  like, how it is posed, its size and its moving parts. The reply's fields are fixed \
                  by the game, so keep them all."
+            }
+            Self::Picture => {
+                "Follows the character sheet's text when the player sent a picture: when to use the \
+                 picture itself, when to draw the thing anew, and how to describe it. The reply's \
+                 about_picture and about_route, and the routes photo, drawing and redraw, are fixed."
             }
             Self::ImageRules => {
                 "Fills {image_rules} in a summon's picture prompt, after the sheet's description. \
@@ -88,6 +123,7 @@ impl SummonPrompt {
     pub fn default_body(self) -> &'static str {
         match self {
             Self::CharacterSheet => character_sheet::SYSTEM_PROMPT,
+            Self::Picture => PICTURE,
             Self::ImageRules => IMAGE_RULES,
             Self::SoundRules => SOUND_RULES,
         }
@@ -137,6 +173,23 @@ mod tests {
             "the requested medium, style and appearance kept exactly",
         ] {
             assert!(IMAGE_RULES.contains(wanted), "missing {wanted}");
+        }
+    }
+
+    #[test]
+    fn the_picture_text_names_the_fields_and_every_route() {
+        for wanted in [
+            "about_picture",
+            "about_route",
+            "\"photo\"",
+            "\"drawing\"",
+            "\"redraw\"",
+            "cut off by the frame",
+            "the most prominent",
+            "Never identify anybody",
+            "make him a pirate",
+        ] {
+            assert!(PICTURE.contains(wanted), "missing {wanted}");
         }
     }
 

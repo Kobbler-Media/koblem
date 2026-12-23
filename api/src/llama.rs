@@ -673,6 +673,17 @@ impl LlamaClient {
     /// parent, so it NEVER spawns the child — and returns `None` while the child
     /// is unloaded rather than loading the weights to answer a metadata question.
     pub async fn context_length(&self) -> Option<u32> {
+        let v = self.props().await?;
+        // llama.cpp reports it under the slot defaults; fall back to a top-level
+        // n_ctx for older/newer shapes rather than guessing.
+        v.get("default_generation_settings")
+            .and_then(|d| d.get("n_ctx"))
+            .or_else(|| v.get("n_ctx"))
+            .and_then(|n| n.as_u64())
+            .map(|n| n as u32)
+    }
+
+    async fn props(&self) -> Option<Value> {
         let resp = self
             .http
             .get(format!("{}/props", self.base()))
@@ -682,15 +693,24 @@ impl LlamaClient {
         if !resp.status().is_success() {
             return None;
         }
-        let v: Value = resp.json().await.ok()?;
-        // llama.cpp reports it under the slot defaults; fall back to a top-level
-        // n_ctx for older/newer shapes rather than guessing.
-        v.get("default_generation_settings")
-            .and_then(|d| d.get("n_ctx"))
-            .or_else(|| v.get("n_ctx"))
-            .and_then(|n| n.as_u64())
-            .map(|n| n as u32)
+        resp.json().await.ok()
     }
+
+    /// Does the model behind the current URL accept `image_url` content parts?
+    ///
+    /// `/props` answers this for images, unlike for audio, but not while the
+    /// weights are unloaded. No answer counts as yes: every model koblem runs
+    /// sees images, and one that does not fails the call by itself.
+    pub async fn image_input_supported(&self) -> bool {
+        sees_images(self.props().await.as_ref())
+    }
+}
+
+fn sees_images(props: Option<&Value>) -> bool {
+    props
+        .and_then(|p| p.pointer("/modalities/vision"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
 }
 
 fn extract_str(assembled: &Value, key: &str) -> Option<String> {
@@ -744,6 +764,15 @@ pub enum Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_model_that_says_so_is_blind() {
+        let says = |vision: Value| json!({ "modalities": { "vision": vision } });
+        assert!(sees_images(Some(&says(json!(true)))));
+        assert!(!sees_images(Some(&says(json!(false)))));
+        assert!(sees_images(Some(&json!({ "n_ctx": 4096 }))));
+        assert!(sees_images(None));
+    }
 
     // The LLM is now a normal budget-scheduled service: it does NOT bounce just
     // because another service is rendering (the budget admits both on separate

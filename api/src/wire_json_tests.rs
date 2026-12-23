@@ -1206,6 +1206,7 @@ fn summon_ready_stage_json() {
             sound_ok: false,
             render_ms: 12_400,
             gate_wait_ms: 4200,
+            picture_route: None,
         },
         json!({
             "sheet_ok": true,

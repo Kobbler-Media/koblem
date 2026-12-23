@@ -73,7 +73,7 @@ pub fn card_to_gate(r: &GpuCard) -> Card {
 
 // ── gpu_engine_config ─────────────────────────────────────────────────────────
 
-/// `(service, peak_mb, home_gpu, candidate_gpus, evictable_by, relocatable, rules_json, updated_at)`
+/// `(service, peak_mb, home_gpu, candidate_gpus, evictable_by, relocatable, rules_json, updated_at, auto_evict)`
 /// as returned by the config queries.
 type EngineConfigTuple = (
     String,
@@ -84,6 +84,7 @@ type EngineConfigTuple = (
     bool,
     String,
     OffsetDateTime,
+    bool,
 );
 
 /// List the per-service configs of every service this build runs. A retired
@@ -93,7 +94,7 @@ pub async fn list_engine_configs(pool: &PgPool) -> Result<Vec<GpuEngineConfig>> 
     let rows: Vec<EngineConfigTuple> = sqlx::query_as(
         r#"
         SELECT service, peak_mb, home_gpu, candidate_gpus, evictable_by, relocatable,
-               rules_json, updated_at
+               rules_json, updated_at, auto_evict
         FROM gpu_engine_config
         ORDER BY service
         "#,
@@ -120,6 +121,7 @@ pub async fn upsert_engine_config(
     candidate_gpus: &[String],
     evictable_by: &[String],
     relocatable: bool,
+    auto_evict: bool,
     rules_json: &str,
 ) -> Result<GpuEngineConfig> {
     let cands = Value::Array(
@@ -137,24 +139,27 @@ pub async fn upsert_engine_config(
     let row: EngineConfigTuple = sqlx::query_as(
         r#"
         INSERT INTO gpu_engine_config
-            (service, peak_mb, home_gpu, candidate_gpus, evictable_by, relocatable, rules_json, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+            (service, peak_mb, home_gpu, candidate_gpus, evictable_by, relocatable, rules_json,
+             auto_evict, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
         ON CONFLICT (service) DO UPDATE SET
             peak_mb = $2, home_gpu = $3, candidate_gpus = $4,
-            evictable_by = $5, relocatable = $6, rules_json = $7, updated_at = NOW()
+            evictable_by = $5, relocatable = $6, rules_json = $7,
+            auto_evict = $8, updated_at = NOW()
         RETURNING service, peak_mb, home_gpu, candidate_gpus, evictable_by, relocatable,
-                  rules_json, updated_at
+                  rules_json, updated_at, auto_evict
         "#,
-        )
-        .bind(service)
-        .bind(peak_mb)
-        .bind(home_gpu)
-        .bind(&cands)
-        .bind(&evicts)
-        .bind(relocatable)
-        .bind(rules_json)
-        .fetch_one(pool)
-        .await?;
+    )
+    .bind(service)
+    .bind(peak_mb)
+    .bind(home_gpu)
+    .bind(&cands)
+    .bind(&evicts)
+    .bind(relocatable)
+    .bind(rules_json)
+    .bind(auto_evict)
+    .fetch_one(pool)
+    .await?;
     Ok(engine_from_tuple(row))
 }
 
@@ -186,6 +191,7 @@ fn engine_from_tuple(r: EngineConfigTuple) -> GpuEngineConfig {
         relocatable: r.5,
         rules_json: r.6,
         updated_at: r.7.format(&Rfc3339).ok(),
+        auto_evict: r.8,
     }
 }
 
@@ -220,6 +226,7 @@ pub async fn load_into_gate(pool: &PgPool, gpu: &kob_gpu_gate::GpuLock) -> Resul
     let configs = list_engine_configs(pool).await?;
     for cfg in &configs {
         if let Some((kind, desc)) = engine_to_gate(cfg) {
+            gpu.set_auto_evict(kind, cfg.auto_evict);
             gpu.set_engine_config(kind, desc);
         }
     }
@@ -248,7 +255,9 @@ mod tests {
             false,
             String::new(),
             OffsetDateTime::UNIX_EPOCH,
+            false,
         ));
         assert_eq!(row.evictable_by, vec!["flux", "sa3", "llm"]);
+        assert!(!row.auto_evict);
     }
 }

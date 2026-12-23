@@ -124,9 +124,7 @@ impl Planner {
                 if matches!(kind, ServiceKind::Pixal3d) {
                     continue;
                 }
-                // Holds 0.2 GiB while idle and gives it back in a quarter of a second, so a
-                // job that needs the card loses nothing by evicting it only then.
-                if matches!(kind, ServiceKind::Flito) {
+                if !self.gate.auto_evict(kind) {
                     continue;
                 }
                 if wanted.contains(&kind) {
@@ -257,8 +255,12 @@ mod tests {
     }
 
     #[test]
-    fn flito_stays_until_something_needs_the_card() {
-        let p = Planner::new(gate_with(&[(ServiceKind::Flito, 717)]));
+    fn a_service_with_auto_evict_off_stays_loaded() {
+        let g = gate_with(&[(ServiceKind::Flito, 717)]);
+        let p = Planner::new(g.clone());
+        assert_eq!(p.reclaimable(&[], &[]), vec![ServiceKind::Flito]);
+
+        g.set_auto_evict(ServiceKind::Flito, false);
         let pending = vec![job("j1", JobKind::Krea2, JobState::Queued)];
         assert!(p.reclaimable(&[], &[]).is_empty());
         assert!(p.reclaimable(&pending, &[]).is_empty());

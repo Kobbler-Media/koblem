@@ -190,13 +190,14 @@ pub async fn gpu(ctx: &Ctx, cmd: GpuCmd) -> Result<()> {
             }
             for e in &body.engines {
                 println!(
-                    "{:<12} {} MB  home={}  candidates=[{}]  evictable_by=[{}]{}",
+                    "{:<12} {} MB  home={}  candidates=[{}]  evictable_by=[{}]{}{}",
                     e.service,
                     e.peak_mb,
                     e.home_gpu,
                     e.candidate_gpus.join(","),
                     e.evictable_by.join(","),
-                    if e.relocatable { "  relocatable" } else { "" }
+                    if e.relocatable { "  relocatable" } else { "" },
+                    if e.auto_evict { "" } else { "  stays loaded" }
                 );
             }
             Ok(())
@@ -261,6 +262,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(e.engines[0].evictable_by, vec!["flux", "songgen"]);
+        assert!(e.engines[0].auto_evict);
         assert!(e.engines[0].relocatable);
     }
 

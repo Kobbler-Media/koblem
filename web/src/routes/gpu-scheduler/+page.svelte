@@ -5,6 +5,7 @@
   // budget). Live-editable so tuning the load-bearing peak table never needs a
   // recompile (handoff §8b).
   import { onMount, onDestroy } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import {
     listGpuCards,
     toggleGpuCard,
@@ -23,6 +24,8 @@
   let error = $state('');
   let actionInFlight = $state(false);
   let savedService = $state('');
+
+  const wide = new MediaQuery('min-width: 761px', true);
 
   // Editable working copies of each engine config, keyed by service.
   let drafts = $state<Record<string, GpuEngineConfig>>({});
@@ -125,6 +128,7 @@
         candidate_gpus: d.candidate_gpus,
         evictable_by: d.evictable_by,
         relocatable: d.relocatable,
+        auto_evict: d.auto_evict,
         rules_json: d.rules_json ?? ''
       });
       savedService = service;
@@ -153,6 +157,10 @@
     ltx: 'Video (LTX-2.5)',
     flito: 'Bg removal + 3D (flito)'
   };
+  // The gate never unloads these for being idle, whatever auto_evict says: `is_standing` in
+  // kob-gpu-gate, and pixal3d in the queue's planner.
+  const ALWAYS_LOADED = ['llm', 'text_embed', 'pixal3d'];
+
   function serviceLabel(name: string): string {
     return SERVICE_LABELS[name] ?? name;
   }
@@ -169,12 +177,8 @@
     <div>
       <h1>GPU Scheduler</h1>
       <p class="muted">
-        Pure VRAM-budget placement across both cards — no lanes. A service is admitted to a card iff
-        its tested peak fits the remaining budget, else it evicts the residents that NAME it as an
-        evictor (relocating the ones that fit elsewhere), else it queues. Eviction is named &amp;
-        relational — each service declares who may evict it; a service with no evictors is never
-        auto-evicted. Edit each service's peak, home GPU, candidates, who-can-evict-it and the
-        relocatable flag; toggle a card off to drain it. Changes apply live — no restart.
+        A service goes on a card when its peak fits the free budget. If it doesn't fit, it evicts
+        services that list it under "Can be evicted by", or waits. Changes apply live.
       </p>
     </div>
   </header>
@@ -238,23 +242,37 @@
     <!-- Per-service config -->
     <div class="card">
       <h3>Service placement config</h3>
-      <p class="muted small">
-        Peak = tested worst-case VRAM (+margin) reserved while resident. Home = where
-        un-targeted/direct requests land. Candidates = cards the gate may place on (home first, then
-        spill). "Can be evicted by" = the named services allowed to boot this one to reclaim its
-        card; none selected = never auto-evicted.
-      </p>
+      <details class="help">
+        <summary>What the settings mean</summary>
+        <dl>
+          <dt>Peak</dt>
+          <dd>The most VRAM it has been measured using, reserved while it is loaded.</dd>
+          <dt>Home GPU</dt>
+          <dd>The card it is placed on first.</dd>
+          <dt>Candidates</dt>
+          <dd>Every card it may be placed on.</dd>
+          <dt>Can be evicted by</dt>
+          <dd>Services that may push it off its card. With none selected, nothing can.</dd>
+          <dt>Relocatable</dt>
+          <dd>It may move to another card instead of being unloaded.</dd>
+          <dt>Auto evict</dt>
+          <dd>
+            Unload it once it sits idle and nothing in the queue wants it. Off keeps it loaded until
+            a service that may evict it needs the card.
+          </dd>
+        </dl>
+      </details>
       <div class="engines">
         {#each engines as eng (eng.service)}
           {const d = $derived(drafts[eng.service])}
           {#if d}
             <div class="engine-row">
               <div class="engine-name">{serviceLabel(eng.service)}</div>
-              <label class="fld">
+              <label class="fld peak">
                 <span>Peak (MiB)</span>
                 <input type="number" min="0" step="100" bind:value={d.peak_mb} />
               </label>
-              <label class="fld">
+              <label class="fld home">
                 <span>Home GPU</span>
                 <select bind:value={d.home_gpu}>
                   <option value="">(none)</option>
@@ -270,6 +288,7 @@
                     <button
                       type="button"
                       class={['chip', { on: d.candidate_gpus.includes(c.uuid) }]}
+                      aria-pressed={d.candidate_gpus.includes(c.uuid)}
                       onclick={() => toggleCandidate(eng.service, c.uuid)}
                     >
                       {c.label}
@@ -277,35 +296,46 @@
                   {/each}
                 </div>
               </div>
-              <div class="fld candidates evictors">
-                <span>Can be evicted by</span>
+              <details class="evictors" open={wide.current}>
+                <summary>
+                  Can be evicted by
+                  <span class="count">
+                    {d.evictable_by.length === 0 ? 'nothing' : d.evictable_by.length}
+                  </span>
+                </summary>
                 <div class="chips">
                   {#each allServiceIds.filter((s) => s !== eng.service) as svc (svc)}
                     <button
                       type="button"
                       class={['chip', { on: d.evictable_by.includes(svc) }]}
+                      aria-pressed={d.evictable_by.includes(svc)}
                       onclick={() => toggleEvictor(eng.service, svc)}
                     >
                       {serviceLabel(svc)}
                     </button>
                   {/each}
                 </div>
-                {#if d.evictable_by.length === 0}
-                  <span class="never">never auto-evicted</span>
-                {/if}
-              </div>
+              </details>
               <div class="flags">
-                <label class="fld reloc">
+                <label class="flag">
                   <input type="checkbox" bind:checked={d.relocatable} />
                   <span>Relocatable</span>
                 </label>
+                {#if ALWAYS_LOADED.includes(eng.service)}
+                  <span class="muted small">Never unloaded when idle</span>
+                {:else}
+                  <label class="flag">
+                    <input type="checkbox" bind:checked={d.auto_evict} />
+                    <span>Auto evict</span>
+                  </label>
+                {/if}
               </div>
               <label class="fld rules">
                 <span>Rules (JSON)</span>
                 <input type="text" placeholder="(reserved)" bind:value={d.rules_json} />
               </label>
               <button
-                class="btn-pri sm"
+                class="btn-pri sm save"
                 disabled={actionInFlight}
                 onclick={() => saveEngine(eng.service)}
               >
@@ -431,16 +461,55 @@
   }
   .engine-row {
     display: grid;
-    grid-template-columns: 1.3fr 0.8fr 1fr 1.6fr 2fr 0.9fr 1.1fr 0.7fr;
+    grid-template-columns: 110px minmax(150px, 1fr) minmax(200px, 1.4fr) minmax(130px, 1fr);
+    grid-template-areas:
+      'name name flags save'
+      'peak home cands rules'
+      'evict evict evict evict';
     align-items: end;
-    gap: 10px;
-    padding: 10px 0;
+    gap: 12px;
+    padding: 16px 0;
     border-bottom: 1px solid var(--ring);
   }
+  .engine-name {
+    grid-area: name;
+  }
+  .peak {
+    grid-area: peak;
+  }
+  .home {
+    grid-area: home;
+  }
+  .candidates {
+    grid-area: cands;
+  }
+  .rules {
+    grid-area: rules;
+  }
+  .evictors {
+    grid-area: evict;
+  }
+  .save {
+    grid-area: save;
+    justify-self: end;
+  }
   .flags {
+    grid-area: flags;
     display: flex;
-    flex-direction: column;
-    gap: 4px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+  }
+  .flags .small {
+    margin: 0;
+  }
+  .flag {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--ink);
+    cursor: pointer;
   }
   .engine-row:last-child {
     border-bottom: none;
@@ -469,23 +538,34 @@
     width: 100%;
     box-sizing: border-box;
   }
-  .fld.reloc {
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    color: var(--ink);
-  }
-  .candidates .chips {
+  .chips {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
   }
-  .evictors .never {
-    font-size: 10px;
+  summary {
+    cursor: pointer;
+    font-size: 12px;
     color: var(--muted);
-    font-style: italic;
-    margin-top: 2px;
+  }
+  .evictors .chips {
+    margin-top: 6px;
+  }
+  .count {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .help dl {
+    margin: 8px 0 0;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .help dt {
+    font-weight: 600;
+  }
+  .help dd {
+    margin: 0 0 6px;
+    color: var(--muted);
   }
   .chip {
     background: var(--bg-2);
@@ -527,5 +607,72 @@
   .btn-pri:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+  @media (max-width: 760px) {
+    .page {
+      margin: 12px auto;
+      padding: 0 12px;
+    }
+    .card {
+      padding: 14px;
+    }
+    .engine-row {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-areas:
+        'name name'
+        'peak home'
+        'cands cands'
+        'flags flags'
+        'evict evict'
+        'rules rules'
+        'save save';
+      padding: 18px 0;
+    }
+    .engine-name {
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .fld {
+      font-size: 13px;
+    }
+    /* iOS zooms the page when a focused field is under 16px. */
+    .fld input[type='number'],
+    .fld input[type='text'],
+    .fld select {
+      font-size: 16px;
+      min-height: 44px;
+    }
+    .chips {
+      gap: 8px;
+    }
+    .chip {
+      min-height: 40px;
+      padding: 8px 12px;
+      font-size: 14px;
+    }
+    .flag {
+      min-height: 44px;
+      gap: 10px;
+      font-size: 15px;
+    }
+    .flag input {
+      width: 20px;
+      height: 20px;
+    }
+    summary {
+      padding: 12px 0;
+      font-size: 14px;
+    }
+    .evictors .chips {
+      margin-top: 0;
+    }
+    .btn-sec,
+    .btn-pri {
+      min-height: 44px;
+      font-size: 15px;
+    }
+    .save {
+      justify-self: stretch;
+    }
   }
 </style>

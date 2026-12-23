@@ -5677,9 +5677,11 @@ export interface GpuEngineConfig {
   candidate_gpus: string[];
   /// Named, relational eviction rule: the service NAMES allowed to evict THIS
   /// service. "flux can evict the LLM" => llm.evictable_by includes "flux".
-  /// Empty = never auto-evicted (replaces the old numeric `priority`/`pinned`).
+  /// Empty = nothing may (replaces the old numeric `priority`/`pinned`).
   evictable_by: string[];
   relocatable: boolean;
+  /// Unload it once it has sat idle with nothing in the queue wanting it.
+  auto_evict: boolean;
   /// Reserved for future conditional eviction rules (stored + shown).
   rules_json: string;
   updated_at: string;
@@ -5734,6 +5736,7 @@ export function upsertGpuEngineConfig(
     candidate_gpus: string[];
     evictable_by: string[];
     relocatable: boolean;
+    auto_evict: boolean;
     rules_json: string;
   }
 ): Promise<{ engine: GpuEngineConfig }> {

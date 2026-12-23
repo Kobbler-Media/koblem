@@ -215,13 +215,19 @@ struct UpsertEngineBody {
     #[serde(default)]
     candidate_gpus: Vec<String>,
     /// Named, relational eviction set: the `ServiceKind` names allowed to evict
-    /// THIS service. Empty = never auto-evicted (replaces the old `priority`).
+    /// THIS service. Empty = nothing may (replaces the old `priority`).
     #[serde(default)]
     evictable_by: Vec<String>,
     #[serde(default)]
     relocatable: bool,
+    #[serde(default = "auto_evict_default")]
+    auto_evict: bool,
     #[serde(default)]
     rules_json: String,
+}
+
+fn auto_evict_default() -> bool {
+    true
 }
 
 /// `PUT /api/v1/gpu/scheduler/engines/{service}` — validate + upsert a service's
@@ -257,6 +263,7 @@ async fn upsert_engine(
         &body.candidate_gpus,
         &body.evictable_by,
         body.relocatable,
+        body.auto_evict,
         &body.rules_json,
     )
     .await
@@ -268,6 +275,7 @@ async fn upsert_engine(
     // re-syncs any resident placement of this kind, so a live peak / eviction-rule
     // edit takes effect immediately.
     if let Some((gk, desc)) = gpu_scheduler::engine_to_gate(&row) {
+        state.gpu.set_auto_evict(gk, row.auto_evict);
         state.gpu.set_engine_config(gk, desc);
         // Always-resident (the LLM, the text embedder): reseed so a home/candidate
         // change re-homes its standing reservation instead of stranding it on the

@@ -34,6 +34,7 @@ mod sampling;
 mod songgen;
 mod strict_json;
 mod stt;
+mod summon_prompts;
 mod think;
 mod tool_rewrite;
 mod tts_breeze;
@@ -727,6 +728,7 @@ async fn main() {
         .merge(routes::oneshot::routes())
         .merge(routes::character_sheet::routes())
         .merge(routes::summon::routes())
+        .merge(routes::summon_prompts::routes())
         .merge(routes::ltx_video::routes())
         .merge(routes::minimax_h3::routes())
         .merge(routes::ltx_director::routes())

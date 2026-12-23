@@ -22,11 +22,12 @@
 //! `oneshot::render_image` and `oneshot::render_sound` verbatim, and the sheet is
 //! `character_sheet::sheet_for`. This module is the ordering and the wire format.
 //!
-//! **Prompts arrive as templates.** The caller owns its prompt wrapping (framing,
-//! house style, the constraints that keep the matte usable) but cannot fill in
-//! the subject until the sheet exists — which is the round trip this route
-//! removes. So `image.positive` may contain `{subject}` and `sound.prompt`
-//! `{sound_desc}`, and the sheet's values are substituted in here.
+//! **Prompts arrive as templates.** The caller cannot fill in the subject until
+//! the sheet exists — which is the round trip this route removes. So
+//! `image.positive` may contain `{subject}` and `sound.prompt` `{sound_desc}`,
+//! and the sheet's values are substituted in here. `{image_rules}` and
+//! `{sound_rules}` stand for the wording in [`crate::summon_prompts`], which is
+//! edited on the Prompts page rather than deployed.
 
 use std::convert::Infallible;
 use std::time::{Duration, Instant};
@@ -53,6 +54,7 @@ use crate::repositories::gpu_logs::CreateLog;
 use crate::routes::character_sheet;
 use crate::routes::oneshot::{self, ImageSpec, SoundSpec};
 use crate::routes::tier2_helpers::{extract_caller, log_async};
+use crate::summon_prompts::{self, SummonPrompt};
 
 /// Prompt templates only, same as `/oneshot`.
 const SUMMON_BODY_LIMIT: usize = 256 * 1024;
@@ -75,6 +77,8 @@ const CHANNEL: usize = 8;
 /// caller that wants an exact prompt.
 const SUBJECT: &str = "{subject}";
 const SOUND_DESC: &str = "{sound_desc}";
+const IMAGE_RULES: &str = "{image_rules}";
+const SOUND_RULES: &str = "{sound_rules}";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -254,7 +258,11 @@ async fn run(state: AppState, req: SummonRequest, caller: Option<String>, emit: 
     let started = Instant::now();
     let text = req.text.trim().to_string();
 
-    let sheet = character_sheet::sheet_for(&state, &text, caller.clone()).await;
+    let (sheet, image_rules, sound_rules) = tokio::join!(
+        character_sheet::sheet_for(&state, &text, caller.clone()),
+        summon_prompts::text(&state.db, SummonPrompt::ImageRules),
+        summon_prompts::text(&state.db, SummonPrompt::SoundRules),
+    );
     // A missing sheet costs the game its size and its name, and it must not also
     // cost it the summon: the player's own line stands in as the subject so the
     // render still happens. The caller has its own fallback sheet for the rest.
@@ -262,8 +270,8 @@ async fn run(state: AppState, req: SummonRequest, caller: Option<String>, emit: 
         Ok(s) => (s.subject.as_str(), s.sound_desc.as_str()),
         Err(_) => (text.as_str(), text.as_str()),
     };
-    let image_spec = image_spec(req.image.as_ref(), subject);
-    let sound_spec = sound_spec(req.sound.as_ref(), sound_desc);
+    let image_spec = image_spec(req.image.as_ref(), subject, &image_rules);
+    let sound_spec = sound_spec(req.sound.as_ref(), sound_desc, &sound_rules);
 
     let alive = match &sheet {
         Ok(s) => emit.stage(Stage::Sheet, s).await,
@@ -388,24 +396,32 @@ async fn sound_leg(
 
 // ── prompt templates ─────────────────────────────────────────────────────────
 
-fn image_spec(spec: Option<&ImageSpec>, subject: &str) -> ImageSpec {
+/// The rules go in before the sheet's words, so a player who types a placeholder
+/// gets it drawn rather than expanded.
+fn image_spec(spec: Option<&ImageSpec>, subject: &str, rules: &str) -> ImageSpec {
     let template = spec.map_or(SUBJECT, |s| s.positive.as_str());
     ImageSpec {
-        positive: template.replace(SUBJECT, subject.trim()).trim().to_string(),
+        positive: template
+            .replace(IMAGE_RULES, rules.trim())
+            .replace(SUBJECT, subject.trim())
+            .trim()
+            .to_string(),
         seed: spec.and_then(|s| s.seed),
     }
 }
 
 /// `None` = silence, which is a valid answer rather than a failure: either the
 /// sheet named no noise, or filling the template left nothing to render.
-fn sound_spec(spec: Option<&SoundSpec>, sound_desc: &str) -> Option<SoundSpec> {
+fn sound_spec(spec: Option<&SoundSpec>, sound_desc: &str, rules: &str) -> Option<SoundSpec> {
     let template = spec.map_or(SOUND_DESC, |s| s.prompt.as_str());
     // A template that never mentions the sheet is an explicit prompt and stands
     // whatever the sheet said; one that does is silent when the sheet is.
     if template.contains(SOUND_DESC) && sound_desc.trim().is_empty() {
         return None;
     }
-    let prompt = template.replace(SOUND_DESC, sound_desc.trim());
+    let prompt = template
+        .replace(SOUND_RULES, rules.trim())
+        .replace(SOUND_DESC, sound_desc.trim());
     let prompt = prompt.trim();
     (!prompt.is_empty()).then(|| SoundSpec {
         prompt: prompt.to_string(),
@@ -556,15 +572,26 @@ mod tests {
                 Some(spec("{subject} beside {subject}")),
                 "a grey heron beside a grey heron",
             ),
+            (
+                "rules",
+                Some(spec("{subject}, {image_rules}")),
+                "a grey heron, on white",
+            ),
             ("verbatim", Some(spec("an exact prompt")), "an exact prompt"),
             ("no spec", None, "a grey heron"),
         ];
         for (label, spec, expected) in cases {
-            let out = image_spec(spec.as_ref(), "  a grey heron  ");
+            let out = image_spec(spec.as_ref(), "  a grey heron  ", " on white ");
             assert_eq!(out.positive, expected, "{label}");
         }
+        let out = image_spec(
+            Some(&spec("{subject}, {image_rules}")),
+            "a sign saying {image_rules}",
+            "on white",
+        );
+        assert_eq!(out.positive, "a sign saying {image_rules}, on white");
         // The seed is the caller's and passes straight through.
-        let out = image_spec(Some(&spec("{subject}")), "a heron");
+        let out = image_spec(Some(&spec("{subject}")), "a heron", "on white");
         assert_eq!(out.seed, Some(7));
     }
 
@@ -577,12 +604,18 @@ mod tests {
             seconds: Some(2.0),
             seed: None,
         };
-        let cases: [(&str, Option<SoundSpec>, &str, Option<&str>); 5] = [
+        let cases: [(&str, Option<SoundSpec>, &str, Option<&str>); 6] = [
             (
                 "wrapped",
                 Some(spec("{sound_desc}, dry, mono")),
                 "a harsh squawk",
                 Some("a harsh squawk, dry, mono"),
+            ),
+            (
+                "rules",
+                Some(spec("{sound_desc}, placid, {sound_rules}")),
+                "a harsh squawk",
+                Some("a harsh squawk, placid, no echo"),
             ),
             ("no spec", None, "a harsh squawk", Some("a harsh squawk")),
             (
@@ -600,12 +633,17 @@ mod tests {
             ),
         ];
         for (label, spec, desc, expected) in cases {
-            let out = sound_spec(spec.as_ref(), desc);
+            let out = sound_spec(spec.as_ref(), desc, "no echo");
             assert_eq!(out.as_ref().map(|s| s.prompt.as_str()), expected, "{label}");
         }
         // The knobs are the caller's; `/oneshot`'s own defaults apply to a null.
-        let out = sound_spec(Some(&spec("{sound_desc}")), "a squawk").unwrap();
+        let out = sound_spec(Some(&spec("{sound_desc}")), "a squawk", "no echo").unwrap();
         assert_eq!(out.seconds, Some(2.0));
-        assert!(sound_spec(None, "a squawk").unwrap().seconds.is_none());
+        assert!(
+            sound_spec(None, "a squawk", "no echo")
+                .unwrap()
+                .seconds
+                .is_none()
+        );
     }
 }

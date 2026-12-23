@@ -343,6 +343,16 @@ export interface PromptTemplateBody {
   default_body: string;
 }
 
+export interface SummonPrompt {
+  slot: string;
+  label: string;
+  description: string;
+  body: string;
+  default_body: string;
+  is_overridden: boolean;
+  updated_at?: string;
+}
+
 export interface PromptVariableSummary {
   media_kind: MediaKindKey;
   name: string;

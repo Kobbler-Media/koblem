@@ -294,6 +294,7 @@ import type {
   PromptTemplatesOverview,
   PromptTemplateBody,
   PromptVariableSummary,
+  SummonPrompt,
   PromptVariableListItem,
   PromptFixtureSummary,
   RenderPreviewRequest,
@@ -552,6 +553,23 @@ export function listPromptFixtures(): Promise<PromptFixtureSummary[]> {
 
 export function getPromptContextSchema(): Promise<ContextSchemaField[]> {
   return request('/api/v1/settings/prompt-templates/context-schema');
+}
+
+// ── Summon prompts ───────────────────────────────────────────────────
+
+export function listSummonPrompts(): Promise<SummonPrompt[]> {
+  return request('/api/v1/settings/summon-prompts');
+}
+
+export function saveSummonPrompt(slot: string, body: string): Promise<void> {
+  return request(`/api/v1/settings/summon-prompts/${slot}`, {
+    method: 'PUT',
+    body: JSON.stringify({ body })
+  });
+}
+
+export function resetSummonPrompt(slot: string): Promise<void> {
+  return request(`/api/v1/settings/summon-prompts/${slot}`, { method: 'DELETE' });
 }
 
 // ── Grammars ─────────────────────────────────────────────────────────

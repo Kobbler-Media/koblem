@@ -29,6 +29,7 @@
     deleteGrammar
   } from '#lib/api/client.ts';
   import JsonBlock from '#lib/components/JsonBlock.svelte';
+  import SummonPrompts from '#lib/components/SummonPrompts.svelte';
 
   type TabKey = 'system' | 'user' | 'variables';
 
@@ -819,6 +820,12 @@
       </aside>
     </div>
   {/if}
+
+  <!-- ── Summons ── -->
+  <div class="section-header">
+    <h2>Summons</h2>
+  </div>
+  <SummonPrompts />
 
   <!-- ── Grammars ────────────────────────────────────────────── -->
   <div class="section-header">

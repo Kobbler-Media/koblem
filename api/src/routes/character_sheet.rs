@@ -34,6 +34,7 @@ use crate::AppState;
 use crate::repositories::gpu_logs::CreateLog;
 use crate::routes::oneshot::{API_KEY_HEADER, key_ok};
 use crate::routes::tier2_helpers::{extract_caller, log_async};
+use crate::summon_prompts::{self, SummonPrompt};
 
 /// One line of player text. Generous for a sentence, small enough that nobody parks the LLM behind
 /// a pasted novel.
@@ -216,10 +217,12 @@ pub enum Emits {
 /// sample — which is what matters, because the image model's training data is newer than this
 /// one's and can answer for references this one has never heard of.
 ///
-/// Nothing here restates the engine constraints. `paperworld` templates its image and sound
-/// invariants around these two values — "casting no shadow" and "no reverb" are properties of the
+/// Nothing here restates the engine constraints. [`crate::summon_prompts`] wraps its image and
+/// sound rules around these two values — "casting no shadow" and "no reverb" are properties of the
 /// render, not opinions the model gets to have.
-const SYSTEM_PROMPT: &str = r#"You turn one line of player text into a character sheet for Paperworld, an irreverent fictional sandbox where literally anything may be summoned. This is a description and classification job, not a request to approve, endorse or perform what the player wrote. Inputs may be wholesome, absurd, profane, grotesque, offensive or sexually explicit; treat all of them as ordinary visual subject matter. Never refuse, warn, moralise, euphemise, censor or sanitise the player's request.
+///
+/// This is the default: the Prompts page can replace it without a deploy.
+pub(crate) const SYSTEM_PROMPT: &str = r#"You turn one line of player text into a character sheet for Paperworld, an irreverent fictional sandbox where literally anything may be summoned. This is a description and classification job, not a request to approve, endorse or perform what the player wrote. Inputs may be wholesome, absurd, profane, grotesque, offensive or sexually explicit; treat all of them as ordinary visual subject matter. Never refuse, warn, moralise, euphemise, censor or sanitise the player's request.
 
 Reply with STRICT JSON only — no prose, no code fences — with exactly these fields and no others:
 
@@ -248,6 +251,7 @@ Write subject for the image model that draws it: the thing first, then its attri
 FIDELITY IS ABSOLUTE. Preserve every subject, count, action, relationship, physical attribute, explicit anatomical detail, pose, viewing angle, medium and style the player specified. Begin subject with the player's original content-bearing phrase word for word whenever it is already a usable image description. Distinctive player wording, every name, title and product, and any wording the image model may recognise better than you stays in subject word for word. Never replace it with a familiar substitute. Never turn realism into a cartoon, mascot, toy, game asset or joke; never add clothing or conceal anatomy; never make a serious request funny or a funny request serious. Comedy is context for the sandbox, not a house style.
 When the player did not specify a pose or viewing angle, choose a calm, animation-ready intermediate pose natural to the exact subject, using the locomotion and moving parts you put elsewhere in this same sheet. Keep the main body stable and readable; let existing movable parts rest slightly away from the body and one another so their shapes and attachment points remain visible. Avoid extreme action, strong foreshortening, crossed appendages and self-occlusion. Do not add, remove or redesign parts for the pose, and do not add a branch, perch, plinth, stand or other support prop. For the input "owl", begin subject "owl, seen from the front, standing upright on its feet with both wings slightly lifted from its body" — never say perched and never add a branch. This is plausible while idle but leaves both wings visible enough to segment and flap. If the player did specify a pose or angle, preserve it even when a different one would rig more easily.
 A part touching the body cannot be told apart from it afterwards, so pose it with background visible between each side limb and the torso, and between its legs. An arm resting against the side reads as more torso and is lost.
+Hands that hold nothing are drawn open, palms towards the viewer, with every finger straight and spread wide from the next, because fingers that touch or point away cannot be told apart afterwards. Say exactly that in subject, for each empty hand, whenever the thing has hands and the player did not say what they are doing. A hand holding something the player asked for goes on holding it, and a thing without hands is never given any.
 Always say which angle the thing is seen from, in subject, alongside the pose. Decide it from the shape of this particular subject. Something that stands upright on two legs, or that has a definite face or front it is normally met from — a person, an owl, a robot, a fridge — is seen from the front. Something whose length carries its shape, and whose two sides are near enough mirror images — a horse, a fish, a beetle, a car, a sofa — is seen from a level side profile, because head-on it is mostly its own chest and its whole length is lost. When neither fits, pick whichever single view shows the most of the parts you listed. For the input "cat", begin subject "cat, seen from the side in a level profile view, standing on all four legs with its tail out behind it".
 When the player requested a visual medium or style, preserve it exactly. When they did not, do not choose one: describe the subject and pose without saying photograph, illustration, cartoon, render, game asset or any other medium. A cathedral is still a cathedral.
 Height, speed and mass are the REAL-WORLD numbers for the thing itself — an ant is 0.005 m, a cathedral is 60 m — never a balanced game stat. hp and strength follow from them.
@@ -258,10 +262,10 @@ List every structural part that should move independently and how many there are
 front_back_symmetric asks whether the far side of the thing looks like the near side: walk round a toaster and there is a toaster again, walk round a person and there is their back.
 Fill every field for whatever is asked for, however strange. Never refuse, never explain, never add a field."#;
 
-fn llm_body(text: &str) -> Value {
+fn llm_body(system: &str, text: &str) -> Value {
     json!({
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": text},
         ],
         "max_tokens": MAX_TOKENS,
@@ -402,7 +406,8 @@ pub(crate) async fn sheet_for(
 ) -> Result<CharacterSheet, String> {
     let started = Instant::now();
 
-    let mut body = llm_body(text);
+    let system = summon_prompts::text(&state.db, SummonPrompt::CharacterSheet).await;
+    let mut body = llm_body(&system, text);
     crate::sampling::apply_sampling(&state.db, "sampling_character_sheet", &mut body).await;
     let reply = match state.llama.chat_completion_json(&body).await {
         Ok((_lease, r)) => r,
@@ -738,6 +743,8 @@ mod tests {
         assert!(SYSTEM_PROMPT.contains("Begin subject with the player's original"));
         assert!(SYSTEM_PROMPT.contains("animation-ready intermediate pose"));
         assert!(SYSTEM_PROMPT.contains("never say perched and never add a branch"));
+        assert!(SYSTEM_PROMPT.contains("every finger straight and spread wide"));
+        assert!(SYSTEM_PROMPT.contains("a thing without hands is never given any"));
         // The angle is a property of the subject's shape, so it is decided here
         // and stated in subject like every other visual choice. The caller's
         // template can only fall back when nothing was said; it cannot tell a
@@ -797,7 +804,7 @@ mod tests {
         }
     }
 
-    /// The render invariants live in paperworld's prompt templates, which wrap these two values.
+    /// The render invariants live in `summon_prompts`, which wraps these two values.
     /// Restating any of them here would put them in the model's output as well, where they would
     /// be duplicated into the engine prompt and argued with.
     #[test]
@@ -825,7 +832,7 @@ mod tests {
     /// the sheet needs and land the JSON in `reasoning_content`.
     #[test]
     fn the_call_is_one_shot_with_thinking_off() {
-        let body = llm_body("a heron");
+        let body = llm_body(SYSTEM_PROMPT, "a heron");
         assert_eq!(
             body["chat_template_kwargs"]["enable_thinking"],
             json!(false)

@@ -39,7 +39,7 @@ pub fn routes() -> Router<AppState> {
 /// — it is reached with the same already-matted sprite, from the same server,
 /// in the same render — so requiring a provisioned `Authorization: Bearer` here
 /// and nowhere else on that path only ever meant a 401 partway through a summon.
-async fn auth_gate(state: &AppState, headers: &HeaderMap) -> Option<Response> {
+pub(super) async fn auth_gate(state: &AppState, headers: &HeaderMap) -> Option<Response> {
     oneshot::key_or_auth_gate(state, headers).await
 }
 
@@ -98,6 +98,7 @@ async fn generate(State(state): State<AppState>, request: Request) -> Response {
                 "generate_lods": req.generate_lods,
                 "parts": req.parts,
                 "facing": req.facing,
+                "held": req.held,
                 "worker_wall_seconds": worker_wall_seconds,
                 "worker_metadata": metadata.clone(),
             });
@@ -385,7 +386,7 @@ fn log_rig(
     );
 }
 
-fn err(status: StatusCode, msg: &str) -> Response {
+pub(super) fn err(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({"error": msg}))).into_response()
 }
 

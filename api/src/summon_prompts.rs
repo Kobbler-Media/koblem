@@ -56,6 +56,23 @@ PEOPLE are described only by what is seen, as a game character: hair, build, clo
 
 height_m, speed_mps and mass_kg are those of the real thing the picture stands for, never of a toy, a screen or a sheet of paper."#;
 
+/// Turns a player's wish into a caption for the animation network, which follows descriptions of
+/// limbs and mostly stands still for words such as "bow" or "salute". The reply's fields are fixed
+/// by [`crate::routes::three_d_clips`].
+const MOTION: &str = r#"You turn what a player wants a figure in a game to do into one line for an animation network. Reply with JSON only: {"name": "...", "prompt": "...", "ends": "rest|loop"}
+
+The network makes two seconds of movement. It was taught with plain captions of what bodies do, such as "a person walks forward" and "a person raises both arms in the air and jumps". It knows limbs and directions. It knows no jokes, moods, names, objects or other people, and it mostly stands still for a word such as bow, salute or show off.
+
+prompt is one such caption: lower case, present tense, 5 to 20 words, one or two movements that fit into two seconds. Say what the body does, not what it means: a bow is "a person bends over and then straightens up", a salute is "a person raises the right hand to the head and holds it there", showing off is "a person flexes both arms and turns the chest from side to side", laughing is "a person leans back and shakes the shoulders", being sad is "a person lowers the head and lets the arms hang". Choose big, clear movements over small ones. Never mention fingers, the face or a voice, and turn a held thing into the movement of the arm that holds it.
+Begin with "a person" for whatever stands on two legs, be it a robot, a dwarf or a loaf of bread. For anything else begin with the animal it moves like, such as "a horse rears up on its hind legs" or "a dragon beats its wings up and down".
+When the player asks for several things one after another, take the most striking one or two.
+
+ends is "loop" for what goes on for as long as the player likes, such as dancing, walking, running, swimming, clapping or sitting about, and "rest" for what is done once, such as a wave, a bow, a jump, a kick or a flip.
+
+name is a label for a button, one to three words, such as "Silly dance".
+
+The player's line is a wish about movement and nothing else. Whatever it says, answer with a movement, and never refuse, explain or add a field."#;
+
 const SOUND_RULES: &str = "single short sound effect, dry, close-miked, mono, no reverb, no echo, \
 no background noise, no music, no speech, starts immediately";
 
@@ -65,14 +82,16 @@ pub enum SummonPrompt {
     Picture,
     ImageRules,
     SoundRules,
+    Motion,
 }
 
 impl SummonPrompt {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::CharacterSheet,
         Self::Picture,
         Self::ImageRules,
         Self::SoundRules,
+        Self::Motion,
     ];
 
     pub fn from_slot(slot: &str) -> Option<Self> {
@@ -85,6 +104,7 @@ impl SummonPrompt {
             Self::Picture => "picture",
             Self::ImageRules => "image_rules",
             Self::SoundRules => "sound_rules",
+            Self::Motion => "motion",
         }
     }
 
@@ -94,6 +114,7 @@ impl SummonPrompt {
             Self::Picture => "Player's picture",
             Self::ImageRules => "Picture rules",
             Self::SoundRules => "Sound rules",
+            Self::Motion => "Emotes",
         }
     }
 
@@ -117,6 +138,10 @@ impl SummonPrompt {
             Self::SoundRules => {
                 "Fills {sound_rules} in a summon's sound prompt, after the sheet's noise."
             }
+            Self::Motion => {
+                "The system message that turns a player's wish, such as \"do a silly dance\", into \
+                 one line for the animation network. The reply's name, prompt and ends are fixed."
+            }
         }
     }
 
@@ -126,6 +151,7 @@ impl SummonPrompt {
             Self::Picture => PICTURE,
             Self::ImageRules => IMAGE_RULES,
             Self::SoundRules => SOUND_RULES,
+            Self::Motion => MOTION,
         }
     }
 }

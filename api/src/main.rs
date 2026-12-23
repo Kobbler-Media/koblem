@@ -735,6 +735,7 @@ async fn main() {
         .merge(routes::ltx_director::routes())
         .merge(routes::matting::routes())
         .merge(routes::three_d::routes())
+        .merge(routes::three_d_clips::routes())
         .merge(routes::pixal3d::routes())
         .merge(routes::stt_playground::routes())
         .merge(routes::vision_playground::routes())

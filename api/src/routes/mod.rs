@@ -47,6 +47,7 @@ pub mod summon_prompts;
 pub mod testbed;
 pub mod testbed_fixtures;
 pub mod three_d;
+pub mod three_d_clips;
 pub mod tier1_gpu;
 pub mod tier2_helpers;
 pub mod tts_playground;

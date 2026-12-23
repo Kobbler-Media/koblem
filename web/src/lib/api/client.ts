@@ -6405,6 +6405,8 @@ export interface ImageToRigRequest {
   parts?: RigPart[];
   /** Where the front of the object points in the image. */
   facing?: 'viewer' | 'right' | 'left';
+  /** Something to hold: one piece, with a `Grip` node where the hand goes. */
+  held?: boolean;
 }
 export interface ImageToRigProps {
   configured: boolean;

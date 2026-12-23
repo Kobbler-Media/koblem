@@ -5,12 +5,13 @@
 //! flito keeps its weights loaded between jobs, so the client registers it with
 //! the gate, which bills it while it idles and can take the card back.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use kob_gpu_gate::{GpuLock, ServiceKind};
-use koblem_client::types::{Facing, ImageToRigRequest, RigPart, RigTextureMode};
+use koblem_client::types::{ClipInfo, Facing, ImageToRigRequest, Motion, RigPart, RigTextureMode};
 use serde::{Deserialize, Serialize};
 
 use crate::wire::{WireForm, WireMeter};
@@ -99,8 +100,37 @@ struct Submit<'a> {
     parts: &'a [RigPart],
     #[serde(skip_serializing_if = "Option::is_none")]
     facing: Option<Facing>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    held: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     gpu: Option<&'a str>,
+}
+
+/// Clips to make for a model that has a skeleton already.
+#[derive(Serialize)]
+pub struct Animate<'a> {
+    pub animations: &'a BTreeMap<String, Motion>,
+    pub hold_poses: bool,
+    /// The parts the skeleton was made for, which name its limbs the same way again.
+    #[serde(skip_serializing_if = "<[RigPart]>::is_empty")]
+    pub parts: &'a [RigPart],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+}
+
+impl Animate<'_> {
+    fn body(&self) -> serde_json::Value {
+        let mut body = serde_json::to_value(self).unwrap_or(serde_json::Value::Null);
+        body["clips_only"] = true.into();
+        body
+    }
+}
+
+/// The nodes of the model and its new clips, without a mesh.
+#[derive(Debug)]
+pub struct Clips {
+    pub glb: Bytes,
+    pub clips: Vec<ClipInfo>,
 }
 
 /// The knobs of a cut-out. `None` leaves flito's own default in place.
@@ -331,6 +361,7 @@ impl FlitoClient {
             generate_lods: req.generate_lods,
             parts: &req.parts,
             facing: req.facing,
+            held: req.held,
             gpu,
         };
         let form = WireForm::new()
@@ -395,6 +426,40 @@ impl FlitoClient {
         })
     }
 
+    pub async fn animate(&self, model: Bytes, req: &Animate<'_>) -> Result<Clips, Error> {
+        let permit = self
+            .gate
+            .acquire(ServiceKind::Flito)
+            .await
+            .ok_or(Error::Disabled)?;
+        self.check_card(permit.chosen_gpu()).await?;
+        let form = WireForm::new()
+            .json("request", &req.body())
+            .bytes("model", "model.glb", "model/gltf-binary", model.to_vec())
+            .map_err(Error::Request)?;
+        self.wire.submitted("flito", "animate", form.size());
+        let resp = self
+            .http
+            .post(self.url("/v1/animate")?)
+            .multipart(form.into_form())
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::Upstream(
+                resp.status().as_u16(),
+                resp.text().await.unwrap_or_default(),
+            ));
+        }
+        let clips = resp
+            .headers()
+            .get("x-clips")
+            .and_then(|v| serde_json::from_slice(v.as_bytes()).ok())
+            .ok_or_else(|| Error::JobFailed("the answer did not say which clips it has".into()))?;
+        let glb = resp.bytes().await?;
+        self.wire.fetched_raw("flito", glb.len() as u64);
+        Ok(Clips { glb, clips })
+    }
+
     async fn fetch(&self, path: &str) -> Result<Bytes, Error> {
         let resp = self.http.get(self.url(path)?).send().await?;
         if !resp.status().is_success() {
@@ -411,6 +476,31 @@ impl FlitoClient {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn clips_are_asked_for_without_the_mesh() {
+        let animations = BTreeMap::from([(
+            "Bow".to_string(),
+            Motion {
+                prompt: "a person bends over".into(),
+                ends: koblem_client::types::ClipEnds::Rest,
+            },
+        )]);
+        let req = Animate {
+            animations: &animations,
+            hold_poses: true,
+            parts: &[],
+            seed: None,
+        };
+        assert_eq!(
+            req.body(),
+            json!({
+                "animations": {"Bow": {"prompt": "a person bends over", "ends": "rest"}},
+                "hold_poses": true,
+                "clips_only": true,
+            })
+        );
+    }
 
     #[test]
     fn a_drawing_is_asked_for_in_the_callers_words_alone() {

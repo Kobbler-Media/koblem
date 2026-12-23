@@ -107,6 +107,7 @@ async fn generate(ctx: &Ctx, args: GenerateArgs) -> Result<()> {
         generate_lods: !args.no_lods,
         parts: Vec::new(),
         facing: None,
+        held: false,
     };
     // `request` as JSON text, the picture as a streamed binary part — the shape every other media
     // command here uses, and the one the whole media-transport plan is about.

@@ -12,6 +12,7 @@ mod idea_prompts;
 mod jobs;
 mod krea2;
 mod llama;
+mod llm_upstream;
 mod ltx_jobs;
 mod ltx_video;
 mod media_sign;
@@ -349,17 +350,17 @@ async fn main() {
     .filter(|s| !s.trim().is_empty())
     .unwrap_or_else(|| config.llama_server_url.clone());
     info!(llama_url = %llama_url, "LLM endpoint resolved (DB setting overrides env)");
-    let llama = llama::LlamaClient::new(llama_url.clone(), gpu.clone());
+    let llama = llama::LlamaClient::new(llama_url.clone(), gpu.clone())
+        .with_fallback(config.llm_fallback.clone());
     // Auto-director planning LLM (gemma-3-12b-it on its own llama-server). A
     // plain second client on the shared GpuLock budget — it does NOT register a
     // heavy service (only the main LLM owns the resident-drain dance), so this
     // is a call-path wire only; standing gemma up as an on-demand heavy is a
     // GPU-gated deploy follow-up. None → the
     // /plan route falls back to the main `llama` (Qwen).
-    let director_llm = config
-        .director_llm_url
-        .as_ref()
-        .map(|u| llama::LlamaClient::new(u.clone(), gpu.clone()));
+    let director_llm = config.director_llm_url.as_ref().map(|u| {
+        llama::LlamaClient::new(u.clone(), gpu.clone()).with_fallback(config.llm_fallback.clone())
+    });
     let stt_url = resolve_gpu_url(&db, "stt_service_url", &config.stt_url).await;
     let tts_breeze_url =
         resolve_gpu_url(&db, "tts_breeze_service_url", &config.tts_breeze_url).await;

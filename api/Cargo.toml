@@ -17,7 +17,7 @@ axum = { version = "0.8.9", features = ["json", "multipart"] }
 async-stream = "0.3.6"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "stream", "multipart"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 # Names the fields a render submit carried that its request type does not have — see
 # src/strict_json.rs. Detection only; the rejection message is built there.
 serde_ignored = "0.1.14"

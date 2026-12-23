@@ -32,6 +32,7 @@ use tracing::{info, warn};
 
 use super::beefy_proxy::{authenticate, hold, oai_error, upstream};
 use crate::AppState;
+use crate::llm_upstream::LlmUpstream;
 
 const MAX_CHOICE_OPTIONS: usize = 26;
 const SCORE_LEVELS: std::ops::RangeInclusive<usize> = 2..=10;
@@ -58,15 +59,16 @@ pub(super) async fn systemone(
         Ok(r) => r,
         Err(rejection) => return rejection.into_response(),
     };
-    let (base, _gpu) = match hold(&state).await {
+    let (target, gpu) = match hold(&state).await {
         Ok(admitted) => admitted,
         Err(resp) => return resp,
     };
-    let (resp, path) = answer(&base, &body, &request, state.config.systemone_temperature).await;
+    let (resp, path) = answer(&target, &body, &request, state.config.systemone_temperature).await;
     info!(
         questions = request.questions.len(),
         total_ms = started.elapsed().as_millis() as u64,
         path = path.as_str(),
+        fallback = gpu.is_none(),
         status = resp.status().as_u16(),
         "beefy systemone: request finished"
     );
@@ -88,16 +90,20 @@ impl Path {
     }
 }
 
-async fn answer(base: &str, body: &Bytes, request: &Request, temperature: f64) -> (Response, Path) {
-    let base = base.trim_end_matches('/');
-    if !native_known_missing(base) {
-        match forward_native(base, body).await {
+async fn answer(
+    target: &LlmUpstream,
+    body: &Bytes,
+    request: &Request,
+    temperature: f64,
+) -> (Response, Path) {
+    if !native_known_missing(target.base()) {
+        match forward_native(target, body).await {
             Ok(Some(resp)) => return (resp, Path::Native),
-            Ok(None) => mark_native_missing(base),
+            Ok(None) => mark_native_missing(target.base()),
             Err(resp) => return (resp, Path::Native),
         }
     }
-    let resp = match emulate(base, request, temperature).await {
+    let resp = match emulate(target, request, temperature).await {
         Ok(json) => json_response(StatusCode::OK, &json),
         Err(e) => {
             warn!(error = %e, "beefy systemone: emulation failed");
@@ -122,11 +128,11 @@ fn mark_native_missing(base: &str) {
 }
 
 /// `Ok(None)` is "the engine has no such route" — the cue to emulate.
-async fn forward_native(base: &str, body: &Bytes) -> Result<Option<Response>, Response> {
-    let resp = upstream()
-        .post(format!("{base}/v1/systemone"))
+async fn forward_native(target: &LlmUpstream, body: &Bytes) -> Result<Option<Response>, Response> {
+    let resp = target
+        .post(upstream(), "/v1/systemone")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body.clone())
+        .body(target.name_model_in_bytes(body.clone()))
         .send()
         .await
         .map_err(|e| unreachable_error(&e))?;
@@ -168,7 +174,11 @@ struct Asked {
     model: Option<String>,
 }
 
-async fn emulate(base: &str, request: &Request, temperature: f64) -> Result<Json, String> {
+async fn emulate(
+    target: &LlmUpstream,
+    request: &Request,
+    temperature: f64,
+) -> Result<Json, String> {
     let prompts: Vec<String> = request
         .questions
         .iter()
@@ -176,11 +186,11 @@ async fn emulate(base: &str, request: &Request, temperature: f64) -> Result<Json
         .collect();
     // Question 1 alone first: it writes the shared state prefix into the cache that
     // the others then reuse, instead of every one of them prefilling it at once.
-    let mut asked = vec![ask(base, &prompts[0]).await?];
+    let mut asked = vec![ask(target, &prompts[0]).await?];
     // Owned prompts: a closure over `&String` trips the async-fn HRTB check on the
     // handler's `Send` bound.
     let rest: Vec<Result<Asked, String>> = futures::stream::iter(prompts.into_iter().skip(1))
-        .map(|p| async move { ask(base, &p).await })
+        .map(|p| async move { ask(target, &p).await })
         .buffered(CONCURRENCY)
         .collect()
         .await;
@@ -211,8 +221,9 @@ async fn emulate(base: &str, request: &Request, temperature: f64) -> Result<Json
     ]))
 }
 
-async fn ask(base: &str, prompt: &str) -> Result<Asked, String> {
-    let (completion, encoded) = tokio::join!(complete(base, prompt), count_tokens(base, prompt));
+async fn ask(target: &LlmUpstream, prompt: &str) -> Result<Asked, String> {
+    let (completion, encoded) =
+        tokio::join!(complete(target, prompt), count_tokens(target, prompt));
     let completion = completion?;
     let top = completion
         .pointer("/choices/0/logprobs/top_logprobs/0")
@@ -239,17 +250,18 @@ async fn ask(base: &str, prompt: &str) -> Result<Asked, String> {
     })
 }
 
-async fn complete(base: &str, prompt: &str) -> Result<Value, String> {
+async fn complete(target: &LlmUpstream, prompt: &str) -> Result<Value, String> {
     // `add_bos_token:false`: the prompt carries its own chat tokens, and Qwen has no BOS.
-    let body = json!({
+    let mut body = json!({
         "prompt": prompt,
         "max_tokens": 1,
         "temperature": 0,
         "logprobs": TOP_LOGPROBS,
         "add_bos_token": false,
     });
-    let resp = upstream()
-        .post(format!("{base}/v1/completions"))
+    target.name_model(&mut body);
+    let resp = target
+        .post(upstream(), "/v1/completions")
         .json(&body)
         .send()
         .await
@@ -267,9 +279,9 @@ async fn complete(base: &str, prompt: &str) -> Result<Value, String> {
 
 /// Tabby's completions answer `usage: null`, so the count comes from its tokenizer.
 /// Best effort: `None` only drops `usage.input_tokens`.
-async fn count_tokens(base: &str, prompt: &str) -> Option<u64> {
-    let resp = upstream()
-        .post(format!("{base}/v1/token/encode"))
+async fn count_tokens(target: &LlmUpstream, prompt: &str) -> Option<u64> {
+    let resp = target
+        .post(upstream(), "/v1/token/encode")
         .json(&json!({ "text": prompt, "add_bos_token": false }))
         .timeout(Duration::from_secs(30))
         .send()
@@ -976,7 +988,7 @@ mod tests {
     async fn call(base: &str, body: &str) -> (StatusCode, Value, Path) {
         let bytes = Bytes::from(body.to_string());
         let req = parse_request(&bytes).unwrap();
-        let (resp, path) = answer(base, &bytes, &req, 1.0).await;
+        let (resp, path) = answer(&LlmUpstream::local(base), &bytes, &req, 1.0).await;
         let status = resp.status();
         let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
             .await

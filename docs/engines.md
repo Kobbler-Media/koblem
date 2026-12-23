@@ -65,6 +65,7 @@ Expect real work here.
 | `MINIMAX_H3_SERVICE_URL` | MiniMax H3 through [Wan2GP](https://github.com/deepbeepmeep/Wan2GP) |
 | `FLITO_SERVICE_URL` | Text to image, background removal and image to 3D: a native port of MOSS-Image, BEN3, RMBG-2.0 and Apple's FLiTo plus [RigAnything](https://github.com/Isabella98Liu/RigAnything) behind an HTTP server. Not published. |
 | `BEEFY_LLM_SERVICE_URL`, `BEEFY_ALT_LLM_SERVICE_URL`, `DIRECTOR_LLM_SERVICE_URL` | Any OpenAI-compatible chat endpoint, for example a second llama-server |
+| `LLM_FALLBACK_URL` | Any OpenAI-compatible server on another machine, used when no local LLM can answer |
 
 Whatever you run, register your GPUs and assign each engine a card on the **GPU
 Scheduler** page (see the README's first-run section), or requests to it will wait

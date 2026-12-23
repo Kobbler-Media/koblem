@@ -62,10 +62,17 @@ fn last_known() -> Option<String> {
     m.as_ref().map(|(id, _)| id.clone())
 }
 
+async fn serving_model(state: &AppState) -> Option<String> {
+    match state.llama.model_name().await {
+        Some(name) => Some(name),
+        None => state.llama.serving().await.1,
+    }
+}
+
 pub async fn list_models(State(state): State<AppState>) -> Json<ModelsResponse> {
     let id = match cached() {
         Some(id) => id,
-        None => match state.llama.model_name().await {
+        None => match serving_model(&state).await {
             Some(name) => {
                 // llama-server reports the full GGUF path; the leaf is the useful part.
                 let leaf = name

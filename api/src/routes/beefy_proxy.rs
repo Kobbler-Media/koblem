@@ -25,6 +25,9 @@
 //! calls, and an agent's ten-minute prefill queued behind it would stall the media
 //! library; the engine batches requests itself. It does hold an LLM gate guard, so the
 //! scheduler page shows the LLM busy while an agent is using it.
+//!
+//! With `LLM_FALLBACK_URL` set, a request Beefy cannot take goes to that server instead,
+//! with only its `model` changed. The 503 is then for when both are down.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -45,6 +48,7 @@ use tracing::{info, warn};
 
 use crate::AppState;
 use crate::auth::require_auth;
+use crate::llm_upstream::LlmUpstream;
 
 /// A deep context carrying a few base64 screenshots. axum's 2 MiB default is not
 /// enough — a 195k-token text prompt alone is most of a megabyte of JSON.
@@ -87,9 +91,13 @@ pub(super) fn oai_error(status: StatusCode, kind: &str, message: &str) -> Respon
         .into_response()
 }
 
+/// The server to send to, and the LLM gate guard: `None` for the external fallback, which
+/// uses no local card.
+pub(super) type Admitted = (LlmUpstream, Option<Acquisition>);
+
 /// Auth, then "is the box held for the big model", then the LLM gate guard. `Err` is the
 /// response to send as-is.
-async fn admit(state: &AppState, headers: &HeaderMap) -> Result<(String, Acquisition), Response> {
+async fn admit(state: &AppState, headers: &HeaderMap) -> Result<Admitted, Response> {
     authenticate(&state.db, state.api_key.as_deref(), headers).await?;
     hold(state).await
 }
@@ -109,9 +117,23 @@ pub(super) async fn authenticate(
     }
 }
 
-/// [`admit`] past auth: the beefy URL plus the LLM gate guard, held for as long as
-/// the caller keeps it.
-pub(super) async fn hold(state: &AppState) -> Result<(String, Acquisition), Response> {
+/// [`admit`] past auth: Beefy, or the external fallback when Beefy is off or down and the
+/// fallback is up. Beefy's own refusal stands when neither can answer.
+pub(super) async fn hold(state: &AppState) -> Result<Admitted, Response> {
+    let refusal = match hold_beefy(state).await {
+        Ok((base, guard)) => return Ok((LlmUpstream::local(&base), Some(guard))),
+        Err(resp) => resp,
+    };
+    match &state.config.llm_fallback {
+        Some(fallback) if fallback.listed_model(upstream()).await.is_some() => {
+            Ok((fallback.clone(), None))
+        }
+        _ => Err(refusal),
+    }
+}
+
+/// The beefy URL plus the LLM gate guard, held for as long as the caller keeps it.
+async fn hold_beefy(state: &AppState) -> Result<(String, Acquisition), Response> {
     let Some(base) = crate::beefy::serving_url(state).await else {
         let mut resp = oai_error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -153,7 +175,7 @@ async fn chat_completions(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let (base, guard) = match admit(&state, &headers).await {
+    let (target, guard) = match admit(&state, &headers).await {
         Ok(admitted) => admitted,
         Err(resp) => return resp,
     };
@@ -168,15 +190,12 @@ async fn chat_completions(
         request_bytes: body.len(),
         response_bytes: 0,
         tail: Vec::new(),
-        _gpu: guard,
+        gpu: guard,
     };
-    let resp = match upstream()
-        .post(format!(
-            "{}/v1/chat/completions",
-            base.trim_end_matches('/')
-        ))
+    let resp = match target
+        .post(upstream(), "/v1/chat/completions")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body)
+        .body(target.name_model_in_bytes(body))
         .send()
         .await
     {
@@ -204,12 +223,12 @@ async fn props(State(state): State<AppState>, headers: HeaderMap) -> Response {
 }
 
 async fn relay_get(state: &AppState, headers: &HeaderMap, path: &str, what: &str) -> Response {
-    let (base, _guard) = match admit(state, headers).await {
+    let (target, _guard) = match admit(state, headers).await {
         Ok(admitted) => admitted,
         Err(resp) => return resp,
     };
-    let resp = match upstream()
-        .get(format!("{}{path}", base.trim_end_matches('/')))
+    let resp = match target
+        .get(upstream(), path)
         .timeout(Duration::from_secs(10))
         .send()
         .await
@@ -270,7 +289,7 @@ struct Meter {
     response_bytes: usize,
     /// The last [`TAIL_BYTES`]-ish of the response, where `usage` lives.
     tail: Vec<u8>,
-    _gpu: Acquisition,
+    gpu: Option<Acquisition>,
 }
 
 impl Meter {
@@ -296,6 +315,7 @@ impl Drop for Meter {
         };
         info!(
             caller = %self.caller,
+            fallback = self.gpu.is_none(),
             status = self.status,
             elapsed_s = self.started.elapsed().as_secs_f64(),
             request_bytes = self.request_bytes,

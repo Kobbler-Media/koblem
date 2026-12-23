@@ -19,17 +19,15 @@ use koblem_client::types::HealthResponse;
 use crate::AppState;
 
 pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
-    let llama_fut = state.llama.health();
-    let llama_model_fut = state.llama.model_name();
+    let llama_fut = state.llama.serving();
     let vision_fut = state.vision.health_info();
     let tts_fut = state.tts.health_info();
     let stt_fut = state.stt.health_info();
 
-    let (llama, llama_model, vision, tts, stt) =
-        tokio::join!(llama_fut, llama_model_fut, vision_fut, tts_fut, stt_fut);
+    let ((llama_ok, llama_model), vision, tts, stt) =
+        tokio::join!(llama_fut, vision_fut, tts_fut, stt_fut);
 
-    let llama_ok = llama.unwrap_or(false);
-    // "degraded" = llama is down (that's the core service). Other Python
+    // "degraded" = no LLM can answer, fallback included (that's the core service). Other Python
     // services being down just means that particular endpoint 503s — not a
     // whole-koblem outage.
     let status = if llama_ok { "ok" } else { "degraded" };

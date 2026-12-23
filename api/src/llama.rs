@@ -9,6 +9,7 @@ use sqlx::PgPool;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
+use crate::llm_upstream::LlmUpstream;
 use crate::repositories::llm_logs;
 use crate::think::strip_think_in_response;
 
@@ -37,6 +38,7 @@ pub struct LlamaClient {
     /// rather than shrinking), so the child fails its health poll and every
     /// request 503s. Owned by `beefy.rs`; moves with the URL.
     multi_gpu: Arc<AtomicBool>,
+    fallback: Option<LlmUpstream>,
 }
 
 /// Held for the full lifetime of a llama-server request (and its streamed body).
@@ -45,9 +47,10 @@ pub struct LlamaClient {
 /// the whole request; an evicting service coordinates with the in-flight request
 /// via llama-server's own `POST /v1/admin/drain` (finish in-flight before unload),
 /// not via any koblem-side in-flight counter.
+///
+/// Holds nothing when the external fallback answered: it uses no local card.
 pub struct LlmLease {
-    _permit: OwnedSemaphorePermit,
-    _gpu: GpuLlmGuard,
+    _local: Option<(OwnedSemaphorePermit, GpuLlmGuard)>,
 }
 
 impl LlamaClient {
@@ -58,7 +61,9 @@ impl LlamaClient {
         // over no response after waiting. If llama-server itself hangs,
         // other layers (Docker healthcheck, the semaphore's OwnedPermit
         // being held by the task tree) will still surface the failure.
+        // Connecting is bounded, so a host that is off reaches the fallback.
         let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
             .build()
             .expect("failed to build HTTP client");
         Self {
@@ -67,7 +72,13 @@ impl LlamaClient {
             gate: Arc::new(Semaphore::new(1)),
             gpu,
             multi_gpu: Arc::new(AtomicBool::new(false)),
+            fallback: None,
         }
+    }
+
+    pub fn with_fallback(mut self, fallback: Option<LlmUpstream>) -> Self {
+        self.fallback = fallback;
+        self
     }
 
     /// Current llama-server base URL.
@@ -140,9 +151,78 @@ impl LlamaClient {
         !self.is_multi_gpu()
     }
 
-    /// Forward a chat completion request to llama-server.
+    /// Forward a chat completion request to the local LLM, or to the external fallback
+    /// when the local one cannot answer.
     ///
-    /// Single chokepoint for every LLM path (json + streaming both funnel here).
+    /// Single chokepoint for every LLM path (json + streaming both funnel here). When
+    /// both are down the error is the local one: that is the server to go and fix.
+    pub async fn chat_completion(
+        &self,
+        body: &Value,
+    ) -> Result<(LlmLease, reqwest::Response), Error> {
+        // 🔴 The surface marker `crate::sampling::apply_sampling` stamps on the body is
+        // koblem-private bookkeeping — it names the settings key the call's sampling came
+        // from so `llm_logs` can attribute a bad row. It must NOT go on the wire: this is
+        // the single chokepoint every LLM path funnels through, so it is stripped here and
+        // nowhere else. Only bodies that actually carry it pay for the clone.
+        let scrubbed = body
+            .get(crate::sampling::SAMPLING_KEY_FIELD)
+            .is_some()
+            .then(|| {
+                let mut copy = body.clone();
+                if let Some(obj) = copy.as_object_mut() {
+                    obj.remove(crate::sampling::SAMPLING_KEY_FIELD);
+                }
+                copy
+            });
+        let body = scrubbed.as_ref().unwrap_or(body);
+
+        let error = match self.local_completion(body).await {
+            Ok(answer) => return Ok(answer),
+            Err(e) => e,
+        };
+        let Some(fallback) = &self.fallback else {
+            return Err(error);
+        };
+        // Only the resident gemma hears audio: another model would refuse the recording,
+        // and that refusal would hide the real error.
+        if !error.is_outage() || carries_audio(body) {
+            return Err(error);
+        }
+        match self.fallback_completion(fallback, body).await {
+            Ok(resp) => {
+                tracing::warn!(%error, "local LLM unavailable, using the fallback");
+                Ok((LlmLease { _local: None }, resp))
+            }
+            Err(fallback_error) => {
+                tracing::warn!(%error, %fallback_error, "local LLM and fallback both unavailable");
+                Err(error)
+            }
+        }
+    }
+
+    async fn fallback_completion(
+        &self,
+        fallback: &LlmUpstream,
+        body: &Value,
+    ) -> Result<reqwest::Response, Error> {
+        let mut body = body.clone();
+        fallback.name_model(&mut body);
+        let resp = fallback
+            .post(&self.http, "/v1/chat/completions")
+            .json(&body)
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            return Err(Error::Upstream(
+                status,
+                resp.text().await.unwrap_or_default(),
+            ));
+        }
+        Ok(resp)
+    }
+
     /// Acquires the gate's LLM budget guard FIRST: it returns `None` only when the
     /// LLM is administratively disabled, in which case we bounce with
     /// [`Error::HeavyBusy`] (a legacy variant name — it now means "LLM disabled")
@@ -151,10 +231,7 @@ impl LlamaClient {
     /// so the caller holds them until the body is consumed. A competing service
     /// that wants the card drains this request via llama-server's `/v1/admin/drain`
     /// before unloading, so the guard never has to preempt an in-flight call.
-    pub async fn chat_completion(
-        &self,
-        body: &Value,
-    ) -> Result<(LlmLease, reqwest::Response), Error> {
+    async fn local_completion(&self, body: &Value) -> Result<(LlmLease, reqwest::Response), Error> {
         // Acquire a card under the budget scheduler. `None` only when the LLM is
         // administratively disabled — bounce before touching the network.
         let gpu_guard = self.gpu.acquire_for_llm().await.ok_or(Error::HeavyBusy)?;
@@ -184,23 +261,6 @@ impl LlamaClient {
                 .map_err(|e| Error::Upstream(503, e.to_string()))?;
         }
 
-        // 🔴 The surface marker `crate::sampling::apply_sampling` stamps on the body is
-        // koblem-private bookkeeping — it names the settings key the call's sampling came
-        // from so `llm_logs` can attribute a bad row. It must NOT go on the wire: this is
-        // the single chokepoint every LLM path funnels through, so it is stripped here and
-        // nowhere else. Only bodies that actually carry it pay for the clone.
-        let scrubbed = body
-            .get(crate::sampling::SAMPLING_KEY_FIELD)
-            .is_some()
-            .then(|| {
-                let mut copy = body.clone();
-                if let Some(obj) = copy.as_object_mut() {
-                    obj.remove(crate::sampling::SAMPLING_KEY_FIELD);
-                }
-                copy
-            });
-        let body = scrubbed.as_ref().unwrap_or(body);
-
         // Thread the gate-chosen card to llama-server via the X-Worker-Gpu header
         // — it's an OpenAI-style resident server (no `gpu` body field); the worker
         // relocates to that card before serving. No-op when the scheduler is
@@ -208,7 +268,7 @@ impl LlamaClient {
         let mut req = self
             .http
             .post(format!("{}/v1/chat/completions", self.base()))
-            .json(&body);
+            .json(body);
         // 🔴 Never on a both-cards server: naming a GPU makes the worker re-exec
         // its child with a single-card CUDA_VISIBLE_DEVICES, which a 16.7 GiB
         // tensor-split model cannot fit. See `multi_gpu`.
@@ -228,8 +288,7 @@ impl LlamaClient {
 
         Ok((
             LlmLease {
-                _permit: permit,
-                _gpu: gpu_guard,
+                _local: Some((permit, gpu_guard)),
             },
             resp,
         ))
@@ -630,6 +689,22 @@ impl LlamaClient {
         Ok(health.status == "ok")
     }
 
+    /// Whether a request would be answered now, and by which model: the local one, else
+    /// the external fallback.
+    pub async fn serving(&self) -> (bool, Option<String>) {
+        let (healthy, model) = tokio::join!(self.health(), self.model_name());
+        if healthy.unwrap_or(false) {
+            return (true, model);
+        }
+        let Some(fallback) = &self.fallback else {
+            return (false, model);
+        };
+        match fallback.listed_model(&self.http).await {
+            Some(name) => (true, Some(name)),
+            None => (false, model),
+        }
+    }
+
     /// Best-effort lookup of the loaded model name from llama.cpp's
     /// OpenAI-compatible `/v1/models` endpoint. Returns None if the server
     /// is unreachable or returns an unexpected shape.
@@ -713,6 +788,16 @@ fn sees_images(props: Option<&Value>) -> bool {
         .unwrap_or(true)
 }
 
+fn carries_audio(body: &Value) -> bool {
+    body.get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.get("content").and_then(Value::as_array))
+        .flatten()
+        .any(|part| part.get("type").and_then(Value::as_str) == Some("input_audio"))
+}
+
 fn extract_str(assembled: &Value, key: &str) -> Option<String> {
     assembled
         .get("choices")?
@@ -761,6 +846,17 @@ pub enum Error {
     HeavyBusy,
 }
 
+impl Error {
+    /// The server could not take the request, as opposed to rejecting it. From
+    /// [`LlamaClient::chat_completion`] a `Request` error always means no answer began.
+    fn is_outage(&self) -> bool {
+        match self {
+            Error::Request(_) | Error::HeavyBusy => true,
+            Error::Upstream(status, _) => matches!(status, 502..=504),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -772,6 +868,60 @@ mod tests {
         assert!(!sees_images(Some(&says(json!(false)))));
         assert!(sees_images(Some(&json!({ "n_ctx": 4096 }))));
         assert!(sees_images(None));
+    }
+
+    /// Answers every chat with `status`, echoing the request body.
+    async fn chat_server(status: u16) -> String {
+        use axum::{Json, Router, http::StatusCode, routing::post};
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| async move {
+                (StatusCode::from_u16(status).unwrap(), Json(body))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    async fn with_fallback_beside(local: &str) -> LlamaClient {
+        let url = format!("{}/v1", chat_server(200).await);
+        LlamaClient::new(local.to_string(), GpuLock::new()).with_fallback(LlmUpstream::external(
+            &url,
+            None,
+            Some("big".to_string()),
+        ))
+    }
+
+    #[tokio::test]
+    async fn the_fallback_answers_when_the_local_llm_is_down() {
+        for local in ["http://127.0.0.1:1".to_string(), chat_server(503).await] {
+            let llama = with_fallback_beside(&local).await;
+            let (_lease, echoed) = llama
+                .chat_completion_json(&json!({"model": "local", "messages": []}))
+                .await
+                .expect("the fallback answers");
+            assert_eq!(echoed["model"], "big");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rejected_request_or_a_recording_stays_local() {
+        let rejecting = with_fallback_beside(&chat_server(400).await).await;
+        assert!(matches!(
+            rejecting.chat_completion(&json!({"messages": []})).await,
+            Err(Error::Upstream(400, _))
+        ));
+
+        let down = with_fallback_beside("http://127.0.0.1:1").await;
+        let recording = json!({"messages": [{"role": "user", "content": [
+            {"type": "input_audio", "input_audio": {"data": "", "format": "wav"}}
+        ]}]});
+        assert!(matches!(
+            down.chat_completion(&recording).await,
+            Err(Error::Request(_))
+        ));
     }
 
     // The LLM is now a normal budget-scheduled service: it does NOT bounce just

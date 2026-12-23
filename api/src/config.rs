@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use kob_gpu_gate::ServiceKind;
 
+use crate::llm_upstream::LlmUpstream;
+
 /// koblem configuration, loaded from environment variables.
 pub struct Config {
     /// URL of the llama-server instance (default: http://localhost:8080)
@@ -16,6 +18,10 @@ pub struct Config {
     /// Beefy mode's targets, `main` first. Empty → the feature is not deployed
     /// here and the routes answer 501. See `beefy.rs`.
     pub beefy: Vec<BeefyVariant>,
+    /// An LLM on another machine that answers when the local one cannot: Beefy's callers
+    /// when Beefy is off or down, everything else when koblem's current LLM is down. From
+    /// `LLM_FALLBACK_URL`, `LLM_FALLBACK_API_KEY` and `LLM_FALLBACK_MODEL`.
+    pub llm_fallback: Option<LlmUpstream>,
     /// Softmax temperature over the label logprobs of `/api/v1/beefy/systemone`'s
     /// emulation, from `SYSTEMONE_TEMPERATURE`. Must match the engine's native
     /// route, or the two paths answer the same request differently.
@@ -341,6 +347,13 @@ impl Config {
             .into_iter()
             .flatten()
             .collect(),
+            llm_fallback: std::env::var("LLM_FALLBACK_URL").ok().and_then(|url| {
+                LlmUpstream::external(
+                    &url,
+                    std::env::var("LLM_FALLBACK_API_KEY").ok(),
+                    std::env::var("LLM_FALLBACK_MODEL").ok(),
+                )
+            }),
             systemone_temperature: std::env::var("SYSTEMONE_TEMPERATURE")
                 .ok()
                 .and_then(|v| v.trim().parse::<f64>().ok())

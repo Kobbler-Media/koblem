@@ -6,6 +6,7 @@
 //! schema and the checks are all here, so the doorstop key reaches these six questions and not the
 //! language model itself.
 
+use std::collections::HashSet;
 use std::time::Instant;
 
 use axum::{
@@ -285,7 +286,7 @@ impl IdeasRequest {
     fn user_message(&self) -> String {
         match self {
             Self::Ideas { topic, not_like } => format!(
-                "Think of {IDEAS} {}\nMake them nothing like each other.{}",
+                "Think of {IDEAS} {}\nMake them nothing like each other, and give back none of the examples.{}",
                 topic.brief(),
                 stale(not_like)
             ),
@@ -352,9 +353,11 @@ impl IdeasRequest {
         let value =
             crate::think::extract_json_payload(content, None).ok_or("model reply was not JSON")?;
         let whole = match self {
-            Self::Ideas { .. } => {
+            Self::Ideas { topic, not_like } => {
                 let mut said: Ideas = typed(value)?;
-                said.ideas.retain(|idea| !idea.trim().is_empty());
+                let mut had: HashSet<String> = not_like.iter().map(|it| plain(it)).collect();
+                said.ideas
+                    .retain(|idea| !is_example(topic.brief(), idea) && had.insert(plain(idea)));
                 (!said.ideas.is_empty()).then(|| json!(said))
             }
             Self::Company { .. } => {
@@ -365,7 +368,9 @@ impl IdeasRequest {
             }
             Self::Rivals { .. } => {
                 let mut said: Rivals = typed(value)?;
-                said.rivals.retain(|it| filled([&it.person, &it.champion]));
+                said.rivals.retain(|it| {
+                    filled([&it.person, &it.champion]) && !is_example(RIVALS, &it.person)
+                });
                 (!said.rivals.is_empty()).then(|| json!(said))
             }
             Self::Verdicts { contenders, .. } => {
@@ -389,6 +394,17 @@ impl IdeasRequest {
 
 fn typed<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|e| format!("model reply was off-schema: {e}"))
+}
+
+fn plain(words: &str) -> String {
+    let words = words.trim_matches(|c: char| !c.is_alphanumeric());
+    words.to_lowercase()
+}
+
+/// A model asked for more of the same likes to start with the same. Blank words are in every
+/// prompt, so they are dropped here too.
+fn is_example(prompt: &str, said: &str) -> bool {
+    prompt.to_lowercase().contains(&plain(said))
 }
 
 fn filled<'a>(words: impl IntoIterator<Item = &'a String>) -> bool {
@@ -459,7 +475,7 @@ mod tests {
             ),
             (
                 json!({"ask": "rivals", "theme": "a bad bodyguard"}),
-                json!({"rivals": [{"person": "Linda, 54", "champion": "a damp owl"}]}),
+                json!({"rivals": [{"person": "Joan (Tuesdays)", "champion": "a damp owl"}]}),
                 SummonPrompt::Contest,
             ),
             (
@@ -520,6 +536,25 @@ mod tests {
                 assert!(asked.read(&reply).is_err(), "{reply}");
             }
         }
+    }
+
+    #[test]
+    fn nothing_is_said_twice_and_no_example_comes_back() {
+        let ideas =
+            asked(json!({"ask": "ideas", "topic": "monument", "not_like": ["a stone boot"]}));
+        let reply = json!({"ideas": ["A town hall for one goose.", "a brass kettle", "A Stone Boot",
+            "a brass kettle.", " ", "a very long bench"]});
+        assert_eq!(
+            ideas.read(&reply.to_string()).unwrap(),
+            json!({"ideas": ["a brass kettle", "a very long bench"]})
+        );
+        let rivals = asked(json!({"ask": "rivals", "theme": "a bad bodyguard"}));
+        let reply = json!({"rivals": [{"person": "Linda, 54", "champion": "a damp owl"},
+            {"person": "Joan (Tuesdays)", "champion": "a sieve"}]});
+        assert_eq!(
+            rivals.read(&reply.to_string()).unwrap(),
+            json!({"rivals": [{"person": "Joan (Tuesdays)", "champion": "a sieve"}]})
+        );
     }
 
     #[test]

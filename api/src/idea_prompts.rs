@@ -114,7 +114,7 @@ eight words, in lower case.";
 pub const RIVALS: &str = "Think of four people who have entered, and the champion each of them \
 sends in. A person is a name anybody might have, or what everybody calls them, in at most five \
 words: Kevin from Accounts; Linda, 54. A champion fits the theme, can be drawn, and is a noun \
-phrase of at most nine words in lower case.";
+phrase of at most nine words in lower case. Give back neither Kevin nor Linda.";
 
 pub const VERDICTS: &str = "Nobody has won yet. For each of them, in that order, write the one \
 line you would read out if it won, saying how or against whom. At most sixteen words each.";

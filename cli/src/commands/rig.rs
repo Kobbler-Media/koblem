@@ -106,6 +106,7 @@ async fn generate(ctx: &Ctx, args: GenerateArgs) -> Result<()> {
         remove_background: !args.no_remove_background,
         generate_lods: !args.no_lods,
         parts: Vec::new(),
+        facing: None,
     };
     // `request` as JSON text, the picture as a streamed binary part — the shape every other media
     // command here uses, and the one the whole media-transport plan is about.

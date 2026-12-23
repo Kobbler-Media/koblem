@@ -26,6 +26,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+use koblem_client::types::Facing;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::warn;
@@ -75,6 +76,9 @@ pub struct CharacterSheet {
     /// Prose for the image generator, which conditions on a vision-language description rather
     /// than a tag list. Unbounded here; the prompt asks for 15–40 words.
     pub subject: String,
+    /// Where the front of the thing points in the picture `subject` describes. The caller hands it
+    /// back with the picture, because a car drawn from the side would otherwise drive sideways.
+    pub facing: Facing,
     /// The noise, not the thing making it. The prompt asks for one even from something silent, so
     /// this is empty only when the model declined — which the caller still honours by skipping the
     /// sound render rather than generating silence.
@@ -228,6 +232,7 @@ Reply with STRICT JSON only — no prose, no code fences — with exactly these 
 
 {"name":"<short display name>",
 "subject":"<what it looks like>",
+"facing":"viewer|right|left",
 "sound_desc":"<what it sounds like>",
 "height_m":<number>,
 "speed_mps":<number>,
@@ -252,7 +257,9 @@ FIDELITY IS ABSOLUTE. Preserve every subject, count, action, relationship, physi
 When the player did not specify a pose or viewing angle, choose a calm, animation-ready intermediate pose natural to the exact subject, using the locomotion and moving parts you put elsewhere in this same sheet. Keep the main body stable and readable; let existing movable parts rest slightly away from the body and one another so their shapes and attachment points remain visible. Avoid extreme action, strong foreshortening, crossed appendages and self-occlusion. Do not add, remove or redesign parts for the pose, and do not add a branch, perch, plinth, stand or other support prop. For the input "owl", begin subject "owl, seen from the front, standing upright on its feet with both wings slightly lifted from its body" — never say perched and never add a branch. This is plausible while idle but leaves both wings visible enough to segment and flap. If the player did specify a pose or angle, preserve it even when a different one would rig more easily.
 A part touching the body cannot be told apart from it afterwards, so pose it with background visible between each side limb and the torso, and between its legs. An arm resting against the side reads as more torso and is lost.
 Hands that hold nothing are drawn open, palms towards the viewer, with every finger straight and spread wide from the next, because fingers that touch or point away cannot be told apart afterwards. Say exactly that in subject, for each empty hand, whenever the thing has hands and the player did not say what they are doing. A hand that holds something in your description is closed around it instead, so never call that hand open or empty: with a sword in one hand, only the other is open, and with a sword and a shield neither is. A thing without hands is never given any.
-Always say which angle the thing is seen from, in subject, alongside the pose. Decide it from the shape of this particular subject. Something that stands upright on two legs, or that has a definite face or front it is normally met from — a person, an owl, a robot, a fridge — is seen from the front. Something whose length carries its shape, and whose two sides are near enough mirror images — a horse, a fish, a beetle, a car, a sofa — is seen from a level side profile, because head-on it is mostly its own chest and its whole length is lost. When neither fits, pick whichever single view shows the most of the parts you listed. For the input "cat", begin subject "cat, seen from the side in a level profile view, standing on all four legs with its tail out behind it".
+Always say which angle the thing is seen from, in subject, alongside the pose. Decide it from the shape of this particular subject. Something that stands upright on two legs, or that has a definite face or front it is normally met from — a person, an owl, a robot, a fridge — is seen from the front. Something whose length carries its shape, and whose two sides are near enough mirror images — a horse, a fish, a beetle, a car, a plane, a ship — is seen from a level side profile with its front end pointing to the right of the picture, because head-on it is mostly its own chest and its whole length is lost. When neither fits, pick whichever single view shows the most of the parts you listed. For the input "cat", begin subject "cat, seen from the side in a level profile view facing right, standing with its legs apart and its tail out behind it". For the input "bus", begin subject "bus, seen from the side in a level profile view, its front end pointing to the right". Something that stands taller than it is long, like a rocket on its fins, a balloon or a tower, is seen from the front however it travels.
+facing records which way its front points in that picture, because the game has to know which way it travels: "viewer" when it is seen from the front, "right" for a side profile, and "left" only when the player asked for that.
+A vehicle or machine is drawn at rest and level, by itself, with its engine off: say that rotor blades and propellers are still and sharply defined, and describe only the machine, never the water, rails, road, smoke, steam or spray around it.
 When the player requested a visual medium or style, preserve it exactly. When they did not, do not choose one: describe the subject and pose without saying photograph, illustration, cartoon, render, game asset or any other medium. A cathedral is still a cathedral.
 Height, speed and mass are the REAL-WORLD numbers for the thing itself — an ant is 0.005 m, a cathedral is 60 m — never a balanced game stat. hp and strength follow from them.
 List EVERY way it can move: something winged that also has legs gets both "fly" and "walk". Use "static" only for something that cannot move at all.
@@ -293,6 +300,7 @@ fn character_sheet_format() -> Value {
                 "properties": {
                     "name": {"type": "string"},
                     "subject": {"type": "string"},
+                    "facing": strings(&["viewer", "right", "left"]),
                     "sound_desc": {"type": "string"},
                     "height_m": {"type": "number"},
                     "speed_mps": {"type": "number"},
@@ -330,7 +338,7 @@ fn character_sheet_format() -> Value {
                     "emits": strings(&["none", "smoke", "sparks", "bubbles"])
                 },
                 "required": [
-                    "name", "subject", "sound_desc", "height_m", "speed_mps", "mass_kg", "hp",
+                    "name", "subject", "facing", "sound_desc", "height_m", "speed_mps", "mass_kg", "hp",
                     "strength", "kind", "locomotion", "roaming", "skills", "parts", "death",
                     "explosion_radius_m", "mountable", "buoyant", "front_back_symmetric", "emits"
                 ]
@@ -516,6 +524,7 @@ mod tests {
         json!({
             "name": "Heron",
             "subject": "a grey heron mid-stride in shallow water",
+            "facing": "right",
             "sound_desc": "a harsh croaking squawk",
             "height_m": 1.0,
             "speed_mps": 11.0,
@@ -584,6 +593,8 @@ mod tests {
             // exists to prevent.
             ("missing height", drop_field("height_m"), "height_m"),
             ("missing kind", drop_field("kind"), "kind"),
+            ("missing facing", drop_field("facing"), "facing"),
+            ("unknown facing", with("facing", json!("up")), "up"),
             ("missing parts", drop_field("parts"), "parts"),
             ("missing roaming", drop_field("roaming"), "roaming"),
             ("missing skills", drop_field("skills"), "skills"),
@@ -753,6 +764,9 @@ mod tests {
         assert!(SYSTEM_PROMPT.contains("Always say which angle the thing is seen from"));
         assert!(SYSTEM_PROMPT.contains("level side profile"));
         assert!(SYSTEM_PROMPT.contains("seen from the front"));
+        assert!(SYSTEM_PROMPT.contains("front end pointing to the right of the picture"));
+        assert!(SYSTEM_PROMPT.contains("taller than it is long"));
+        assert!(SYSTEM_PROMPT.contains("rotor blades and propellers are still"));
         // Image models want one dense run of comma-separated descriptive clauses
         // that names colour and material, and quotes text to be rendered.
         // `subject` is written for that and nothing else, so its shape is stated

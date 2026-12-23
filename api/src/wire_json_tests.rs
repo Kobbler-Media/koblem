@@ -1023,6 +1023,7 @@ fn character_sheet_json() {
     let expected = json!({
         "name": "Heron",
         "subject": "a grey heron mid-stride in shallow water",
+        "facing": "right",
         "sound_desc": "a harsh croaking squawk",
         "height_m": 1.0,
         "speed_mps": 11.0,
@@ -1044,6 +1045,7 @@ fn character_sheet_json() {
     let sheet = CharacterSheet {
         name: "Heron".to_string(),
         subject: "a grey heron mid-stride in shallow water".to_string(),
+        facing: koblem_client::types::Facing::Right,
         sound_desc: "a harsh croaking squawk".to_string(),
         height_m: 1.0,
         speed_mps: 11.0,
@@ -1225,6 +1227,7 @@ fn summon_sheet_stage_is_the_character_sheet_body() {
     let sheet = CharacterSheet {
         name: "Heron".to_string(),
         subject: "a grey heron".to_string(),
+        facing: koblem_client::types::Facing::Right,
         sound_desc: "a harsh croaking squawk".to_string(),
         height_m: 1.0,
         speed_mps: 11.0,

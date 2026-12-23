@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use kob_gpu_gate::{GpuLock, ServiceKind};
-use koblem_client::types::{ImageToRigRequest, RigPart, RigTextureMode};
+use koblem_client::types::{Facing, ImageToRigRequest, RigPart, RigTextureMode};
 use serde::{Deserialize, Serialize};
 
 use crate::wire::{WireForm, WireMeter};
@@ -97,6 +97,8 @@ struct Submit<'a> {
     generate_lods: bool,
     #[serde(skip_serializing_if = "<[RigPart]>::is_empty")]
     parts: &'a [RigPart],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    facing: Option<Facing>,
     #[serde(skip_serializing_if = "Option::is_none")]
     gpu: Option<&'a str>,
 }
@@ -328,6 +330,7 @@ impl FlitoClient {
             remove_background: req.remove_background,
             generate_lods: req.generate_lods,
             parts: &req.parts,
+            facing: req.facing,
             gpu,
         };
         let form = WireForm::new()

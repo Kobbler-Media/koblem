@@ -97,6 +97,7 @@ async fn generate(State(state): State<AppState>, request: Request) -> Response {
                 "remove_background": background_removed,
                 "generate_lods": req.generate_lods,
                 "parts": req.parts,
+                "facing": req.facing,
                 "worker_wall_seconds": worker_wall_seconds,
                 "worker_metadata": metadata.clone(),
             });

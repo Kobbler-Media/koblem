@@ -6400,6 +6400,8 @@ export interface ImageToRigRequest {
   generate_lods?: boolean;
   /** What the object moves with; the rig's bones are named after these. */
   parts?: RigPart[];
+  /** Where the front of the object points in the image. */
+  facing?: 'viewer' | 'right' | 'left';
 }
 export interface ImageToRigProps {
   configured: boolean;

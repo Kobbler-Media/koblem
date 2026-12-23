@@ -1288,32 +1288,6 @@ pub(crate) fn build_img_gen_body(
     body
 }
 
-/// t2i body for an in-process caller that only has a prompt and a size — the
-/// `/api/v1/oneshot` composite. Routed through the same builder, clamping and
-/// distilled-checkpoint defaults as the public route so Krea 2's sampling
-/// contract stays known in exactly one place. Returns the body plus the
-/// dimensions actually used (clamped and snapped to ×16).
-pub(crate) fn t2i_body(
-    prompt: &str,
-    negative: Option<&str>,
-    width: u32,
-    height: u32,
-    seed: Option<i64>,
-) -> (Value, u32, u32) {
-    let req = Krea2GenerateRequest {
-        prompt: prompt.to_string(),
-        negative_prompt: negative.map(str::to_string),
-        seed,
-        ..Default::default()
-    };
-    let (w, h) = (clamp_dim(width), clamp_dim(height));
-    (
-        build_img_gen_body(&req, "t2i", &[], w, h, DEFAULT_STEPS, DEFAULT_CFG),
-        w,
-        h,
-    )
-}
-
 // ── multipart parsing ─────────────────────────────────────────────────────
 
 /// Parse a `/generate` multipart body: a `request` JSON part (without the image

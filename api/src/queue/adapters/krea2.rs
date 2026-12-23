@@ -47,15 +47,11 @@ fn verdict_of(e: &Krea2Error) -> Failure {
     match e {
         Krea2Error::Request(e) => verdict::transport(e),
         Krea2Error::Upstream(status, _) => verdict::upstream(*status),
-        // `JobFailed` carries the engine's own sentence about why sampling died, and
-        // it is not read: a prompt or a canvas that killed the DiT kills it again.
-        // The rest cannot change between attempts either — a missing base_url, a
-        // cancel, a field the engine never sent, an image koblem cannot decode.
-        Krea2Error::NotConfigured
-        | Krea2Error::JobFailed(..)
-        | Krea2Error::Cancelled(_)
-        | Krea2Error::MissingField(_)
-        | Krea2Error::BadImage(_) => Failure::Permanent,
+        // None of these can change between attempts: a missing base_url, a field
+        // the engine never sent, an image koblem cannot decode.
+        Krea2Error::NotConfigured | Krea2Error::MissingField(_) | Krea2Error::BadImage(_) => {
+            Failure::Permanent
+        }
     }
 }
 
@@ -431,8 +427,6 @@ mod tests {
         }
         for e in [
             Krea2Error::NotConfigured,
-            Krea2Error::Cancelled("j".into()),
-            Krea2Error::JobFailed("j".into(), "sampler raised".into()),
             Krea2Error::MissingField("images"),
             Krea2Error::BadImage("truncated webp".into()),
         ] {

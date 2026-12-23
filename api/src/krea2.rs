@@ -43,10 +43,10 @@
 //! eviction + operator-disable side-effect) and `/v1/admin/drain`.
 
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bytes::Bytes;
-use kob_gpu_gate::{GpuKrea2Guard, GpuLock, HeavyKind, HeavyService};
+use kob_gpu_gate::{GpuLock, HeavyKind, HeavyService};
 use serde_json::Value;
 
 use crate::wire::{PartSupport, WireForm, WireMeter, WireSize};
@@ -54,9 +54,6 @@ use crate::wire::{PartSupport, WireForm, WireMeter, WireSize};
 /// Connect timeout guards a dead host. No request timeout: a 2048² render takes
 /// over a minute and we poll with our own loop.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// How often the poll loop checks job status.
-const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -66,24 +63,10 @@ pub enum Error {
     Upstream(u16, String),
     #[error("krea2 service not configured")]
     NotConfigured,
-    #[error("krea2-server job {0} failed: {1}")]
-    JobFailed(String, String),
-    #[error("krea2-server job {0} was cancelled")]
-    Cancelled(String),
     #[error("krea2-server response missing required field: {0}")]
     MissingField(&'static str),
     #[error("engine returned an undecodable image: {0}")]
     BadImage(String),
-}
-
-/// Terminal/transient state of an sdcpp job.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum JobStatus {
-    Queued,
-    Generating,
-    Completed,
-    Failed,
-    Cancelled,
 }
 
 /// One generated image returned from a completed img_gen job.
@@ -97,7 +80,7 @@ pub struct RenderedImage {
     pub bytes: Bytes,
 }
 
-/// What `generate` hands back to the route handler.
+/// The pictures of a finished job.
 pub struct Krea2RenderResult {
     pub images: Vec<RenderedImage>,
     /// `output_format` echoed by the server (png/jpeg/webp).
@@ -180,14 +163,6 @@ impl Krea2Client {
             .clone()
             .ok_or(Error::NotConfigured)?;
         Ok(format!("{}{}", base, path))
-    }
-
-    /// Acquire the GPU as the krea2 consumer. Returns `None` when krea2 has been
-    /// administratively disabled (mirrors `Flux2Client::acquire`).
-    pub async fn acquire(&self) -> Option<(GpuKrea2Guard, Duration)> {
-        let start = Instant::now();
-        let guard = self.gate.acquire_for_krea2().await?;
-        Some((guard, start.elapsed()))
     }
 
     /// `GET /sdcpp/v1/capabilities` — samplers/schedulers/limits/defaults, plus
@@ -356,46 +331,6 @@ impl Krea2Client {
             return Err(Error::Upstream(status.as_u16(), body.to_string()));
         }
         Ok(body)
-    }
-
-    /// Submit + poll to completion. The queue owns every gated render now; this is
-    /// what is left for the in-process `/api/v1/oneshot` composite, which renders a
-    /// single t2i image under a guard it acquired itself.
-    pub async fn generate(
-        &self,
-        body: &Value,
-        media_parts: &[(String, Bytes)],
-    ) -> Result<Krea2RenderResult, Error> {
-        let job_id = self.submit(body, media_parts).await?;
-        loop {
-            let body = self.poll(&job_id).await?;
-            let status = match body.get("status").and_then(|v| v.as_str()) {
-                Some("queued") => JobStatus::Queued,
-                Some("generating") => JobStatus::Generating,
-                Some("completed") => JobStatus::Completed,
-                Some("failed") => JobStatus::Failed,
-                Some("cancelled") => JobStatus::Cancelled,
-                _ => JobStatus::Generating,
-            };
-            match status {
-                JobStatus::Completed => {
-                    // Inlined images are already bytes here; the rest are fetched raw (B5).
-                    return self.collect_images(&job_id, parse_result(&body)?).await;
-                }
-                JobStatus::Failed => {
-                    let msg = body
-                        .pointer("/error/message")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("generation failed")
-                        .to_string();
-                    return Err(Error::JobFailed(job_id, msg));
-                }
-                JobStatus::Cancelled => return Err(Error::Cancelled(job_id)),
-                JobStatus::Queued | JobStatus::Generating => {
-                    tokio::time::sleep(POLL_INTERVAL).await;
-                }
-            }
-        }
     }
 }
 

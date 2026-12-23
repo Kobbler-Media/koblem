@@ -1,11 +1,12 @@
-//! Typed client for flito, which cuts objects out of photos and makes rigged
-//! models of them. It owns its single-worker queue; Koblem owns admission to the
+//! Typed client for flito, which draws pictures, cuts objects out of them and
+//! makes rigged models of them. It owns its single-worker queue; Koblem owns admission to the
 //! fleet-wide VRAM scheduler and durable gallery storage.
 //!
 //! flito keeps its weights loaded between jobs, so the client registers it with
 //! the gate, which bills it while it idles and can take the card back.
 
 use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use kob_gpu_gate::{GpuLock, ServiceKind};
@@ -138,6 +139,19 @@ pub struct Cutouts {
     pub elapsed_seconds: f64,
 }
 
+/// A picture drawn from text, background and all.
+#[derive(Debug)]
+pub struct Drawing {
+    pub png: Bytes,
+    pub gate_wait: Duration,
+}
+
+/// `pose: "none"` sends the prompt as it is; any other makes flito add its own
+/// words about stance and backdrop, which the callers here have already written.
+fn draw_body(prompt: &str, seed: u64) -> serde_json::Value {
+    serde_json::json!({ "prompt": prompt, "pose": "none", "seed": seed })
+}
+
 impl FlitoClient {
     pub fn new(base_url: Option<String>, gate: GpuLock) -> Self {
         let base_url = base_url.map(|s| s.trim_end_matches('/').to_string());
@@ -207,6 +221,33 @@ impl FlitoClient {
             });
         }
         Ok(())
+    }
+
+    /// Draw `prompt`, 512×512.
+    pub async fn draw(&self, prompt: &str, seed: u64) -> Result<Drawing, Error> {
+        let queued = Instant::now();
+        let permit = self
+            .gate
+            .acquire(ServiceKind::Flito)
+            .await
+            .ok_or(Error::Disabled)?;
+        let gate_wait = queued.elapsed();
+        self.check_card(permit.chosen_gpu()).await?;
+        let resp = self
+            .http
+            .post(self.url("/v1/draw")?)
+            .json(&draw_body(prompt, seed))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::Upstream(
+                resp.status().as_u16(),
+                resp.text().await.unwrap_or_default(),
+            ));
+        }
+        let png = resp.bytes().await?;
+        self.wire.fetched_raw("flito", png.len() as u64);
+        Ok(Drawing { png, gate_wait })
     }
 
     /// Cut the object out of every image under one admission, all or nothing.
@@ -357,5 +398,19 @@ impl FlitoClient {
             ));
         }
         Ok(resp.bytes().await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_drawing_is_asked_for_in_the_callers_words_alone() {
+        assert_eq!(
+            draw_body("a goose, side profile", 7),
+            json!({ "prompt": "a goose, side profile", "pose": "none", "seed": 7 })
+        );
     }
 }

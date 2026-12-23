@@ -208,7 +208,7 @@ async fn summon(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
         Ok(r) => r,
         Err((status, msg)) => return err(status, &msg),
     };
-    if let Err((status, msg)) = oneshot::image_engines_ready(&state) {
+    if let Err((status, msg)) = oneshot::image_engine_ready(&state) {
         return err(status, &msg);
     }
 
@@ -325,7 +325,7 @@ async fn run(state: AppState, req: SummonRequest, caller: Option<String>, emit: 
     );
 }
 
-/// krea2 → matting → the `image` event.
+/// drawing → matting → the `image` event.
 async fn image_leg(state: &AppState, emit: &Emitter, spec: &ImageSpec) -> oneshot::ImageOutcome {
     let started = Instant::now();
     let out = oneshot::render_image(state, spec).await;
@@ -349,7 +349,7 @@ async fn image_leg(state: &AppState, emit: &Emitter, spec: &ImageSpec) -> onesho
             let e = out
                 .error
                 .clone()
-                .unwrap_or_else(|| "krea2 produced no image".to_string());
+                .unwrap_or_else(|| "flito produced no image".to_string());
             emit.fail(Stage::Image, e).await;
         }
     }
@@ -392,9 +392,6 @@ fn image_spec(spec: Option<&ImageSpec>, subject: &str) -> ImageSpec {
     let template = spec.map_or(SUBJECT, |s| s.positive.as_str());
     ImageSpec {
         positive: template.replace(SUBJECT, subject.trim()).trim().to_string(),
-        negative: spec.and_then(|s| s.negative.clone()),
-        width: spec.and_then(|s| s.width),
-        height: spec.and_then(|s| s.height),
         seed: spec.and_then(|s| s.seed),
     }
 }
@@ -441,11 +438,11 @@ mod tests {
 
         let req = parse(json!({
             "text": "a heron",
-            "image": { "positive": "{subject}, centred", "negative": "blurry", "width": 768 },
+            "image": { "positive": "{subject}, centred", "seed": 7 },
             "sound": { "prompt": "{sound_desc}, dry", "seconds": 2.0 },
         }))
         .unwrap();
-        assert_eq!(req.image.as_ref().unwrap().width, Some(768));
+        assert_eq!(req.image.as_ref().unwrap().seed, Some(7));
         assert_eq!(req.sound.as_ref().unwrap().seconds, Some(2.0));
     }
 
@@ -546,9 +543,6 @@ mod tests {
     fn the_sheet_fills_the_callers_template() {
         let spec = |positive: &str| ImageSpec {
             positive: positive.to_string(),
-            negative: Some("blurry".to_string()),
-            width: Some(768),
-            height: None,
             seed: Some(7),
         };
         let cases = [
@@ -569,13 +563,9 @@ mod tests {
             let out = image_spec(spec.as_ref(), "  a grey heron  ");
             assert_eq!(out.positive, expected, "{label}");
         }
-        // The knobs are the caller's and pass straight through.
+        // The seed is the caller's and passes straight through.
         let out = image_spec(Some(&spec("{subject}")), "a heron");
-        assert_eq!(
-            (out.width, out.height, out.seed),
-            (Some(768), None, Some(7))
-        );
-        assert_eq!(out.negative.as_deref(), Some("blurry"));
+        assert_eq!(out.seed, Some(7));
     }
 
     /// A sheet that names no noise is a silent thing, not a failed one — and an

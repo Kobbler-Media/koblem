@@ -2,20 +2,18 @@
 //! sound effect. Built for paperworld, which summons a thing from a line of
 //! player text and needs both halves back without orchestrating three requests.
 //!
-//! What it collapses. The equivalent hand-rolled sequence is `POST
-//! /api/v1/krea2/generate` (with the chained `remove_background`), `POST
-//! /api/v1/sa3/generate`, then an authenticated `GET /api/v1/sa3/file/{name}`
-//! to actually get the wav bytes — three round trips, two of them carrying
-//! base64 the caller immediately re-encodes. Here the two engines run
-//! concurrently in-process and both payloads come back inline.
+//! What it collapses. The equivalent hand-rolled sequence is a picture, its
+//! cut-out, `POST /api/v1/sa3/generate`, then an authenticated `GET
+//! /api/v1/sa3/file/{name}` to actually get the wav bytes. Here the two engines
+//! run concurrently in-process and both payloads come back inline.
 //!
-//! **Concurrency is the point.** krea2 (~7.75 GiB) and sa3 (~2.8 GiB) are
-//! separate budget lines on the gate, so they genuinely co-reside; running them
-//! with `tokio::join!` roughly halves the wall clock versus a sequential caller.
+//! **Concurrency is the point.** flito (0.7 GiB) and sa3 (~2.8 GiB) are separate
+//! budget lines on the gate, so they genuinely co-reside; running them with
+//! `tokio::join!` beats a sequential caller.
 //!
 //! **The cut-out is non-negotiable.** The caller sizes each sprite from its
 //! alpha bounding box, so an opaque image is not a degraded result — it renders
-//! as a rectangle. This route therefore never returns krea2's raw `b64`: matting
+//! as a rectangle. This route therefore never returns the picture as drawn: matting
 //! must succeed and the result must contain visible pixels, or the image half
 //! reports an error. That check is [`assert_renderable`].
 //!
@@ -58,7 +56,7 @@ use crate::routes::tier2_helpers::{extract_caller, inject_gpu, log_async};
 /// Prompts only — there are no media inputs, so this is generous already.
 const ONESHOT_BODY_LIMIT: usize = 256 * 1024;
 
-/// The gpu-log service bucket, so oneshot traffic is separable from the krea2
+/// The gpu-log service bucket, so oneshot traffic is separable from the 3D
 /// and sa3 tabs' own history.
 const SERVICE: &str = "oneshot";
 
@@ -71,10 +69,6 @@ pub(crate) const API_KEY_HEADER: &str = "x-api-key";
 /// built-in key published in the source, so an operator who wants the
 /// paperworld integration has to set one.
 const API_KEY_ENV: &str = "ONESHOT_API_KEY";
-
-/// Krea 2's own floor, and what its samples are shown at.
-const DEFAULT_WIDTH: u32 = 1024;
-const DEFAULT_HEIGHT: u32 = 1024;
 
 /// Long enough to have a shape, short enough to fire as a one-shot at a world
 /// position. sa3-server's own default is 10 s, which is a different thing.
@@ -113,17 +107,9 @@ pub struct OneshotRequest {
 #[derive(Debug, Deserialize)]
 pub struct ImageSpec {
     pub positive: String,
-    /// Sent through, but inert at Krea-2-Turbo's cfg 1.0 — the distilled
-    /// checkpoint runs without CFG, so there is no uncond pass to steer. Keep
-    /// the constraints that matter in `positive`.
+    /// Omitted → a different picture every time.
     #[serde(default)]
-    pub negative: Option<String>,
-    #[serde(default)]
-    pub width: Option<u32>,
-    #[serde(default)]
-    pub height: Option<u32>,
-    #[serde(default)]
-    pub seed: Option<i64>,
+    pub seed: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -243,23 +229,17 @@ fn validate_body(body: &[u8]) -> Result<OneshotRequest, (StatusCode, String)> {
 }
 
 /// "Engine not configured" is a deployment fault, not a render failure, so it is
-/// loud. Only the IMAGE engines qualify: an unconfigured sa3 still returns 200
+/// loud. Only the IMAGE engine qualifies: an unconfigured sa3 still returns 200
 /// with a `sound_error`, because losing the image over a missing optional sound
 /// engine is the one thing this contract must not do.
 ///
-/// Shared with `/summon`, which renders its image half through the same two.
-pub(crate) fn image_engines_ready(state: &AppState) -> Result<(), (StatusCode, String)> {
-    if !state.krea2.is_configured() {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "krea2 service not configured (set KREA2_SERVICE_URL or the DB setting)".to_string(),
-        ));
-    }
+/// Shared with `/summon`, which renders its image half through the same one.
+pub(crate) fn image_engine_ready(state: &AppState) -> Result<(), (StatusCode, String)> {
     if !state.flito.is_configured() {
         return Err((
             StatusCode::SERVICE_UNAVAILABLE,
-            "flito service not configured (set FLITO_SERVICE_URL) — a cut-out sprite is \
-             the only image these routes return, so they cannot run without it"
+            "flito service not configured (set FLITO_SERVICE_URL) — it draws the sprite and \
+             cuts it out, so these routes cannot run without it"
                 .to_string(),
         ));
     }
@@ -283,7 +263,7 @@ async fn oneshot(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
         Ok(r) => r,
         Err((status, msg)) => return err(status, &msg),
     };
-    if let Err((status, msg)) = image_engines_ready(&state) {
+    if let Err((status, msg)) = image_engine_ready(&state) {
         return err(status, &msg);
     }
 
@@ -351,25 +331,11 @@ pub(crate) struct ImageOutcome {
     pub(crate) matting_backend: Option<String>,
 }
 
-/// krea2 → matting → alpha check. Every exit that isn't a usable cut-out is an
-/// `error`, never a fallback to the opaque render.
-///
-/// The dimensions are resolved up front and reported whatever happens, so a
-/// failed render still logs what was attempted.
+/// drawing → matting → alpha check. Every exit that isn't a usable cut-out is an
+/// `error`, never a fallback to the opaque picture.
 pub(crate) async fn render_image(state: &AppState, spec: &ImageSpec) -> ImageOutcome {
-    let (body, width, height) = crate::routes::krea2::t2i_body(
-        spec.positive.trim(),
-        spec.negative.as_deref().filter(|s| !s.trim().is_empty()),
-        spec.width.unwrap_or(DEFAULT_WIDTH),
-        spec.height.unwrap_or(DEFAULT_HEIGHT),
-        spec.seed,
-    );
-    let mut out = ImageOutcome {
-        width,
-        height,
-        ..Default::default()
-    };
-    match cutout_render(state, body, &mut out).await {
+    let mut out = ImageOutcome::default();
+    match cutout_render(state, spec, &mut out).await {
         Ok((b64, backend)) => {
             out.b64 = Some(b64);
             out.matting_backend = backend;
@@ -383,48 +349,29 @@ pub(crate) async fn render_image(state: &AppState, spec: &ImageSpec) -> ImageOut
 /// soon as it is known so it survives an error return.
 async fn cutout_render(
     state: &AppState,
-    mut body: serde_json::Value,
+    spec: &ImageSpec,
     out: &mut ImageOutcome,
 ) -> Result<(String, Option<String>), String> {
-    // Blocks until the budget scheduler can place it — a queued render is normal,
-    // not a failure. `None` is the one non-blocking outcome: administratively
-    // disabled.
-    let (guard, gate_wait) = state
-        .krea2
-        .acquire()
+    let seed = spec
+        .seed
+        .unwrap_or_else(|| u64::from(rand::random::<u32>()));
+    let drawing = state
+        .flito
+        .draw(spec.positive.trim(), seed)
         .await
-        .ok_or("krea2 administratively disabled")?;
-    out.gate_wait_ms = gate_wait.as_millis() as u64;
+        .map_err(|e| {
+            warn!(error = %e, "oneshot drawing failed");
+            format!("drawing: {e}")
+        })?;
+    out.gate_wait_ms = drawing.gate_wait.as_millis() as u64;
 
-    inject_gpu(&mut body, guard.chosen_gpu());
-    // Pure text-to-image: no reference media, so nothing to attach.
-    let rendered = state.krea2.generate(&body, &[]).await;
-    drop(guard);
-
-    let result = rendered.map_err(|e| {
-        warn!(error = %e, "oneshot krea2 render failed");
-        format!("krea2: {e}")
-    })?;
-    let first = result
-        .images
-        .into_iter()
-        .next()
-        .ok_or("krea2 returned no images")?;
-
-    let b64 = base64::engine::general_purpose::STANDARD;
-    let png = first.bytes;
-    if png.is_empty() {
-        return Err("krea2 returned an empty image".to_string());
-    }
-
-    // Background removal is mandatory here, so it gets a real retry rather than
-    // the chained krea2 route's non-fatal shrug.
-    let (cutout, backend) = cut_out(state, png).await?;
-    assert_renderable(cutout.to_vec()).await?;
+    let (cutout, backend) = cut_out(state, drawing.png).await?;
+    (out.width, out.height) = assert_renderable(cutout.to_vec()).await?;
 
     // The `/summon` reply is base64 by contract — a game client that cannot set an
     // Authorization header on an <img> reads the sprite out of the JSON. So this is the ONE
     // encode on the path, at the edge, rather than one on every internal hop (§5a-a).
+    let b64 = base64::engine::general_purpose::STANDARD;
     Ok((b64.encode(&cutout), backend))
 }
 
@@ -457,7 +404,7 @@ async fn cut_out(state: &AppState, rendered: Bytes) -> Result<(Bytes, Option<Str
     Err(last)
 }
 
-/// Reject a cut-out that would draw nothing.
+/// Reject a cut-out that would draw nothing; the size of one that would.
 ///
 /// The empty-matte case is real: hand the model something the segmenter finds no
 /// subject in and it returns a fully transparent PNG, which the caller crops to
@@ -466,15 +413,15 @@ async fn cut_out(state: &AppState, rendered: Bytes) -> Result<(Bytes, Option<Str
 ///
 /// Threshold is the caller's own alpha-mask cutoff, not merely "any non-zero
 /// alpha": a matte made entirely of softer pixels is equally invisible.
-async fn assert_renderable(png: Vec<u8>) -> Result<(), String> {
-    // Decoding a 1024² PNG is single-digit milliseconds of pure CPU — small, but
+async fn assert_renderable(png: Vec<u8>) -> Result<(u32, u32), String> {
+    // Decoding the PNG is single-digit milliseconds of pure CPU — small, but
     // not something to run on the async worker while renders are in flight.
     tokio::task::spawn_blocking(move || {
         let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
             .map_err(|e| format!("cut-out is not a decodable PNG: {e}"))?
             .to_rgba8();
         if decoded.pixels().any(|p| p.0[3] >= ALPHA_VISIBLE) {
-            Ok(())
+            Ok(decoded.dimensions())
         } else {
             Err(
                 "background removal produced an empty cut-out (nothing above the \
@@ -586,14 +533,14 @@ mod tests {
     fn sound_is_optional_and_absent_means_silence() {
         let req = parse(json!({ "image": { "positive": "a goose" } })).unwrap();
         assert!(req.sound.is_none());
-        assert!(req.image.negative.is_none());
+        assert!(req.image.seed.is_none());
 
         let req = parse(json!({
-            "image": { "positive": "a goose", "negative": "blurry", "width": 768, "height": 768 },
+            "image": { "positive": "a goose", "seed": 7 },
             "sound": { "prompt": "an angry honk", "seconds": 1.5 },
         }))
         .unwrap();
-        assert_eq!(req.image.width, Some(768));
+        assert_eq!(req.image.seed, Some(7));
         assert_eq!(req.sound.as_ref().unwrap().seconds, Some(1.5));
 
         // Explicit null is the same as absent.
@@ -607,7 +554,7 @@ mod tests {
     fn every_response_field_is_always_present() {
         let body = serde_json::to_value(OneshotResponse {
             image_b64: None,
-            image_error: Some("krea2: boom".into()),
+            image_error: Some("drawing: boom".into()),
             sound_b64: None,
             sound_error: None,
             render_ms: 11_000,
@@ -618,43 +565,13 @@ mod tests {
             body,
             json!({
                 "image_b64": null,
-                "image_error": "krea2: boom",
+                "image_error": "drawing: boom",
                 "sound_b64": null,
                 "sound_error": null,
                 "render_ms": 11_000,
                 "gate_wait_ms": 0,
             })
         );
-    }
-
-    // The image half must go out at Krea 2's distilled defaults and, critically,
-    // must never carry an edit field — this route shares the production builder.
-    #[test]
-    fn image_body_is_a_plain_t2i_render_at_the_distilled_defaults() {
-        let (body, w, h) =
-            crate::routes::krea2::t2i_body("a goose", Some("blurry"), 1024, 1024, None);
-        assert_eq!((w, h), (1024, 1024));
-        assert_eq!(body["prompt"], "a goose");
-        assert_eq!(body["negative_prompt"], "blurry");
-        assert_eq!(body["steps"], 8);
-        assert_eq!(body["cfg_scale"], 1.0);
-        assert_eq!(body["seed"], -1);
-        for k in [
-            "ref_images",
-            "ref_image_args",
-            "lora",
-            "model",
-            "init_image",
-        ] {
-            assert!(body.get(k).is_none(), "oneshot t2i body must not carry {k}");
-        }
-    }
-
-    // Dimensions go through the same clamp as the public route (×16, ≤2048).
-    #[test]
-    fn dimensions_are_clamped_by_the_shared_builder() {
-        let (_, w, h) = crate::routes::krea2::t2i_body("x", None, 4096, 1023, None);
-        assert_eq!((w, h), (2048, 1008));
     }
 
     // Absent seconds must become the short one-shot default, not sa3-server's
@@ -786,7 +703,7 @@ mod tests {
                 .unwrap();
             buf.into_inner()
         };
-        assert!(assert_renderable(png(255)).await.is_ok());
+        assert_eq!(assert_renderable(png(255)).await, Ok((8, 8)));
         // Present, but entirely below the caller's alpha-mask cutoff.
         assert!(assert_renderable(png(64)).await.is_err());
         assert!(assert_renderable(png(0)).await.is_err());

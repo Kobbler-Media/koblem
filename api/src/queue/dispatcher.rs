@@ -405,8 +405,8 @@ impl Dispatcher {
         // 🔴 Someone outside the queue is holding this engine RIGHT NOW.
         //
         // A handful of paths still acquire the gate directly and are meant to:
-        // `/oneshot` renders krea2 and sa3 inline because paperworld needs the
-        // bytes in the response, relip drives ltx25 in place, and songgen's and
+        // `/oneshot` renders sa3 inline because paperworld needs the bytes in the
+        // response, relip drives ltx25 in place, and songgen's and
         // sa3's editing modes take multipart audio a queued payload cannot hold.
         // Every one of them is a second writer to an engine the queue also owns.
         //
@@ -1300,7 +1300,7 @@ mod tests {
 
     /// 🔴 A direct holder closes the lane, immediately.
     ///
-    /// `/oneshot` renders krea2 inline for paperworld, relip drives ltx25 in
+    /// `/oneshot` renders sa3 inline for paperworld, relip drives ltx25 in
     /// place, and songgen's editing modes take multipart audio a queued payload
     /// cannot hold. Each is a second writer to an engine the queue also owns. The
     /// health probe would notice on its next 5 s tick — long enough to submit a
@@ -1313,7 +1313,6 @@ mod tests {
         let h = harness(p, gate.clone(), &[(JobKind::Krea2, Script::Succeed)]);
         h.add("j1", JobKind::Krea2, 1).await;
 
-        // Something outside the queue takes krea2 — exactly what `/oneshot` does.
         let outsider = gate.try_acquire(ServiceKind::Krea2).await.unwrap();
         h.tick().await;
         assert_eq!(h.state_of("j1").await, JobState::Queued, "not started");

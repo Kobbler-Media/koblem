@@ -124,6 +124,11 @@ impl Planner {
                 if matches!(kind, ServiceKind::Pixal3d) {
                     continue;
                 }
+                // Holds 0.2 GiB while idle and gives it back in a quarter of a second, so a
+                // job that needs the card loses nothing by evicting it only then.
+                if matches!(kind, ServiceKind::Flito) {
+                    continue;
+                }
                 if wanted.contains(&kind) {
                     continue; // rule 1: it is what's next, leave it warm
                 }
@@ -249,6 +254,14 @@ mod tests {
         ]);
         let p = Planner::new(g);
         assert!(p.reclaimable(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn flito_stays_until_something_needs_the_card() {
+        let p = Planner::new(gate_with(&[(ServiceKind::Flito, 717)]));
+        let pending = vec![job("j1", JobKind::Krea2, JobState::Queued)];
+        assert!(p.reclaimable(&[], &[]).is_empty());
+        assert!(p.reclaimable(&pending, &[]).is_empty());
     }
 
     /// Rule 2 waits out the grace: a resident is not unloaded on the first tick it

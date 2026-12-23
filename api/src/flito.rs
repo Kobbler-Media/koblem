@@ -225,7 +225,7 @@ impl FlitoClient {
         Ok(())
     }
 
-    /// Draw `prompt`, 512×512.
+    /// Draw `prompt`, 768×768.
     pub async fn draw(&self, prompt: &str, seed: u64) -> Result<Drawing, Error> {
         let queued = Instant::now();
         let permit = self

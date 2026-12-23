@@ -234,10 +234,10 @@
       <p class="hint">
         Drag to orbit; pick a mode in the canvas to repair the asset — delete a stray shell, prune a
         skin-weight leak, name an anonymous joint, grade the texture. The blue skeleton, if you
-        asked for one, is what the engine detected. This GLB carries <strong
-          >no animation clips</strong
-        >: nothing moves until a runtime drives it, and every repair tool here depends on it staying
-        at rest.
+        asked for one, is what the engine detected. This GLB carries <strong>
+          no animation clips
+        </strong>: nothing moves until a runtime drives it, and every repair tool here depends on it
+        staying at rest.
       </p>
       <!-- No `onSave`, so the workbench downloads the patched GLB itself — right for a service that
            stores nothing. `characterId`, `tiers` and `baseTier` all stay empty: flito has no tier

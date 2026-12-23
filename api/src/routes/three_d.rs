@@ -96,6 +96,7 @@ async fn generate(State(state): State<AppState>, request: Request) -> Response {
                 "rig": req.rig,
                 "remove_background": background_removed,
                 "generate_lods": req.generate_lods,
+                "parts": req.parts,
                 "worker_wall_seconds": worker_wall_seconds,
                 "worker_metadata": metadata.clone(),
             });
@@ -214,7 +215,7 @@ fn manifest(
     })
 }
 
-const README: &str = "# Image-to-rig asset bundle\n\n`model.glb` is a self-contained textured GLB, skinned when a rig was requested. When present, `model.lod1.glb` and `model.lod2.glb` are independently loadable plain-glTF reductions for application-selected distance LOD; do not rely on a GLB extension to select them. The files deliberately contain no MeshOpt, Draco, or mesh-quantization extensions for Bevy 0.19 portability. The skeleton uses the generic `Bone_<joint_index>` naming contract. Where its shape tells arms, legs, head and tail apart, `asset.extras.paperworld_asset.rig.semantic_mappings` names the first bone of each and `motion_recipes` gives one procedural hint per bone. `source-original` is the submitted image; `source-cutout.png` is the same image after background removal, when that ran. `asset-manifest.json` records names, hashes and processing choices.\n";
+const README: &str = "# Image-to-rig asset bundle\n\n`model.glb` is a self-contained textured GLB, skinned when a rig was requested. When present, `model.lod1.glb` and `model.lod2.glb` are independently loadable plain-glTF reductions for application-selected distance LOD; do not rely on a GLB extension to select them. The files deliberately contain no MeshOpt, Draco, or mesh-quantization extensions for Bevy 0.19 portability. Bones have unique names that say what they are, such as `Left Wing 1` or `Tail 2`: from the request's `parts` where the skeleton has them, else from its shape, and `Bone 3` where neither tells. `asset.extras.paperworld_asset.rig.semantic_mappings` lists the bones that move a part and `motion_recipes` gives one procedural hint for each. `source-original` is the submitted image; `source-cutout.png` is the same image after background removal, when that ran. `asset-manifest.json` records names, hashes and processing choices.\n";
 
 /// Rebuild an image-to-rig generation's asset bundle from its persisted outputs (§5a-b).
 ///

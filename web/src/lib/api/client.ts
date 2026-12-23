@@ -6368,6 +6368,11 @@ export async function mattingRemoveBatch(
 // ── Image → 3D rig ──────────────────────────────────────────────────────
 
 export type RigTextureMode = 'generated' | 'project_front';
+export interface RigPart {
+  name: string;
+  motion: 'spin' | 'swing' | 'flap' | 'bob' | 'none';
+  count: number;
+}
 export interface ImageToRigRequest {
   seed?: number;
   texture_mode?: RigTextureMode;
@@ -6375,6 +6380,8 @@ export interface ImageToRigRequest {
   remove_background?: boolean;
   /** Separate plain GLBs for application-selected distance LOD. */
   generate_lods?: boolean;
+  /** What the object moves with; the rig's bones are named after these. */
+  parts?: RigPart[];
 }
 export interface ImageToRigProps {
   configured: boolean;

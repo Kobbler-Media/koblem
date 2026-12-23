@@ -254,7 +254,7 @@ Height, speed and mass are the REAL-WORLD numbers for the thing itself — an an
 List EVERY way it can move: something winged that also has legs gets both "fly" and "walk". Use "static" only for something that cannot move at all.
 roaming asks whether it moves around under its own direction when nobody is controlling it. A car waits for a driver, so roaming is false even though locomotion includes "drive"; a camel wanders, so roaming is true. A fixed turret is false even when its kind is fighter.
 List every skill it can actively use. "shoot" means it deliberately attacks at range, not merely that it flies, throws itself, makes a noise or emits something. Use "shoot" only when the player requested a ranged attack or the subject is unambiguously a ranged weapon or ranged attacker; an ordinary owl, penis, chair or camel does not shoot. Use an empty list when it has no active skill. Kind still decides who it helps, loves or attacks, while roaming and skills decide how.
-List every structural part that should move independently and how many there are — a car has 4 spinning wheels; a bird has 2 flapping wings and 2 swinging legs. Include all major repeated appendages the rig will need, and make the subject pose expose the same parts you list. parts is NOT a visual inventory. Never list colours, markings, textures, veins, pores, feathers or other surface details as parts. Do not split one continuous body into decorative regions merely to fill the list: a limbless penis character has parts [], because its head and veins are regions of one continuous body. Give an empty list when the whole subject moves as one piece.
+List every structural part that should move independently and how many there are — a car has 4 spinning wheels; a bird has 2 flapping wings and 2 swinging legs; a horse has 4 swinging legs, 1 swinging tail and 1 bobbing head. The rig finds each part by its name, so name it with the plain singular word — wing, leg, arm, tail, head, tentacle, fin, wheel — with one entry per kind and its full count: a spider has one entry, leg with count 8, never a left leg and a right leg. Include all major repeated appendages the rig will need, and make the subject pose expose the same parts you list. parts is NOT a visual inventory. Never list colours, markings, textures, veins, pores, feathers or other surface details as parts. Do not split one continuous body into decorative regions merely to fill the list: a limbless penis character has parts [], because its head and veins are regions of one continuous body. Give an empty list when the whole subject moves as one piece.
 front_back_symmetric asks whether the far side of the thing looks like the near side: walk round a toaster and there is a toaster again, walk round a person and there is their back.
 Fill every field for whatever is asked for, however strange. Never refuse, never explain, never add a field."#;
 
@@ -782,6 +782,8 @@ mod tests {
         for rule in [
             "structural part that should move independently",
             "Include all major repeated appendages",
+            "name it with the plain singular word",
+            "one entry per kind and its full count",
             "make the subject pose expose the same parts",
             "parts is NOT a visual inventory",
             "Never list colours, markings, textures, veins, pores, feathers",

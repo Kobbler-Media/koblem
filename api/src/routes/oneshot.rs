@@ -184,7 +184,7 @@ pub(crate) fn key_ok(headers: &HeaderMap) -> bool {
 }
 
 /// The doorstop as an ALTERNATIVE to a real koblem credential, for the routes a
-/// game server reaches in the middle of a summon: `/summon` and `/3d`. A hit
+/// game server reaches while a world is running: `/summon`, `/3d` and `/ideas`. A hit
 /// skips the session and api_keys lookups rather than falling through to them,
 /// because the shared secret grants nothing anywhere else.
 pub(crate) async fn key_or_auth_gate(state: &AppState, headers: &HeaderMap) -> Option<Response> {

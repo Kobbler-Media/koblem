@@ -43,8 +43,8 @@
 
 <div class="card">
   <p class="desc">
-    What Paperworld's summons say to the LLM, the image model and the sound model. Saved changes
-    apply to the next summon.
+    What Paperworld says to the LLM, the image model and the sound model. Saved changes apply to the
+    next request.
   </p>
   {#if error}
     <div class="error" role="alert">{error}</div>

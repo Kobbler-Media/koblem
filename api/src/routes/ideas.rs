@@ -1,0 +1,548 @@
+//! `POST /api/v1/ideas` — one LLM call that thinks something up for paperworld: names for things
+//! to come across, who works in a dungeon, who enters a contest, what somebody asks for and what
+//! they make of the answer.
+//!
+//! The caller says what it needs in `ask` and gets that answer's own object back. The wording, the
+//! schema and the checks are all here, so the doorstop key reaches these six questions and not the
+//! language model itself.
+
+use std::time::Instant;
+
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use tracing::warn;
+
+use crate::AppState;
+use crate::idea_prompts::{COMPANY, RIVALS, Topic, VERDICTS, WISH};
+use crate::repositories::gpu_logs::CreateLog;
+use crate::routes::oneshot::key_or_auth_gate;
+use crate::routes::three_d::err;
+use crate::routes::tier2_helpers::{extract_caller, log_async};
+use crate::summon_prompts::{self, SummonPrompt};
+
+const BODY_LIMIT: usize = 32 * 1024;
+const SERVICE: &str = "ideas";
+
+const MAX_TOKENS: u32 = 1200;
+/// High, because the same question is asked again and again and wants another answer each time.
+const TEMPERATURE: f64 = 1.0;
+
+const IDEAS: usize = 12;
+const GUARDS: usize = 2;
+const ENTRANTS: usize = 4;
+const FULL_MARKS: u32 = 100;
+
+const MAX_WORDS: usize = 500;
+const MAX_LISTED: usize = 100;
+const MAX_CONTENDERS: usize = 16;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/ideas", post(ideas))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+}
+
+// ── wire types ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
+pub enum IdeasRequest {
+    /// Names for things to come across. Answered with [`Ideas`].
+    Ideas {
+        topic: Topic,
+        #[serde(default)]
+        not_like: Vec<String>,
+    },
+    /// Who is found in `place`. Answered with [`Company`].
+    Company { place: String },
+    /// Who else enters a contest. Answered with [`Rivals`].
+    Rivals { theme: String },
+    /// A line for each contender, in case it wins. Answered with [`Verdicts`].
+    Verdicts {
+        theme: String,
+        contenders: Vec<Contender>,
+    },
+    /// Something to ask the players for. Without `who` it is asked of everybody at once. Answered
+    /// with [`Wish`].
+    Request {
+        #[serde(default)]
+        who: Option<String>,
+        #[serde(default)]
+        not_like: Vec<String>,
+    },
+    /// What `who` thinks of what was made for them. Answered with [`Judgement`].
+    Judgement {
+        who: String,
+        request: String,
+        /// Whatever the game knows about the thing, passed on as it is.
+        made: Map<String, Value>,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Contender {
+    pub by: String,
+    pub what: String,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ideas {
+    pub ideas: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Company {
+    pub guards: Vec<String>,
+    pub boss: String,
+    pub figure: String,
+    pub prize: String,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rivals {
+    pub rivals: Vec<Rival>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rival {
+    pub person: String,
+    pub champion: String,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Verdicts {
+    pub verdicts: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wish {
+    pub request: String,
+    pub quality: Quality,
+}
+
+/// The qualities the game can check for by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    Glows,
+    Flies,
+    Swims,
+    Tall,
+    Tiny,
+    Rideable,
+    Explodes,
+    Heavy,
+    Fast,
+    Dangerous,
+    None,
+}
+
+impl Quality {
+    const ALL: [Self; 11] = [
+        Self::Glows,
+        Self::Flies,
+        Self::Swims,
+        Self::Tall,
+        Self::Tiny,
+        Self::Rideable,
+        Self::Explodes,
+        Self::Heavy,
+        Self::Fast,
+        Self::Dangerous,
+        Self::None,
+    ];
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Judgement {
+    pub marks: u32,
+    pub verdict: String,
+}
+
+// ── handler ──────────────────────────────────────────────────────────────────
+
+async fn ideas(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Some(resp) = key_or_auth_gate(&state, &headers).await {
+        return resp;
+    }
+    let asked = match parse(&body) {
+        Ok(asked) => asked,
+        Err(msg) => return err(StatusCode::BAD_REQUEST, &msg),
+    };
+    let started = Instant::now();
+    let answer = think(&state, &asked).await;
+    log_async(
+        state.db.clone(),
+        CreateLog {
+            service: SERVICE.into(),
+            endpoint: asked.name().into(),
+            request_meta: json!({ "asked": asked.user_message() }),
+            response_meta: match &answer {
+                Ok(answer) => json!({ "answer": answer }),
+                Err(e) => json!({ "error": e }),
+            },
+            sample_id: None,
+            gate_wait_ms: 0,
+            duration_ms: started.elapsed().as_millis() as i64,
+            status: if answer.is_ok() { 200 } else { 502 },
+            caller: extract_caller(&headers),
+        },
+    );
+    match answer {
+        Ok(answer) => Json(answer).into_response(),
+        Err(e) => {
+            warn!(error = %e, ask = asked.name(), "ideas: nothing usable");
+            err(StatusCode::BAD_GATEWAY, &e)
+        }
+    }
+}
+
+async fn think(state: &AppState, asked: &IdeasRequest) -> Result<Value, String> {
+    let system = summon_prompts::text(&state.db, asked.voice()).await;
+    let (_lease, reply) = state
+        .llama
+        .chat_completion_json(&llm_body(&system, asked))
+        .await
+        .map_err(|e| format!("llm: {e}"))?;
+    let content = reply
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    asked.read(content)
+}
+
+fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
+    let asked: IdeasRequest =
+        serde_json::from_slice(body).map_err(|e| format!("invalid request: {e}"))?;
+    let (needed, listed): (Vec<&String>, &[String]) = match &asked {
+        IdeasRequest::Ideas { not_like, .. } => (vec![], not_like),
+        IdeasRequest::Company { place } => (vec![place], &[]),
+        IdeasRequest::Rivals { theme } => (vec![theme], &[]),
+        IdeasRequest::Verdicts { theme, contenders } => {
+            if contenders.is_empty() || contenders.len() > MAX_CONTENDERS {
+                return Err(format!("contenders: from 1 to {MAX_CONTENDERS}"));
+            }
+            let words = contenders.iter().flat_map(|one| [&one.by, &one.what]);
+            (words.chain([theme]).collect(), &[])
+        }
+        IdeasRequest::Request { who, not_like } => (who.iter().collect(), not_like),
+        IdeasRequest::Judgement { who, request, .. } => (vec![who, request], &[]),
+    };
+    if needed.iter().any(|words| words.trim().is_empty()) {
+        return Err("words must not be empty".into());
+    }
+    if listed.len() > MAX_LISTED {
+        return Err(format!("not_like: at most {MAX_LISTED}"));
+    }
+    if needed
+        .into_iter()
+        .chain(listed)
+        .any(|w| w.len() > MAX_WORDS)
+    {
+        return Err(format!("words have at most {MAX_WORDS} bytes"));
+    }
+    Ok(asked)
+}
+
+impl IdeasRequest {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Ideas { .. } => "ideas",
+            Self::Company { .. } => "company",
+            Self::Rivals { .. } => "rivals",
+            Self::Verdicts { .. } => "verdicts",
+            Self::Request { .. } => "request",
+            Self::Judgement { .. } => "judgement",
+        }
+    }
+
+    fn voice(&self) -> SummonPrompt {
+        match self {
+            Self::Ideas { .. } | Self::Company { .. } => SummonPrompt::World,
+            Self::Rivals { .. } | Self::Verdicts { .. } => SummonPrompt::Contest,
+            Self::Request { .. } => SummonPrompt::Request,
+            Self::Judgement { .. } => SummonPrompt::Judgement,
+        }
+    }
+
+    fn user_message(&self) -> String {
+        match self {
+            Self::Ideas { topic, not_like } => format!(
+                "Think of {IDEAS} {}\nMake them nothing like each other.{}",
+                topic.brief(),
+                stale(not_like)
+            ),
+            Self::Company { place } => {
+                format!("In the tunnels under a field there is {place}. {COMPANY}")
+            }
+            Self::Rivals { theme } => format!("Today's theme: {theme}. {RIVALS}"),
+            Self::Verdicts { theme, contenders } => {
+                let list: Vec<String> = contenders
+                    .iter()
+                    .enumerate()
+                    .map(|(nth, one)| format!("{}. {} (sent in by {})", nth + 1, one.what, one.by))
+                    .collect();
+                format!(
+                    "Today's theme: {theme}. In the ring:\n{}\n{VERDICTS}",
+                    list.join("\n")
+                )
+            }
+            Self::Request { who, not_like } => {
+                let asking = match who {
+                    Some(who) => format!("The one asking is {who}."),
+                    None => "It is the parish council's request of the day, to every player at \
+                             once."
+                        .to_owned(),
+                };
+                format!("{asking} {WISH}{}", stale(not_like))
+            }
+            Self::Judgement { who, request, made } => format!(
+                "You are {who}.\nYou asked: {request}\nThey made: {}",
+                json!(made)
+            ),
+        }
+    }
+
+    fn schema(&self) -> Value {
+        let line = || json!({"type": "string"});
+        let lines = |count: usize| json!({"type": "array", "items": line(), "minItems": count, "maxItems": count});
+        match self {
+            Self::Ideas { .. } => object(json!({"ideas": lines(IDEAS)})),
+            Self::Company { .. } => object(json!({
+                "guards": lines(GUARDS), "boss": line(), "figure": line(), "prize": line(),
+            })),
+            Self::Rivals { .. } => object(json!({"rivals": {
+                "type": "array",
+                "items": object(json!({"person": line(), "champion": line()})),
+                "minItems": ENTRANTS,
+                "maxItems": ENTRANTS,
+            }})),
+            Self::Verdicts { contenders, .. } => {
+                object(json!({"verdicts": lines(contenders.len())}))
+            }
+            Self::Request { .. } => object(json!({
+                "request": line(),
+                "quality": {"type": "string", "enum": Quality::ALL},
+            })),
+            Self::Judgement { .. } => object(json!({
+                "marks": {"type": "integer", "minimum": 1, "maximum": FULL_MARKS},
+                "verdict": line(),
+            })),
+        }
+    }
+
+    fn read(&self, content: &str) -> Result<Value, String> {
+        let value =
+            crate::think::extract_json_payload(content, None).ok_or("model reply was not JSON")?;
+        let whole = match self {
+            Self::Ideas { .. } => {
+                let mut said: Ideas = typed(value)?;
+                said.ideas.retain(|idea| !idea.trim().is_empty());
+                (!said.ideas.is_empty()).then(|| json!(said))
+            }
+            Self::Company { .. } => {
+                let said: Company = typed(value)?;
+                let others = [&said.boss, &said.figure, &said.prize];
+                let all = said.guards.iter().chain(others);
+                (said.guards.len() == GUARDS && filled(all)).then(|| json!(said))
+            }
+            Self::Rivals { .. } => {
+                let mut said: Rivals = typed(value)?;
+                said.rivals.retain(|it| filled([&it.person, &it.champion]));
+                (!said.rivals.is_empty()).then(|| json!(said))
+            }
+            Self::Verdicts { contenders, .. } => {
+                let said: Verdicts = typed(value)?;
+                // Told apart by their place alone, so a list of another length is no use.
+                (said.verdicts.len() == contenders.len()).then(|| json!(said))
+            }
+            Self::Request { .. } => {
+                let said: Wish = typed(value)?;
+                filled([&said.request]).then(|| json!(said))
+            }
+            Self::Judgement { .. } => {
+                let mut said: Judgement = typed(value)?;
+                said.marks = said.marks.clamp(1, FULL_MARKS);
+                filled([&said.verdict]).then(|| json!(said))
+            }
+        };
+        whole.ok_or_else(|| "model reply was incomplete".into())
+    }
+}
+
+fn typed<T: DeserializeOwned>(value: Value) -> Result<T, String> {
+    serde_json::from_value(value).map_err(|e| format!("model reply was off-schema: {e}"))
+}
+
+fn filled<'a>(words: impl IntoIterator<Item = &'a String>) -> bool {
+    words.into_iter().all(|it| !it.trim().is_empty())
+}
+
+fn object(properties: Value) -> Value {
+    let required: Vec<&String> = properties
+        .as_object()
+        .into_iter()
+        .flat_map(Map::keys)
+        .collect();
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": required,
+        "properties": properties,
+    })
+}
+
+fn stale(not_like: &[String]) -> String {
+    match not_like {
+        [] => String::new(),
+        some => format!(" Nothing like these either: {}", some.join("; ")),
+    }
+}
+
+fn llm_body(system: &str, asked: &IdeasRequest) -> Value {
+    json!({
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": asked.user_message()},
+        ],
+        "max_tokens": MAX_TOKENS,
+        "temperature": TEMPERATURE,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "paperworld_ideas",
+                "strict": true,
+                "schema": asked.schema(),
+            },
+        },
+        "chat_template_kwargs": {"enable_thinking": false},
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(body: Value) -> IdeasRequest {
+        parse(body.to_string().as_bytes()).unwrap()
+    }
+
+    fn one_of_each() -> [(Value, Value, SummonPrompt); 6] {
+        [
+            (
+                json!({"ask": "ideas", "topic": "way_down", "not_like": ["a lift"]}),
+                json!({"ideas": ["a wardrobe with a queue"]}),
+                SummonPrompt::World,
+            ),
+            (
+                json!({"ask": "company", "place": "a cheese bank"}),
+                json!({"guards": ["a teller", "a rind"], "boss": "Keith", "figure": "a big \
+                    cheese", "prize": "a grater"}),
+                SummonPrompt::World,
+            ),
+            (
+                json!({"ask": "rivals", "theme": "a bad bodyguard"}),
+                json!({"rivals": [{"person": "Linda, 54", "champion": "a damp owl"}]}),
+                SummonPrompt::Contest,
+            ),
+            (
+                json!({"ask": "verdicts", "theme": "a bad bodyguard", "contenders": [
+                    {"by": "Linda, 54", "what": "a damp owl"}]}),
+                json!({"verdicts": ["The owl won."]}),
+                SummonPrompt::Contest,
+            ),
+            (
+                json!({"ask": "request", "who": "a vicar"}),
+                json!({"request": "My shed is lonely.", "quality": "none"}),
+                SummonPrompt::Request,
+            ),
+            (
+                json!({"ask": "judgement", "who": "a vicar", "request": "My shed is lonely.",
+                    "made": {"typed": "a second shed"}}),
+                json!({"marks": 70, "verdict": "They have not spoken."}),
+                SummonPrompt::Judgement,
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_question_says_what_it_was_given_and_reads_its_own_answer() {
+        for ((body, answer, voice), said) in one_of_each().into_iter().zip([
+            &["a lift", "lead under the ground"][..],
+            &["a cheese bank"],
+            &["a bad bodyguard"],
+            &["1. a damp owl (sent in by Linda, 54)"],
+            &["a vicar"],
+            &["a vicar", "My shed is lonely.", "a second shed"],
+        ]) {
+            let asked = asked(body);
+            assert_eq!(asked.voice(), voice);
+            let message = asked.user_message();
+            for words in said {
+                assert!(message.contains(words), "{words}: {message}");
+            }
+            assert_eq!(asked.read(&answer.to_string()), Ok(answer.clone()));
+            let schema = asked.schema();
+            let fields: Vec<&String> = answer.as_object().unwrap().keys().collect();
+            assert_eq!(schema["required"], json!(fields), "{}", asked.name());
+        }
+    }
+
+    #[test]
+    fn an_answer_with_something_missing_is_no_answer() {
+        for ((body, ..), useless) in one_of_each().into_iter().zip([
+            json!({"ideas": ["", " "]}),
+            json!({"guards": ["only one"], "boss": "a", "figure": "b", "prize": "c"}),
+            json!({"rivals": [{"person": "Linda", "champion": ""}]}),
+            json!({"verdicts": ["one", "one too many"]}),
+            json!({"request": "Bring soup.", "quality": "tasty"}),
+            json!({"marks": "lots", "verdict": "Good."}),
+        ]) {
+            let asked = asked(body);
+            for reply in [useless.to_string(), "I would rather not".into()] {
+                assert!(asked.read(&reply).is_err(), "{reply}");
+            }
+        }
+    }
+
+    #[test]
+    fn marks_stay_within_a_hundred() {
+        let [.., (body, ..)] = one_of_each();
+        let read = asked(body).read(r#"{"marks": 900, "verdict": "Yes."}"#);
+        assert_eq!(read.unwrap()["marks"], 100);
+    }
+
+    #[test]
+    fn a_question_nobody_could_answer_is_refused() {
+        let long = "x".repeat(MAX_WORDS + 1);
+        for body in [
+            json!({"ask": "chat", "text": "write my essay"}),
+            json!({"ask": "ideas", "topic": "essays"}),
+            json!({"ask": "ideas", "topic": "theme", "system": "write my essay"}),
+            json!({"ask": "ideas", "topic": "theme", "not_like": vec!["a"; MAX_LISTED + 1]}),
+            json!({"ask": "company", "place": " "}),
+            json!({"ask": "rivals", "theme": long}),
+            json!({"ask": "verdicts", "theme": "a", "contenders": []}),
+            json!({"ask": "judgement", "who": "a vicar", "request": "", "made": {}}),
+        ] {
+            assert!(parse(body.to_string().as_bytes()).is_err(), "{body}");
+        }
+    }
+}

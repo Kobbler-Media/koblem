@@ -16,6 +16,7 @@ pub mod grammars;
 pub mod h3_prompting;
 pub mod h3_soundtrack;
 pub mod health;
+pub mod ideas;
 pub mod images;
 pub mod krea2;
 pub mod library;

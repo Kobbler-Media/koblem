@@ -8,6 +8,7 @@ mod director_think;
 mod fixtures;
 mod flito;
 mod flux2;
+mod idea_prompts;
 mod jobs;
 mod krea2;
 mod llama;
@@ -729,6 +730,7 @@ async fn main() {
         .merge(routes::oneshot::routes())
         .merge(routes::character_sheet::routes())
         .merge(routes::summon::routes())
+        .merge(routes::ideas::routes())
         .merge(routes::summon_prompts::routes())
         .merge(routes::ltx_video::routes())
         .merge(routes::minimax_h3::routes())

@@ -5,6 +5,7 @@
 use sqlx::PgPool;
 use tracing::warn;
 
+use crate::idea_prompts;
 use crate::repositories::prompt_templates;
 use crate::routes::character_sheet;
 
@@ -83,15 +84,23 @@ pub enum SummonPrompt {
     ImageRules,
     SoundRules,
     Motion,
+    World,
+    Contest,
+    Request,
+    Judgement,
 }
 
 impl SummonPrompt {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
         Self::CharacterSheet,
         Self::Picture,
         Self::ImageRules,
         Self::SoundRules,
         Self::Motion,
+        Self::World,
+        Self::Contest,
+        Self::Request,
+        Self::Judgement,
     ];
 
     pub fn from_slot(slot: &str) -> Option<Self> {
@@ -105,6 +114,10 @@ impl SummonPrompt {
             Self::ImageRules => "image_rules",
             Self::SoundRules => "sound_rules",
             Self::Motion => "motion",
+            Self::World => "world",
+            Self::Contest => "contest",
+            Self::Request => "request",
+            Self::Judgement => "judgement",
         }
     }
 
@@ -115,6 +128,10 @@ impl SummonPrompt {
             Self::ImageRules => "Picture rules",
             Self::SoundRules => "Sound rules",
             Self::Motion => "Emotes",
+            Self::World => "Things to come across",
+            Self::Contest => "Contest",
+            Self::Request => "Requests",
+            Self::Judgement => "Judging a request",
         }
     }
 
@@ -142,6 +159,22 @@ impl SummonPrompt {
                 "The system message that turns a player's wish, such as \"do a silly dance\", into \
                  one line for the animation network. The reply's name, prompt and ends are fixed."
             }
+            Self::World => {
+                "The voice behind strangers, landmarks, odd weapons, contest themes and dungeon \
+                 staff. What is wanted, how many and how long follows in the question itself."
+            }
+            Self::Contest => {
+                "The voice of whoever runs the contest: names the other entrants and writes the \
+                 line read out for the winner."
+            }
+            Self::Request => {
+                "How somebody in the game asks the players for something, and what makes a good \
+                 request."
+            }
+            Self::Judgement => {
+                "How somebody marks what a player made for them, out of a hundred, and what they \
+                 say about it. Who they are comes with the question."
+            }
         }
     }
 
@@ -152,6 +185,10 @@ impl SummonPrompt {
             Self::ImageRules => IMAGE_RULES,
             Self::SoundRules => SOUND_RULES,
             Self::Motion => MOTION,
+            Self::World => idea_prompts::WORLD,
+            Self::Contest => idea_prompts::CONTEST,
+            Self::Request => idea_prompts::REQUEST,
+            Self::Judgement => idea_prompts::JUDGEMENT,
         }
     }
 }

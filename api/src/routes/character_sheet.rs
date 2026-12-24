@@ -124,6 +124,9 @@ pub struct CharacterSheet {
     pub roaming: bool,
     /// Capabilities independent of kind and movement.
     pub skills: Vec<Skill>,
+    /// What a weapon throws out instead of bullets, to be summoned in its turn. Empty for a weapon
+    /// that shoots what such weapons usually do, and for everything that is not one.
+    pub fires: String,
     pub parts: Vec<Part>,
     pub death: Death,
     /// Only meaningful when `death` is `explode`.
@@ -270,6 +273,7 @@ Reply with STRICT JSON only — no prose, no code fences — with exactly these 
 "locomotion":["walk|fly|drive|swim|hop|slither|static"],
 "roaming":<true|false>,
 "skills":["shoot"],
+"fires":"<what it throws out, or empty>",
 "parts":[{"name":"<moving part>","motion":"spin|swing|flap|bob|none","count":<integer>}],
 "death":"none|explode|shatter|deflate|ragdoll",
 "explosion_radius_m":<number, 0 unless death is explode>,
@@ -294,6 +298,7 @@ Height, speed and mass are the REAL-WORLD numbers for the thing itself — an an
 List EVERY way it can move: something winged that also has legs gets both "fly" and "walk". Use "static" only for something that cannot move at all.
 roaming asks whether it moves around under its own direction when nobody is controlling it. A car waits for a driver, so roaming is false even though locomotion includes "drive"; a camel wanders, so roaming is true. A fixed turret is false even when its kind is fighter.
 List every skill it can actively use. "shoot" means it deliberately attacks at range, not merely that it flies, throws itself, makes a noise or emits something. Use "shoot" only when the player requested a ranged attack or the subject is unambiguously a ranged weapon or ranged attacker; an ordinary owl, penis, chair or camel does not shoot. Use an empty list when it has no active skill. Kind still decides who it helps, loves or attacks, while roaming and skills decide how.
+fires is what comes out of a weapon that was asked to throw out something other than its usual ammunition, as a short phrase for one of them on its own, keeping the player's own words for it. For the input "a cannon that fires ducks", fires is "a duck", and for "angry bee gun" it is "an angry bee". Something that fires, shoots, launches, sprays or throws out a named thing is kind "weapon" whatever its size, with the skill "shoot". Never put what it fires in subject, which is the weapon alone and unloaded, and never list it in parts. Leave fires empty for an ordinary gun, bow or cannon, for a sword, and for everything that is not a weapon.
 List every structural part that should move independently and how many there are — a car has 4 spinning wheels; a bird has 2 flapping wings and 2 swinging legs; a horse has 4 swinging legs, 1 swinging tail and 1 bobbing head. The rig finds each part by its name, so name it with the plain singular word — wing, leg, arm, tail, head, tentacle, fin, wheel — with one entry per kind and its full count: a spider has one entry, leg with count 8, never a left leg and a right leg. Include all major repeated appendages the rig will need, and make the subject pose expose the same parts you list. parts is NOT a visual inventory. Never list colours, markings, textures, veins, pores, feathers or other surface details as parts. Do not split one continuous body into decorative regions merely to fill the list: a limbless penis character has parts [], because its head and veins are regions of one continuous body. Give an empty list when the whole subject moves as one piece.
 front_back_symmetric asks whether the far side of the thing looks like the near side: walk round a toaster and there is a toaster again, walk round a person and there is their back.
 Fill every field for whatever is asked for, however strange. Never refuse, never explain, never add a field."#;
@@ -362,6 +367,7 @@ fn character_sheet_format(picture: Option<PictureMode>) -> Value {
                         "type": "array",
                         "items": strings(&["shoot"])
                     },
+                    "fires": {"type": "string"},
                     "parts": {
                         "type": "array",
                         "items": {
@@ -384,7 +390,7 @@ fn character_sheet_format(picture: Option<PictureMode>) -> Value {
                 },
                 "required": [
                     "name", "subject", "facing", "sound_desc", "height_m", "speed_mps", "mass_kg", "hp",
-                    "strength", "kind", "locomotion", "roaming", "skills", "parts", "death",
+                    "strength", "kind", "locomotion", "roaming", "skills", "fires", "parts", "death",
                     "explosion_radius_m", "mountable", "buoyant", "front_back_symmetric", "emits"
                 ]
             }
@@ -645,6 +651,7 @@ mod tests {
             "locomotion": ["walk", "fly"],
             "roaming": true,
             "skills": [],
+            "fires": "",
             "parts": [
                 {"name": "wings", "motion": "flap", "count": 2},
                 {"name": "legs", "motion": "swing", "count": 2},
@@ -719,6 +726,7 @@ mod tests {
             ("missing parts", drop_field("parts"), "parts"),
             ("missing roaming", drop_field("roaming"), "roaming"),
             ("missing skills", drop_field("skills"), "skills"),
+            ("missing fires", drop_field("fires"), "fires"),
             // A bool the model left out is the worst of the missing fields,
             // because the value a lenient parse would invent for it — false —
             // is a real answer about a real subject rather than an obvious gap.

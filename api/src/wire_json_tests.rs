@@ -1036,6 +1036,7 @@ fn character_sheet_json() {
         "locomotion": ["walk", "fly"],
         "roaming": true,
         "skills": ["shoot"],
+        "fires": "",
         "parts": [{ "name": "wings", "motion": "flap", "count": 2 }],
         "death": "ragdoll",
         "explosion_radius_m": 0.0,
@@ -1058,6 +1059,7 @@ fn character_sheet_json() {
         locomotion: vec![Locomotion::Walk, Locomotion::Fly],
         roaming: true,
         skills: vec![Skill::Shoot],
+        fires: String::new(),
         parts: vec![Part {
             name: "wings".to_string(),
             motion: Motion::Flap,
@@ -1241,6 +1243,7 @@ fn summon_sheet_stage_is_the_character_sheet_body() {
         locomotion: vec![Locomotion::Walk],
         roaming: false,
         skills: vec![Skill::Shoot],
+        fires: String::new(),
         parts: vec![crate::routes::character_sheet::Part {
             name: "wings".to_string(),
             motion: Motion::Flap,

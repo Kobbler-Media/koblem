@@ -588,7 +588,7 @@ mod tests {
                     "name": "Heron", "subject": "a grey heron", "facing": "right",
                     "sound_desc": "a squawk", "height_m": 1.0, "speed_mps": 11.0, "mass_kg": 1.5,
                     "hp": 8, "strength": 3, "kind": "fighter", "locomotion": ["walk"],
-                    "roaming": true, "skills": [], "parts": [], "death": "ragdoll",
+                    "roaming": true, "skills": [], "fires": "", "parts": [], "death": "ragdoll",
                     "explosion_radius_m": 0.0, "mountable": false, "buoyant": true,
                     "front_back_symmetric": false, "emits": "none",
                 }))

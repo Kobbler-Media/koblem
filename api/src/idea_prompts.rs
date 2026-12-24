@@ -45,6 +45,8 @@ pub enum Topic {
     WayDown,
     Lair,
     OddWeapon,
+    PetClass,
+    PetTrophy,
 }
 
 impl Topic {
@@ -96,6 +98,18 @@ impl Topic {
                 "weapons somebody might have left behind in a field: things to hit with or to \
                  shoot with, most of them made out of something that is not a weapon. Each a noun \
                  phrase of at most eight words, in lower case."
+            }
+            Topic::PetClass => {
+                "classes at a village pet show that no pet could have prepared for, such as: most \
+                 like its owner; best excuse; the pet most likely to be a vicar. Any animal, or \
+                 anything kept as one, has to be able to enter. Each at most eight words, in lower \
+                 case, that make sense after the words: today's class is."
+            }
+            Topic::PetTrophy => {
+                "awful things a bored pet might drag home in its mouth and be proud of, such as: \
+                 half a sandwich with teeth; somebody else's trousers. Some of them may still be \
+                 moving. Each one single thing small enough to carry, and a noun phrase of at most \
+                 nine words, in lower case."
             }
         }
     }

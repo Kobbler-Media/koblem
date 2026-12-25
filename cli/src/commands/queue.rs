@@ -58,7 +58,7 @@ pub enum QueueCmd {
 
 #[derive(Args, Debug)]
 pub struct AddArgs {
-    /// Engine kind: h3, flux2, krea2, music3, songgen, sa3, upscale,
+    /// Engine kind: h3, flux2, krea2, music3, songgen, sa3,
     /// pixal3d_rig, pixal3d_motion.
     pub kind: String,
     /// The engine's own request body. `@PATH` reads it from a file, `@-` from stdin.

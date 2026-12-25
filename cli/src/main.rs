@@ -49,7 +49,7 @@ struct Cli {
     /// With --gpu, evict whatever is on that card even if the rules say otherwise.
     #[arg(long, global = true, requires = "gpu")]
     force: bool,
-    /// Do not start until this job id has finished (e.g. render, then upscale).
+    /// Do not start until this job id has finished (e.g. a song, then the video).
     #[arg(long, global = true, value_name = "JOB_ID")]
     after: Option<String>,
     #[command(subcommand)]

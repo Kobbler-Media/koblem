@@ -273,7 +273,6 @@
   let queueWebhookUrl = $state('');
   let queueStuckAlertMinutes = $state(30);
   let queueRowRetentionDays = $state(14);
-  let queueFilesRetentionDays = $state(3);
 
   // Generation gallery. Empty dir = persistence DISABLED for
   // images/matting/tts/stt (music uses its own dir regardless).
@@ -342,10 +341,6 @@
           : Number(settings.queue_stuck_alert_minutes);
       queueRowRetentionDays =
         settings.queue_row_retention_days == null ? 14 : Number(settings.queue_row_retention_days);
-      queueFilesRetentionDays =
-        settings.queue_files_retention_days == null
-          ? 3
-          : Number(settings.queue_files_retention_days);
       generationsDir = (settings.generations_dir as string) || '';
       genRetentionMaxEntries = Number(settings.generations_retention_max_entries) || 0;
       genRetentionMaxAgeDays = Number(settings.generations_retention_max_age_days) || 0;
@@ -489,7 +484,6 @@
         queue_webhook_url: queueWebhookUrl.trim(),
         queue_stuck_alert_minutes: queueStuckAlertMinutes,
         queue_row_retention_days: queueRowRetentionDays,
-        queue_files_retention_days: queueFilesRetentionDays,
         generations_dir: generationsDir.trim(),
         generations_retention_max_entries: genRetentionMaxEntries,
         generations_retention_max_age_days: genRetentionMaxAgeDays
@@ -1069,10 +1063,6 @@
         <label class="field">
           <span class="field-label">Keep finished queue rows for (days, 0 = forever)</span>
           <input type="number" min="0" bind:value={queueRowRetentionDays} />
-        </label>
-        <label class="field">
-          <span class="field-label">Keep queue working files for (days, 0 = forever)</span>
-          <input type="number" min="0" bind:value={queueFilesRetentionDays} />
         </label>
       </div>
     </div>

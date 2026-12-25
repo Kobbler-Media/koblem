@@ -172,6 +172,7 @@
   const PARTIAL_CAP = 6;
   let showAllFinal = $state(false);
   let showAllProxy = $state(false);
+  let showRetired = $state(false);
 
   /** The visible tail of a strip. */
   function capStrip(shots: HeldClip[], all: boolean): HeldClip[] {
@@ -480,6 +481,13 @@
           title=""
           onRestore={onrestore}
         />
+        <details class="partials-strip" bind:open={showRetired}>
+          <summary class="partials-head">Older LTX renders and upscales</summary>
+          {#if showRetired}
+            <GenerationHistory service="ltx25" title="LTX renders" />
+            <GenerationHistory service="upscale" title="Upscales" />
+          {/if}
+        </details>
       </div>
     </div>
   </div>

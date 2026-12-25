@@ -382,10 +382,7 @@ mod tests {
             media_target(H3, "j2", "webm", &None)
         );
         let o = Some(PathBuf::from("out/clip.webm"));
-        assert_eq!(
-            media_target(H3, "j1", "webm", &o),
-            o.clone().unwrap()
-        );
+        assert_eq!(media_target(H3, "j1", "webm", &o), o.clone().unwrap());
     }
 
     #[test]

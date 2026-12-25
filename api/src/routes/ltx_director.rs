@@ -5067,10 +5067,7 @@ async fn review(
     }
 
     let user = if gens.is_empty() {
-        format!(
-            "Shots ({n}):\n{}",
-            number_shots(&shots, Some(&tokens))
-        )
+        format!("Shots ({n}):\n{}", number_shots(&shots, Some(&tokens)))
     } else {
         format!(
             "This script is {g} shot(s) — {n} cut(s) in total. Each entry is one render, followed \
@@ -5250,10 +5247,7 @@ async fn gist_shots(
         rule = echo_ids_rule(&tokens),
     ));
 
-    let user = format!(
-        "Shots ({n}):\n{}",
-        number_shots(&shots, Some(&tokens))
-    );
+    let user = format!("Shots ({n}):\n{}", number_shots(&shots, Some(&tokens)));
     let mut body = json!({
         "messages": [
             {"role": "system", "content": system},
@@ -5558,10 +5552,7 @@ async fn title(
         user.push_str(&format!("Brief: {brief}\n\n"));
     }
     if !shots.is_empty() {
-        user.push_str(&format!(
-            "Shots:\n{}",
-            number_shots(&shots, None)
-        ));
+        user.push_str(&format!("Shots:\n{}", number_shots(&shots, None)));
     }
     user.push_str("\nGive this a title.");
 
@@ -6297,8 +6288,7 @@ async fn run_director_llm(state: &AppState, plan: DirectorPlan<'_>) -> Vec<LlmSh
 
     // 🔴 `new_scene` in the reply contract is "start a NEW generation": cuts are free inside one, the
     // boundary is the expensive seam. See `h3_prompting::director_system_prompt`.
-    let system =
-        crate::routes::h3_prompting::director_system_prompt(story, h3_references, cast);
+    let system = crate::routes::h3_prompting::director_system_prompt(story, h3_references, cast);
     let client = state.director_llm.as_ref().unwrap_or(&state.llama);
 
     let mut all_shots: Vec<LlmShot> = Vec::with_capacity(max_shots);

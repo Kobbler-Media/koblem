@@ -71,8 +71,7 @@ async fn cancel_current(State(state): State<AppState>, headers: HeaderMap) -> Re
     if let Some(resp) = auth_gate(&state, &headers).await {
         return resp;
     }
-    let Some(row) = engine_cancel::current(&state, |j| matches!(j.kind, JobKind::H3)).await
-    else {
+    let Some(row) = engine_cancel::current(&state, |j| matches!(j.kind, JobKind::H3)).await else {
         return err(StatusCode::NOT_FOUND, "no render is running or waiting");
     };
     engine_cancel::cancel_row(&state, &row).await
@@ -532,17 +531,13 @@ async fn prompt_from_llm(
     // lands in the generation's two audio sections (ambience/action → `overall_soundscape`,
     // audience-only score → `non_diegetic_music`) plus any diegetic event in a shot body — there
     // is exactly one of each per generation, covering every shot in it.
-    if !gist_only
-        && let Some(a) = h3_audio.as_deref().map(str::trim).filter(|a| !a.is_empty())
-    {
+    if !gist_only && let Some(a) = h3_audio.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
         user.push_str(&format!(
             "\n\nThe audio intent planned here — expand it into `overall_soundscape` and \
              `non_diegetic_music`, do not replace it: {a}"
         ));
     }
-    if !gist_only
-        && let Some(b) = project_brief.as_deref()
-    {
+    if !gist_only && let Some(b) = project_brief.as_deref() {
         user.push_str(&format!(
             "\n\nTHE AUTHOR'S BRIEF for the whole video — this generation is one part of it. \
              Everything the brief asks for that belongs in THIS generation goes in at full \

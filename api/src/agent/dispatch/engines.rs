@@ -14,9 +14,7 @@ use super::outputs::{
     ext_for_audio, find_generation_by_filename, gate_detail, outputs_from_generation,
     persist_agent_outputs, resolve,
 };
-use super::transport::{
-    file_part, poll_job, post_bytes, post_json, post_multipart, post_raw,
-};
+use super::transport::{file_part, poll_job, post_bytes, post_json, post_multipart, post_raw};
 use super::{Ctx, ToolOutcome, secs, str_arg, truncate};
 use crate::agent::tools::{EngineOption, aspect_dims};
 use crate::agent::wire::StepOutput;

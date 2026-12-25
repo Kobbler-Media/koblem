@@ -13,7 +13,6 @@ import type {
   DirectorCharacter,
   DirectorClip,
   DirectorEditorShot,
-  DirectorEngine,
   DirectorH3Reference,
   H3VocalLane,
   H3VocalSpan,
@@ -24,8 +23,7 @@ import type {
 } from '#lib/api/client.ts';
 import { h3RefBriefs, h3RefsForShot, type H3SoundtrackFacts } from '#lib/api/client.ts';
 import { castForClip } from './characters';
-import { closesScene, startsFresh } from './continuity';
-import { H3_FPS, pinBlocksReferences } from './engine';
+import { H3_FPS } from './engine';
 import { pinsAFrame, type PackedGeneration } from './h3-generations';
 import {
   generationWantsSlice,
@@ -33,8 +31,7 @@ import {
   type SoundtrackPlan,
   runUpSecondsFor
 } from './h3-soundtrack';
-import { layoutClips, ltxDeliveredSeconds, type TimelineLayout } from './timeline-layout';
-import type { AudioKind } from './compile';
+import { layoutClips, type TimelineLayout } from './timeline-layout';
 
 export const storyIsEmpty = (s: StoryContext): boolean =>
   !s.backstory.trim() &&
@@ -90,8 +87,8 @@ export function shotOneLiner(c: DirectorClip): string {
  * a silence.
  *
  * OVERLAP, not start: a word held across the cut is still being said in the shot it runs into, and
- * matching only its start called that shot silent. Both spans are half-open, as `beatWordsFor` is,
- * so a word that lands exactly ON a boundary belongs to one side of it and not to both.
+ * matching only its start called that shot silent. Both spans are half-open, so a word that
+ * lands exactly ON a boundary belongs to one side of it and not to both.
  */
 /**
  * Where each shot really lands, for windowing the transcript against.
@@ -109,11 +106,11 @@ export function shotOneLiner(c: DirectorClip): string {
  * song's length (only which slices get skipped does), so this needs no duration in the context.
  */
 export function promptLayout(
-  ctx: Pick<PromptContext, 'clips' | 'fps' | 'h3Packing' | 'layout'>
+  ctx: Pick<PromptContext, 'clips' | 'h3Packing' | 'layout'>
 ): TimelineLayout {
   if (ctx.layout) return ctx.layout;
   const gens = ctx.h3Packing ?? [];
-  return layoutClips(ctx.clips, gens, planSoundtrack(gens, 0), ltxDeliveredSeconds(ctx.fps));
+  return layoutClips(ctx.clips, gens, planSoundtrack(gens, 0));
 }
 
 export function shotHasSpeech(
@@ -249,10 +246,10 @@ export function vocalLaneFor(
  * leave the server on the behaviour it had". Same gate `speech_in_shot` has always used.
  */
 export function vocalLanes(
-  ctx: Pick<PromptContext, 'lyrics' | 'h3Packing' | 'engine' | 'songSeconds'>
+  ctx: Pick<PromptContext, 'lyrics' | 'h3Packing' | 'songSeconds'>
 ): H3VocalLane[] {
   const gens = ctx.h3Packing ?? [];
-  if ((ctx.engine ?? 'ltx') !== 'h3' || !ctx.lyrics.length || !gens.length) return [];
+  if (!ctx.lyrics.length || !gens.length) return [];
   const plan = songSlices(ctx);
   return gens.map((gen, i) =>
     vocalLaneFor(ctx.lyrics, gen, plan.slices[i].songOffsetSeconds, i + 1)
@@ -275,55 +272,13 @@ function songSlices(ctx: Pick<PromptContext, 'h3Packing' | 'songSeconds'>): Soun
   return planSoundtrack(ctx.h3Packing ?? [], ctx.songSeconds ?? 0);
 }
 
-/**
- * Lyric words that land inside a shot, as SHOT-RELATIVE offsets — what "snap a beat to the word"
- * picks from.
- *
- * 🔴 The offset is the raw distance from the block's start, NOT rescaled into `clip.seconds`. A
- * generation's round-up onto the frame grid lands entirely on the tail of its LAST shot, so every
- * moment before that tail maps 1:1 between the drawn axis and the clock the render — and therefore
- * a `[Shot N] At …` mark — actually runs on. Rescaling would move every beat in the shot for
- * nothing.
- *
- * 🔴 …but the render's clock starts at `start - runUp`, so the RUN-UP is added. An anchored H3
- * continuation renders the previous shot's last 0.917 s as its own head and trims it, so a word
- * sitting 2.0 s into the block is 2.917 s into the render, and 2.917 is the number the prompt takes.
- * `runUp` is 0 on LTX and on the first shot, so this is the identity everywhere it always was.
- *
- * ⚠️ Selection is on DELIVERED time — the block the word is heard under — which is the attribution
- * rule the whole surface follows. A word inside the next shot's run-up therefore belongs to THIS
- * shot and appears once, not twice.
- *
- * ⚠️ Shot-relative, not generation-relative, on a generation holding more than one shot. That
- * predates the run-up and is unchanged by it; today one clip is one generation on H3, and the only
- * caller (`ShotPromptPane`) is LTX-only, where a generation is a shot by definition.
- */
-export function beatWordsFor(
-  layout: TimelineLayout,
-  lyrics: LyricWord[],
-  clipId: string
-): (LyricWord & { offset: number })[] {
-  const l = layout.byId.get(clipId);
-  if (!l || lyrics.length === 0) return [];
-  return lyrics
-    .filter((w) => w.start >= l.start && w.start < l.start + l.width)
-    .map((w) => ({ ...w, offset: w.start - l.start + l.runUp }));
-}
-
 /** Everything outside the shot itself that its grounding reads. Plain values — snapshot on the way in. */
 export interface PromptContext {
   clips: DirectorClip[];
   characters: DirectorCharacter[];
   story: StoryContext;
   lyrics: LyricWord[];
-  fps: number;
-  audioKind: AudioKind;
-  /**
-   * Which engine the project renders on. Absent reads as `'ltx'`, which is what every caller
-   * written before H3 existed means.
-   */
-  engine?: DirectorEngine;
-  /** The project's H3 omni references, IN ORDER. Ignored on LTX. */
+  /** The project's H3 omni references, IN ORDER. */
   h3References?: DirectorH3Reference[];
   /**
    * The project's soundtrack facts, attached to the reused-song reference in the roster.
@@ -430,9 +385,8 @@ export function aspectPhrase(width?: number, height?: number): string | undefine
  *
  * Read off the shot's own text rather than asked of the user, because it only gates a paragraph of
  * direction and a false negative merely leaves the prompt as it would have been. It exists at all
- * because H3 REVERSES LTX here: LTX's writer is told "never put on-screen text or logos in frame"
- * (it renders text badly), while legible text and interfaces are one of the three things H3 is
- * specifically good at, and the corpus art-directs typography as its own block.
+ * because legible text and interfaces are one of the three things H3 is specifically good at, and
+ * the corpus art-directs typography as its own block.
  */
 export function shotWantsText(clip: DirectorClip): boolean {
   const hay = `${clip.prompt} ${clip.idea ?? ''} ${clip.gist ?? ''}`.toLowerCase();
@@ -475,117 +429,70 @@ export function shotContext(
   // paragraph must carry verbatim, and listing the whole roster invites it to write in someone who
   // is not in the shot.
   const cast = castForClip(clip, ctx.characters);
-  const engine = ctx.engine ?? 'ltx';
 
-  // ── H3 ────────────────────────────────────────────────────────────────────
+  // 🔴 A pinned shot renders on `fl2va`, which takes no omni references at all — so the writer
+  // must not be told about references it cannot address.
+  const pinned = pinsAFrame(clip);
+  // 🔴 The packed render's OWN list when there is one — `reference_ids` narrowing included, and
+  // the synthesised keyframe pictures included too, because those take real ordinals the prompt
+  // has to be able to name. Falls back to the legacy `segments` scope only where no packing was
+  // supplied. See `PromptContext.h3Packing`.
+  const gens = ctx.h3Packing ?? [];
+  const genIdx = gens.findIndex((g) => g.shots.some((s) => s.clip.id === clip.id));
+  const gen = genIdx >= 0 ? gens[genIdx] : undefined;
+  const refs = pinned
+    ? []
+    : gen
+      ? h3RefBriefs(gen.references, ctx.h3Soundtrack)
+      : h3RefsForShot(ctx.h3References ?? [], idx, ctx.h3Soundtrack);
+  const aspect = aspectPhrase(ctx.width, ctx.height);
+  // 🔴 THIS generation's slice of the song, and everything that follows from knowing where it
+  // sits: which local seconds carry a voice, and (opt-in, server-gated) the audio itself.
   //
-  // A separate return rather than extra keys on the LTX one, and deliberately so: half the LTX
-  // grounding is not merely irrelevant here, it is WRONG. `continuation` and `closes_scene` both
-  // describe a carried final frame that does not exist on an engine whose shots share no latent
-  // state; `audio_supplied` is meaningless where the model generates the soundtrack; `beats` is a
-  // conditioning layout the H3 route refuses outright. Sending them anyway would have the writer
-  // reason about a chain it is not part of.
-  if (engine === 'h3') {
-    // 🔴 A pinned shot renders on `fl2va`, which takes no omni references at all — so the writer
-    // must not be told about references it cannot address. Routed through the capability flag
-    // rather than re-deriving the rule here; it is one rule and it now has one home.
-    const pinned = pinBlocksReferences('h3', pinsAFrame(clip));
-    // 🔴 The packed render's OWN list when there is one — `reference_ids` narrowing included, and
-    // the synthesised keyframe pictures included too, because those take real ordinals the prompt
-    // has to be able to name. Falls back to the legacy `segments` scope only where no packing was
-    // supplied. See `PromptContext.h3Packing`.
-    const gens = ctx.h3Packing ?? [];
-    const genIdx = gens.findIndex((g) => g.shots.some((s) => s.clip.id === clip.id));
-    const gen = genIdx >= 0 ? gens[genIdx] : undefined;
-    const refs = pinned
-      ? []
-      : gen
-        ? h3RefBriefs(gen.references, ctx.h3Soundtrack)
-        : h3RefsForShot(ctx.h3References ?? [], idx, ctx.h3Soundtrack);
-    const aspect = aspectPhrase(ctx.width, ctx.height);
-    // 🔴 THIS generation's slice of the song, and everything that follows from knowing where it
-    // sits: which local seconds carry a voice, and (opt-in, server-gated) the audio itself.
-    //
-    // Needs the packing — without it there is no generation, so no offset, so no local clock, and a
-    // lane on the wrong clock is worse than no lane. A caller with no packing keeps `speech_in_shot`.
-    const slice = gen ? songSlices(ctx).slices[genIdx] : undefined;
-    // No `generation` number: this path describes one generation, and numbering it would invite the
-    // writer to address a neighbour it has not been told about.
-    const lane =
-      gen && slice && lyrics.length
-        ? vocalLaneFor(lyrics, gen, slice.songOffsetSeconds)
-        : undefined;
-    const songAsset = bareAssetHash(ctx.songAsset);
-    return {
-      // The shot's own length, unsnapped.
-      //
-      // 🔴 It is a SHOT, not a render: on H3 several shots are packed into one ~15 s generation and
-      // only the generation snaps onto the frame grid, absorbing the rounding into its last shot.
-      // Snapping here (which this used to do) told the writer every shot was 0.7 s longer than it
-      // is, and it placed its cues accordingly.
-      seconds: clip.seconds,
-      engine: 'h3',
-      ...(refs.length ? { h3_references: refs } : {}),
-      ...(pinned && withImages && clip.h3_end_image ? { h3_end_image: true } : {}),
-      ...(clip.h3_audio?.trim() ? { h3_audio: clip.h3_audio.trim() } : {}),
-      ...(aspect ? { aspect } : {}),
-      ...(shotWantsText(clip) ? { on_screen_text: true } : {}),
-      // 🔴 Both, and that is not belt-and-braces: the server IGNORES `speech_in_shot` whenever a
-      // lane is present (they are read off the same transcript, so they can only agree, and the
-      // boolean's wording is the standing permission the lane exists to bound). It is still sent so
-      // a koblem that predates the lane keeps the behaviour it was written against.
-      ...(lyrics.length ? { speech_in_shot: shotHasSpeech(layout, lyrics, clip.id) } : {}),
-      ...(lane ? { h3_vocal_lanes: [lane] } : {}),
-      // Opt-in and server-gated — see `PromptContext.songAsset`. Only meaningful together, so all
-      // three go or none do.
-      ...(songAsset && slice && !slice.skipped
-        ? {
-            h3_song_asset: songAsset,
-            h3_song_offset_seconds: slice.songOffsetSeconds,
-            h3_song_slice_seconds: slice.sliceSeconds
-          }
-        : {}),
-      // The opener still rides as an image when the shot pins one and has no references — the VL
-      // model reads it to write the motion out of it, exactly as on LTX.
-      ...(refs.length === 0 && images.length ? { images } : {}),
-      // "A shot like this" images. Unrelated to H3's omni references and safe on either engine —
-      // they never reach the render, they only steer the writing.
-      ...(references.length ? { references } : {}),
-      ...(prior.length ? { prior_shots: prior } : {}),
-      prev_prompt: clips[idx - 1]?.prompt?.trim() || undefined,
-      next_prompt: clips[idx + 1]?.prompt?.trim() || undefined,
-      ...(storyIsEmpty(story) ? {} : { story }),
-      ...(cast.length ? { cast } : {})
-    };
-  }
-
+  // Needs the packing — without it there is no generation, so no offset, so no local clock, and a
+  // lane on the wrong clock is worse than no lane. A caller with no packing keeps `speech_in_shot`.
+  const slice = gen ? songSlices(ctx).slices[genIdx] : undefined;
+  // No `generation` number: this path describes one generation, and numbering it would invite the
+  // writer to address a neighbour it has not been told about.
+  const lane =
+    gen && slice && lyrics.length ? vocalLaneFor(lyrics, gen, slice.songOffsetSeconds) : undefined;
+  const songAsset = bareAssetHash(ctx.songAsset);
   return {
-    mode: clip.mode,
+    // The shot's own length, unsnapped.
+    //
+    // 🔴 It is a SHOT, not a render: on H3 several shots are packed into one ~15 s generation and
+    // only the generation snaps onto the frame grid, absorbing the rounding into its last shot.
+    // Snapping here (which this used to do) told the writer every shot was 0.7 s longer than it
+    // is, and it placed its cues accordingly.
     seconds: clip.seconds,
-    fps: ctx.fps,
-    // A shot with its OWN clip has audio even when the project track is empty — the script LLM
-    // needs to know so it writes to a soundtrack rather than for silence.
-    audio_supplied: ctx.audioKind !== 'none' || !!clip.audio_b64,
-    // Without it the writer reaches for "singing" as generic liveliness and the render lip-syncs
-    // over an instrumental break. Undefined when there is no transcript at all — the writer is then
-    // told nothing rather than guessing.
+    ...(refs.length ? { h3_references: refs } : {}),
+    ...(pinned && withImages && clip.h3_end_image ? { h3_end_image: true } : {}),
+    ...(clip.h3_audio?.trim() ? { h3_audio: clip.h3_audio.trim() } : {}),
+    ...(aspect ? { aspect } : {}),
+    ...(shotWantsText(clip) ? { on_screen_text: true } : {}),
+    // 🔴 Both, and that is not belt-and-braces: the server IGNORES `speech_in_shot` whenever a
+    // lane is present (they are read off the same transcript, so they can only agree, and the
+    // boolean's wording is the standing permission the lane exists to bound). It is still sent so
+    // a koblem that predates the lane keeps the behaviour it was written against.
     ...(lyrics.length ? { speech_in_shot: shotHasSpeech(layout, lyrics, clip.id) } : {}),
-    // A shot past the first that does not start fresh renders from the prior shot's final frame —
-    // treat it as i2v (describe the change, not the standing scene) even with no attached image.
-    continuation: idx > 0 && !startsFresh(clip),
-    closes_scene: closesScene(clips, idx),
-    ...(images.length ? { images } : {}),
+    ...(lane ? { h3_vocal_lanes: [lane] } : {}),
+    // Opt-in and server-gated — see `PromptContext.songAsset`. Only meaningful together, so all
+    // three go or none do.
+    ...(songAsset && slice && !slice.skipped
+      ? {
+          h3_song_asset: songAsset,
+          h3_song_offset_seconds: slice.songOffsetSeconds,
+          h3_song_slice_seconds: slice.sliceSeconds
+        }
+      : {}),
+    // The opener still rides as an image when the shot pins one and has no references — the VL
+    // model reads it to write the motion out of it.
+    ...(refs.length === 0 && images.length ? { images } : {}),
+    // "A shot like this" images. Unrelated to H3's omni references: they never reach the render, they only steer the writing.
     ...(references.length ? { references } : {}),
     ...(prior.length ? { prior_shots: prior } : {}),
     prev_prompt: clips[idx - 1]?.prompt?.trim() || undefined,
     next_prompt: clips[idx + 1]?.prompt?.trim() || undefined,
-    // This shot's beats, so the writer knows those moments are conditioned SEPARATELY and writes
-    // the setting only. Without it the two halves of authoring fight: the planner separates the
-    // actions into beats and a beat-unaware draft narrates them all back into the prompt, which
-    // re-averages exactly what the beats were added to separate. `label` is editor-only.
-    beats: (clip.beats ?? [])
-      .filter((b) => b.text.trim().length > 0)
-      .map((b) => ({ seconds: b.seconds, text: b.text.trim() })),
     ...(storyIsEmpty(story) ? {} : { story }),
     ...(cast.length ? { cast } : {})
   };

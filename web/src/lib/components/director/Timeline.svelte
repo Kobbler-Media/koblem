@@ -3,7 +3,6 @@
   import { waveformPeaks } from '@koblibs/ui';
   import { assetSrc } from '#lib/director/assets.svelte.ts';
   import type { DirectorClip, LyricWord } from '#lib/api/client.ts';
-  import { secondsToFrame, frameToSeconds } from '#lib/ltx/frames.ts';
   import { reorderTarget, trimmedSeconds } from '#lib/director/timeline-drag.ts';
   import { shotGist } from '#lib/director/shot-list.ts';
   import { h3GenerationGist, type PackedGeneration } from '#lib/director/h3-generations.ts';
@@ -19,11 +18,7 @@
     shotClockAt,
     type ShotClock
   } from '#lib/director/h3-soundtrack.ts';
-  import {
-    layoutClips,
-    ltxDeliveredSeconds,
-    MIN_CLIP_SECONDS
-  } from '#lib/director/timeline-layout.ts';
+  import { layoutClips, MIN_CLIP_SECONDS } from '#lib/director/timeline-layout.ts';
   import {
     fitPhraseLabel,
     lyricPhrases,
@@ -33,9 +28,9 @@
   import { DEFAULT_VOCAB, capitalise, type EngineVocab } from '#lib/director/engine.ts';
 
   // Multi-lane, zoomable, scrollable timeline. The page owns the clip array; this
-  // component mutates it in place (reorder / trim / move-pin) and calls back for
-  // actions that need page context (select, seek). Time flows on X; three lanes:
-  // video clips, keyframe pins, and the audio waveform + lyric chips.
+  // component mutates it in place (reorder / trim) and calls back for
+  // actions that need page context (select, seek). Time flows on X; two lanes:
+  // video clips, and the audio waveform + lyric chips.
   let {
     clips = $bindable([]),
     pxPerSec = $bindable(80),
@@ -45,12 +40,10 @@
     playing = $bindable(false),
     audioSrc = null,
     selectedIds = $bindable([]),
-    selectedPin = $bindable(null), // { clipId, index } | null
     lyrics = [],
     waveform = null,
     waveDuration = 0,
     snap = true,
-    fps = 24,
     generations = [],
     audioLane = true,
     mark = null,
@@ -88,16 +81,14 @@
      */
     audioSrc?: string | null;
     selectedIds?: string[];
-    selectedPin?: { clipId: string; index: number } | null;
     lyrics?: LyricWord[];
     waveform?: Float32Array | null;
     waveDuration?: number;
     snap?: boolean;
-    fps?: number;
     /**
      * MiniMax-H3 generations, one per clip — the block in the video lane IS the render.
      *
-     * Empty on LTX. On H3 the authored block lives here rather than on the clip, so this is where
+     * The authored block lives here rather than on the clip, so this is where
      * the `[Shot N]` beat ticks and the shot's own gist are read from.
      */
     generations?: PackedGeneration[];
@@ -131,7 +122,6 @@
 
   const LANE_H = 62;
   const OVERVIEW_H = 22;
-  const PIN_LANE_H = 34;
   const SNAP_PX = 8;
 
   let selectedSet = $derived(new Set(selectedIds));
@@ -257,7 +247,7 @@
    * direction — so the blocks crept ahead of the waveform they sit under and a beat plainly inside
    * shot 8 read back "Shot 7". See `timeline-layout.ts`.
    */
-  let layout = $derived(layoutClips(clips, generations, songPlan, ltxDeliveredSeconds(fps)));
+  let layout = $derived(layoutClips(clips, generations, songPlan));
   let offsets = $derived(layout.clips.map((l) => l.start));
   let widths = $derived(layout.clips.map((l) => l.width));
   /**
@@ -265,7 +255,7 @@
    *
    * 🔴 It reaches BACKWARDS over the previous block, it is not a gap in front of this one. Nothing
    * in `offsets` or `widths` moves because of it; the delivered lane is end-to-end as it always was.
-   * See `timeline-layout.ts`. 0 on LTX and on the opening shot, so every use of it is unconditional.
+   * See `timeline-layout.ts`. 0 on the opening shot, so every use of it is unconditional.
    */
   let runUps = $derived(layout.clips.map((l) => l.runUp));
   /** Where each shot's render — and therefore its own `At 00:00.000` — actually begins. */
@@ -407,20 +397,6 @@
     return Math.max(0, px / pxPerSec);
   }
 
-  /**
-   * A time on the drawn axis → seconds from the start of clip `i`, on the clip's own clock.
-   *
-   * 🔴 A plain subtraction, NOT a proportional rescale. A generation's round-up onto the frame grid
-   * lands entirely on the TAIL of its last shot, so every moment before that tail maps 1:1 — the
-   * shot really does begin where its block begins and really does play second-for-second from
-   * there. Scaling by `authored / width` would move every pin and beat in the shot to correct for
-   * time that is only ever added at the end. Same rule as `beatWordsFor`.
-   */
-  function withinClip(i: number, sec: number): number {
-    const l = layout.clips[i];
-    return Math.max(0, l ? sec - l.start : sec);
-  }
-
   // Snap a candidate time to the nearest clip boundary / lyric onset / playhead. All on the drawn
   // axis, which is delivered time — snapping to an authored boundary would land the guide line
   // somewhere no edge is.
@@ -490,8 +466,6 @@
     | { kind: 'region'; from: number }
     | { kind: 'reorder'; id: string; grabDx: number; startIndex: number }
     | { kind: 'trim'; id: string; startSec: number }
-    | { kind: 'pin'; clipId: string; index: number; startSec: number }
-    | { kind: 'beat'; clipId: string; index: number; startSec: number; startLabel?: string }
     | null;
   let drag: Drag = $state(null);
   // Every drag records where it STARTED, and an edit is reported only if it ends somewhere else.
@@ -532,7 +506,6 @@
     laneEl.setPointerCapture(e.pointerId);
     // Keep an existing multi-selection if grabbing one of its members; else select just this.
     if (!selectedSet.has(c.id)) selectedIds = [c.id];
-    selectedPin = null;
     const clipLeft = offsets[idx] * pxPerSec;
     drag = { kind: 'reorder', id: c.id, grabDx: localX(e) - clipLeft, startIndex: idx };
   }
@@ -542,35 +515,6 @@
     laneEl.setPointerCapture(e.pointerId);
     selectedIds = [c.id];
     drag = { kind: 'trim', id: c.id, startSec: c.seconds };
-  }
-
-  function startPinDrag(e: PointerEvent, clipId: string, index: number) {
-    e.stopPropagation();
-    laneEl.setPointerCapture(e.pointerId);
-    selectedPin = { clipId, index };
-    selectedIds = [clipId];
-    drag = {
-      kind: 'pin',
-      clipId,
-      index,
-      startSec: clips.find((c) => c.id === clipId)?.keyframes[index]?.seconds ?? 0
-    };
-  }
-
-  /** Drag a Prompt Relay beat tick along its clip. Beats are TIMES, not frames, so unlike a pin
-   * this snaps to the same grid as everything else (lyrics/clip edges) and not to a frame index. */
-  function startBeatDrag(e: PointerEvent, clipId: string, index: number) {
-    e.stopPropagation();
-    laneEl.setPointerCapture(e.pointerId);
-    selectedIds = [clipId];
-    const beat = clips.find((c) => c.id === clipId)?.beats?.[index];
-    drag = {
-      kind: 'beat',
-      clipId,
-      index,
-      startSec: beat?.seconds ?? 0,
-      startLabel: beat?.label
-    };
   }
 
   function onMove(e: PointerEvent) {
@@ -605,49 +549,16 @@
         const [moved] = clips.splice(from, 1);
         clips.splice(target, 0, moved);
       }
-    } else if (drag.kind === 'pin') {
-      const i = clips.findIndex((c) => c.id === (drag as { clipId: string }).clipId);
-      if (i >= 0) {
-        const kf = clips[i].keyframes[(drag as { index: number }).index];
-        if (kf) {
-          const rel = withinClip(i, snapSec(sec, clips[i].id));
-          // Snap the dragged pin to a valid frame + clamp to the shot's REAL last frame, matching
-          // the inspector's PinTime control (a pin at nominal `seconds` would exceed the 8k+1 range).
-          const next = frameToSeconds(secondsToFrame(rel, fps, clips[i].seconds), fps);
-          kf.seconds = next;
-        }
-      }
-    } else if (drag.kind === 'beat') {
-      const i = clips.findIndex((c) => c.id === (drag as { clipId: string }).clipId);
-      const beat = clips[i]?.beats?.[(drag as { index: number }).index];
-      if (beat) {
-        const rel = withinClip(i, snapSec(sec, clips[i].id));
-        const next = Math.max(0, Math.min(rel, clips[i].seconds));
-        if (next !== beat.seconds) {
-          beat.seconds = next;
-          // The label records which lyric a beat was snapped to; once dragged it is stale.
-          beat.label = undefined;
-        }
-      }
     }
   }
 
-  /// Did this drag actually leave the cut different from how it found it? A beat is the one that
-  /// needs restoring rather than just comparing: dragging it clears the lyric label it was snapped
-  /// to, so a beat put back where it started has to get its label back too or "no net change" would
-  /// still be a change.
+  /// Did this drag actually leave the cut different from how it found it?
   function netChanged(d: NonNullable<Drag>): boolean {
     // Neither the playhead nor a loop span is part of the cut — they are where you are LOOKING.
     // Reporting them would autosave (and risk a conflict banner) for having listened to something.
     if (d.kind === 'seek' || d.kind === 'region') return false;
     if (d.kind === 'reorder') return clips.findIndex((c) => c.id === d.id) !== d.startIndex;
-    if (d.kind === 'trim') return clips.find((c) => c.id === d.id)?.seconds !== d.startSec;
-    const clip = clips.find((c) => c.id === d.clipId);
-    if (d.kind === 'pin') return clip?.keyframes[d.index]?.seconds !== d.startSec;
-    const beat = clip?.beats?.[d.index];
-    if (!beat || beat.seconds !== d.startSec) return true;
-    beat.label = d.startLabel;
-    return false;
+    return clips.find((c) => c.id === d.id)?.seconds !== d.startSec;
   }
 
   function endDrag(e: PointerEvent) {
@@ -669,7 +580,6 @@
 
   function selectClip(e: Event, c: DirectorClip) {
     e.stopPropagation();
-    selectedPin = null;
     if (isAdditive(e)) {
       // Toggle membership in a multi-selection.
       selectedIds = selectedSet.has(c.id)
@@ -796,19 +706,8 @@
       // Autoplay policy: a play() the browser refuses must put the button back, not leave it
       // showing a pause icon over silence.
       void a.play().catch(() => (playing = false));
-      // The shot's own clip rides along, but only where there IS one — `shotAudioEl` holds
-      // whatever the last shot with audio put in it, so playing it unconditionally would replay
-      // the previous shot's voice line over a shot that has none.
-      //
-      // UNTRACKED: this effect is the transport, and it must answer to `playing` alone. Tracking
-      // the shot id would re-run the whole body at every block boundary — racing the effect below,
-      // which is the one that owns entering and leaving a shot.
-      untrack(() => {
-        if (shotAudioEl && shotAudioId) void shotAudioEl.play().catch(() => {});
-      });
     } else {
       a.pause();
-      shotAudioEl?.pause();
     }
   });
 
@@ -864,60 +763,12 @@
     });
   });
 
-  // ── Per-shot audio ──────────────────────────────────────────────────────────
-  //
-  // A shot can carry its own clip, which the engine COMPOSITES over the project track for that
-  // shot's span — so the preview layers it too rather than swapping the song out. Playing only the
-  // song would let a voice line the render will contain go unheard until the render exists.
-  let shotAudioEl: HTMLAudioElement | undefined = $state();
-  let shotAudio = $derived.by(() => {
-    if (!playheadClipId) return null;
-    const c = clips.find((x) => x.id === playheadClipId);
-    const l = layout.byId.get(playheadClipId);
-    if (!c?.audio_b64 || !l) return null;
-    return { id: c.id, src: assetSrc(c.audio_b64, 'audio/mpeg'), start: l.start };
-  });
-  /** Keyed on the ID so the effect below fires on ENTERING a shot, not on every animation frame. */
-  let shotAudioId = $derived(shotAudio?.id ?? null);
-
-  /**
-   * Put the shot's own clip where the playhead is inside its block.
-   *
-   * 🔴 Refuses when the element is still holding the PREVIOUS shot's clip. `shotAudio` is a
-   * `$derived` and updates the instant `playhead` moves, but the `src` attribute it feeds is
-   * written on the next DOM flush — so a seek that crossed into a different shot would otherwise
-   * scrub the outgoing clip to an offset in the incoming one's timeline, and where that element is
-   * still sounding you hear it. The effect below re-runs after the flush and places it properly.
-   */
-  function placeShotAudio() {
-    const a = shotAudioEl;
-    if (!a) return;
-    if (!shotAudio) {
-      a.pause();
-      return;
-    }
-    if (a.src !== shotAudio.src) return;
-    a.currentTime = Math.max(0, playhead - shotAudio.start);
-    if (playing) void a.play().catch(() => {});
-  }
-
-  $effect(() => {
-    // Entering or leaving a shot that carries its own audio. Keyed on the id, so it fires at the
-    // block boundary rather than on every animation frame.
-    void shotAudioId;
-    void shotAudioEl;
-    untrack(placeShotAudio);
-  });
-
   /** Move both clocks at once. Every seek gesture goes through here. */
   function seekTo(sec: number) {
     playhead = Math.max(0, sec);
     if (audioEl && Number.isFinite(audioEl.duration)) {
       audioEl.currentTime = Math.min(playhead, audioEl.duration);
     }
-    // The shot's own clip is positioned RELATIVE to its block, so a seek has to re-place it — it
-    // does not share the song's clock and nothing else would resync it within a block.
-    placeShotAudio();
   }
 
   function togglePlay() {
@@ -1174,10 +1025,6 @@
         onpause={() => (playing = false)}
         onseeked={() => audioEl && drag?.kind !== 'seek' && (playhead = audioEl.currentTime)}
       ></audio>
-      <!-- The selected shot's OWN clip, layered over the song exactly as the engine composites it.
-           No `onpause` handler: this one stopping (its clip is shorter than the shot, or the
-           playhead left the block) must not stop the transport. -->
-      <audio bind:this={shotAudioEl} src={shotAudio?.src || undefined} preload="auto"></audio>
     {/if}
     {#if audioLane}
       <button
@@ -1472,36 +1319,6 @@
                 class="rs proxy {pstatus}"
                 title="Proxy preview: {pstatus}"
               ></span>{/if}
-            {#if c.audio_b64}
-              <span
-                class="clip-aud"
-                title={c.audio_kind === 'bgm'
-                  ? 'This shot has its own audio (sound only — no lip-sync)'
-                  : 'This shot has its own audio (voice — drives lip-sync)'}
-              >
-                {c.audio_kind === 'bgm' ? '♪' : '🗣'}
-              </span>
-            {/if}
-            <!-- Prompt Relay beats: draggable ticks on the clip body, so the timing of the beats
-                 INSIDE a shot is edited where the shot itself is. -->
-            {#each c.beats ?? [] as beat, bi (bi)}
-              <button
-                class={[
-                  'beat-tick',
-                  { dragging: drag?.kind === 'beat' && drag.clipId === c.id && drag.index === bi }
-                ]}
-                style="left:{(Math.min(beat.seconds, c.seconds) /
-                  Math.max(MIN_CLIP_SECONDS, widths[i])) *
-                  100}%"
-                onpointerdown={(e) => startBeatDrag(e, c.id, bi)}
-                title={`beat @ ${beat.seconds.toFixed(2)}s${beat.label ? ` (on “${beat.label}”)` : ''}: ${beat.text || '—'}`}
-              ></button>
-            {/each}
-            {#if (c.beats ?? []).length}
-              <span class="clip-relay" title="Prompt relay: timed beats in this shot">
-                ⟡{(c.beats ?? []).length}
-              </span>
-            {/if}
             <!-- The `[Shot N]` marks in this shot's own block. Read-only, and that is the point: a
                  beat is a sentence with a time in it, so it is written where the sentence is and the
                  timeline only says when it lands. A hard rule is a cut, a hairline is a moment the
@@ -1550,7 +1367,7 @@
                    starts at the render, so this way the loop's first instant IS `At 00:00.000` and
                    every mark can be counted from something you can hear. It is also the only span
                    that plays what the model is actually shown. Identical to the block wherever the
-                   run-up is 0 (the opening shot, a loose seam, all of LTX). -->
+                   run-up is 0 (the opening shot, a loose seam). -->
               <button
                 class={['clip-loop', { on: loopsSpan(renderStarts[i], offsets[i] + widths[i]) }]}
                 title={runUps[i] > 0
@@ -1608,37 +1425,8 @@
         {/if}
       </div>
 
-      <!-- Keyframe lane -->
-      <div class="lane pin-lane" style="height:{PIN_LANE_H}px">
-        {#each clips as c, i (c.id)}
-          {#each c.keyframes as kf, ki (ki)}
-            <!-- Placed 1:1 from the block's start, not as a fraction of its drawn width: a pin is
-                 a FRAME INDEX into the shot, and the shot's frames run second-for-second from its
-                 head. Only the round-up at the tail is extra. -->
-            {const abs = $derived((offsets[i] + Math.min(kf.seconds, c.seconds)) * pxPerSec)}
-            <div
-              class={[
-                'pin',
-                { selected: selectedPin?.clipId === c.id && selectedPin?.index === ki }
-              ]}
-              style="left:{abs}px"
-              onpointerdown={(e) => startPinDrag(e, c.id, ki)}
-              title={kf.label || `pin @ ${kf.seconds.toFixed(2)}s`}
-              role="button"
-              tabindex="0"
-            >
-              {#if kf.image_b64}
-                <img src={assetSrc(kf.image_b64)} alt="" />
-              {:else}
-                <span class="pin-dot"></span>
-              {/if}
-            </div>
-          {/each}
-        {/each}
-      </div>
-
-      <!-- Audio + lyric lane. Drawn on both engines: it is the authoring spine cuts snap to, not
-           a picture of anything the engine was sent. -->
+      <!-- Audio + lyric lane. This is the authoring spine cuts snap to, not a picture of
+           anything the engine was sent. -->
       {#if audioLane}
         <div class="lane audio-lane" style="height:{LANE_H}px">
           <canvas bind:this={waveCanvas} class="wave"></canvas>
@@ -2177,66 +1965,6 @@
     color: var(--accent);
     font-weight: 700;
   }
-  /* Sits under the shot number, opposite the render dots, so it reads at a glance without
-   * colliding with the cut arrow beside it. */
-  .clip-aud {
-    position: absolute;
-    left: 6px;
-    top: 20px;
-    font-size: 9px;
-    line-height: 1;
-    color: var(--accent);
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
-    pointer-events: none;
-  }
-  .clip-relay {
-    position: absolute;
-    left: 6px;
-    top: 32px;
-    font-size: 9px;
-    line-height: 1;
-    color: var(--accent);
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
-    pointer-events: none;
-  }
-  /* A beat tick spans the clip's height so it reads as a moment IN the shot, not a marker on it. */
-  .beat-tick {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 9px;
-    margin-left: -4px;
-    padding: 0;
-    border: 0;
-    background: none;
-    cursor: ew-resize;
-    touch-action: none;
-    z-index: 3;
-  }
-  .beat-tick::before {
-    content: '';
-    position: absolute;
-    top: 3px;
-    bottom: 16px;
-    left: 4px;
-    width: 1px;
-    background: var(--accent);
-    box-shadow: 0 0 3px rgba(0, 0, 0, 0.7);
-  }
-  .beat-tick::after {
-    content: '';
-    position: absolute;
-    top: 1px;
-    left: 1.5px;
-    width: 4px;
-    height: 4px;
-    border-radius: 50%;
-    background: var(--accent);
-  }
-  .beat-tick.dragging::before,
-  .beat-tick.dragging::after {
-    background: #fff;
-  }
   /* The block's own `[Shot N]` marks. No handle and no dot: these are not draggable, and anything
      that looks grabbable here would promise an edit the prose has to make. */
   .beat-mark {
@@ -2432,41 +2160,6 @@
     color: var(--muted);
     font-size: 12px;
   }
-  .pin-lane {
-    background: rgba(255, 255, 255, 0.02);
-    border-radius: 6px;
-  }
-  .pin {
-    position: absolute;
-    top: 3px;
-    transform: translateX(-50%);
-    cursor: grab;
-    touch-action: none;
-    width: 26px;
-    height: 26px;
-    border-radius: 5px;
-    overflow: hidden;
-    border: 1px solid var(--ring);
-    background: var(--card);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .pin.selected {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
-  }
-  .pin img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-  .pin-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--accent);
-  }
   .audio-lane {
     background: var(--bg-2);
     border: 1px solid var(--ring);
@@ -2575,23 +2268,6 @@
       width: min(20px, 35%);
       /* no hover on touch, so the handle has to show itself */
       background: linear-gradient(90deg, transparent, rgba(211, 140, 90, 0.45));
-    }
-    .pin {
-      overflow: visible;
-      width: 30px;
-      height: 30px;
-    }
-    .pin img {
-      border-radius: 4px;
-    }
-    .pin::before {
-      content: '';
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      width: 40px;
-      height: 40px;
-      transform: translate(-50%, -50%);
     }
     .lyric.tick::before {
       content: '';

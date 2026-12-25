@@ -33,9 +33,6 @@
     renderTier,
     proxyW,
     proxyH,
-    previewFullRes,
-    continueFromLast,
-    continueMisaligned,
     onnameinput,
     oncommitname,
     onopenprojects,
@@ -78,21 +75,17 @@
     unpromptedCount: number;
     saving: boolean;
     renderTier: RenderTier;
-    /** The canvas a PREVIEW renders at — equal to the output canvas when `previewFullRes`. */
+    /** The canvas a PREVIEW renders at. */
     proxyW: number;
     proxyH: number;
     /** The preview tier is the full canvas at fewer steps: predictive, not merely cheap. */
-    previewFullRes: boolean;
-    continueFromLast: boolean;
-    continueMisaligned: boolean;
     onnameinput: () => void;
     oncommitname: () => void;
     onopenprojects: () => void;
     onopenpanels: () => void;
     /**
-     * Open the Prompts screen — every block in the project at once. `null` on an engine that has no
-     * structured prompt to show (LTX writes its prose on the clip), which hides the button rather
-     * than offering one that would open an empty sheet.
+     * Open the Prompts screen — every block in the project at once. `null` hides
+     * the button.
      */
     onopenprompts: (() => void) | null;
     onopensettings: () => void;
@@ -192,16 +185,10 @@
     title={nothingToRender
       ? `${unpromptedCount} shots have no prompt — draft them first`
       : renderTier === 'proxy'
-        ? previewFullRes
-          ? `Preview the whole cut at ${proxyW}×${proxyH} — the same canvas and seed as the final render, fewer steps. Faster, not smaller.`
-          : `Preview the whole cut at ${proxyW}×${proxyH} — cheap to render and small to stream`
+        ? `Preview the whole cut at ${proxyW}×${proxyH} — the same canvas and seed as the final render, fewer steps. Faster, not smaller.`
         : undefined}
   >
-    {renderTier === 'proxy'
-      ? 'Preview all'
-      : continueFromLast && !continueMisaligned
-        ? 'Render new'
-        : 'Render all'}
+    {renderTier === 'proxy' ? 'Preview all' : 'Render all'}
   </button>
   <QueueChip kind={queueKind} bind:options={queueOptions} response={queueAccepted} />
 </header>

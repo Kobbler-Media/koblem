@@ -10,11 +10,7 @@
   } from '#lib/director/shot-list.ts';
   import type { RenderTier } from '#lib/director/tier.ts';
   import { h3GenerationGist, type PackedGeneration } from '#lib/director/h3-generations.ts';
-  import {
-    DEFAULT_VOCAB,
-    type EngineCapabilities,
-    type EngineVocab
-  } from '#lib/director/engine.ts';
+  import { DEFAULT_VOCAB, type EngineVocab } from '#lib/director/engine.ts';
   import type { TimelineLayout } from '#lib/director/timeline-layout.ts';
   import { tickLabel } from '#lib/director/timeline-ticks.ts';
 
@@ -27,7 +23,6 @@
     playing = $bindable(false),
     generations = [],
     vocab = DEFAULT_VOCAB,
-    caps,
     tier,
     layout,
     audioSrc = null,
@@ -52,7 +47,6 @@
     playing: boolean;
     generations?: PackedGeneration[];
     vocab?: EngineVocab;
-    caps: EngineCapabilities;
     tier: RenderTier;
     layout: TimelineLayout;
     audioSrc?: string | null;
@@ -284,11 +278,7 @@
       {#if src && playingShot !== c.id}<span class="pv">▶</span>{/if}
       <!-- `caps.beats` is the `clip.beats` ARRAY, not "this engine has beats". Off it the compiler
            drops the array, so a dot per entry would count something the render never sees. -->
-      {#if caps.beats && (c.beats ?? []).length}
-        <span class="bt">
-          {#each c.beats ?? [] as _beat, bi (bi)}<span></span>{/each}
-        </span>
-      {/if}
+
       <span class="idx">{i + 1}</span>
       <span class="dur">{(meta?.rendered ?? c.seconds).toFixed(1)}s</span>
     </button>

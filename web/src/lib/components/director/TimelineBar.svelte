@@ -11,7 +11,6 @@
   let {
     clips = $bindable(),
     selectedIds = $bindable(),
-    selectedPin = $bindable(),
     pxPerSec = $bindable(),
     windowSeconds = $bindable(),
     fitTimeline = $bindable(),
@@ -23,7 +22,6 @@
     lyrics,
     waveform,
     waveDuration,
-    fps,
     zoomSel,
     totalDuration,
     selectedIndex,
@@ -49,7 +47,6 @@
     onzoom,
     onzoomwindow,
     onopenaudio,
-    projectSoundtrack = true,
     generations = [],
     mark = null,
     onreworkselected,
@@ -62,7 +59,6 @@
     vocab?: EngineVocab;
     clips: DirectorClip[];
     selectedIds: string[];
-    selectedPin: { clipId: string; index: number } | null;
     pxPerSec: number;
     windowSeconds: number | null;
     fitTimeline: boolean;
@@ -76,7 +72,6 @@
     lyrics: LyricWord[];
     waveform: Float32Array | null;
     waveDuration: number;
-    fps: number;
     zoomSel: string;
     totalDuration: number;
     selectedIndex: number;
@@ -102,12 +97,8 @@
     onzoom: (delta: number) => void;
     onzoomwindow: (v: string) => void;
     onopenaudio: () => void;
-    /** Whether a song can be attached to the project. True on both engines — the lane is an
-     *  authoring spine (onsets, cuts) before it is ever engine conditioning. */
-    projectSoundtrack?: boolean;
     /**
-     * MiniMax-H3 generations — the render units the shots are packed into. Empty on LTX, where a
-     * shot is a render.
+     * MiniMax-H3 generations — the render units the shots are packed into.
      */
     generations?: PackedGeneration[];
     /**
@@ -158,9 +149,8 @@
       <input type="checkbox" bind:checked={snap} style="accent-color:var(--accent)" /> Snap
     </label>
     <div class="tl-right">
-      {#if projectSoundtrack}
-        <button class="btn sm ghost" onclick={onopenaudio}>Audio &amp; lyrics</button>
-      {/if}
+      <button class="btn sm ghost" onclick={onopenaudio}>Audio &amp; lyrics</button>
+
       <span class="tl-meta">
         {#if selectedIds.length > 1}{selectedIds.length} selected ·
         {:else}<b>
@@ -210,17 +200,15 @@
       bind:playhead
       bind:playing
       bind:selectedIds
-      bind:selectedPin
       {audioSrc}
       {lyrics}
       {waveform}
       {waveDuration}
       {snap}
-      {fps}
       {generations}
       {vocab}
       {mark}
-      audioLane={projectSoundtrack}
+      audioLane
       {onchange}
       {shotStatus}
       {proxyStatus}

@@ -2080,7 +2080,7 @@
      some display text so you can understand what happens in this 'shot' (generation)"*. `clip.gist`
      is untouched and still labels one BEAT, which is what a list of beats wants.
 
-     The action reuses the engine-neutral `gist_only` path (`ltx_video.rs:1379` short-circuits to a
+     The action reuses the engine-neutral `gist_only` path (`ltx_video.rs` short-circuits to a
      plain summariser before any H3 branch), so it takes the block as arbitrary prompt text and needs
      no scope fields at all. -->
 {#snippet secGist()}

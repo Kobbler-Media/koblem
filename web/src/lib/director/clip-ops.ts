@@ -3,10 +3,9 @@
  * a plain clip array.
  *
  * They are here rather than in the editor because each one has to decide what happens to state that
- * cannot simply be copied along: a merged shot can hold only ONE audio clip and one scene image, a
- * split shot's second half must not replay the first half's audio, and every one of them has to
- * leave a valid selection behind. Those are the rules that turn into data loss when they are wrong,
- * and none of them is visible in a diff of the markup.
+ * cannot simply be copied along: a merged shot can hold only one scene image, and every one of
+ * them has to leave a valid selection behind. Those are the rules that turn into data loss when they
+ * are wrong, and none of them is visible in a diff of the markup.
  *
  * Every function takes and returns PLAIN clips: the caller snapshots reactive state on the way in,
  * so the deep clones here (which really do copy bytes) are the only ones that happen.
@@ -63,8 +62,8 @@ export function duplicateClips(clips: DirectorClip[], selectedIds: string[]): Cl
 /**
  * Fold a contiguous run into one shot. Returns null when the run is broken.
  *
- * The merged shot is ONE span, so it can only carry the first shot's scene image, v2v source and
- * audio — the others have nowhere to start from. Keyframes are the exception: they are re-timed onto
+ * The merged shot is ONE span, so it can only carry the first shot's scene image — the others have
+ * nowhere to start from. Keyframes are the exception: they are re-timed onto
  * the joined span rather than dropped.
  */
 export function mergeClips(clips: DirectorClip[], selectedIds: string[]): ClipSelection | null {
@@ -91,16 +90,7 @@ export function mergeClips(clips: DirectorClip[], selectedIds: string[]): ClipSe
       .join(' — '),
     mode: group[0].mode,
     seconds: group.reduce((s, c) => s + c.seconds, 0),
-    model: group[0].model,
     image_b64: group[0].image_b64 ?? null,
-    v2v_source_kind: group[0].v2v_source_kind,
-    v2v_source_b64: group[0].v2v_source_b64 ?? null,
-    v2v_prior_job_id: group[0].v2v_prior_job_id ?? null,
-    v2v_prior_segment: group[0].v2v_prior_segment,
-    v2v_strength: group[0].v2v_strength,
-    pin_strength: group[0].pin_strength,
-    audio_b64: group[0].audio_b64 ?? null,
-    audio_kind: group[0].audio_kind,
     keyframes
   };
   const next = clips.slice();
@@ -114,11 +104,10 @@ export function mergeClips(clips: DirectorClip[], selectedIds: string[]): ClipSe
  * The "something changes here → make it a cut" gesture. Separate from {@link splitClipAt} rather
  * than a wrapper around it, and every difference is load-bearing:
  *
- * - 🔴 **The first half KEEPS the original id.** `splitClipAt` mints two, which is harmless on LTX
- *   and destructive on H3: `packGenerations` re-attaches a generation's authored block by clip-id
- *   OVERLAP, so splitting the only clip of a generation whose ids all changed orphans the block —
- *   the sections, the soundscape and the prompt the author wrote silently become an unclaimed
- *   stored entry and the generation reseeds itself empty.
+ * - 🔴 **The first half KEEPS the original id.** `packGenerations` re-attaches a
+ *   generation's authored block by clip-id OVERLAP, so splitting the only clip of a generation whose
+ *   ids all changed orphans the block — the sections, the soundscape and the prompt the author wrote
+ *   silently become an unclaimed stored entry and the generation reseeds itself empty.
  * - **The last-frame image MOVES to the second half.** `h3_end_image` anchors the end of the span,
  *   and after a split the end of the span is the second half. Leaving it on the first would pin a
  *   frame to a moment that is now in the middle.
@@ -148,11 +137,8 @@ export function splitClipForCut(
     .filter((k) => k.seconds > firstDur)
     .map((k) => ({ ...k, seconds: k.seconds - firstDur }));
   // Anchored to the shot's own t=0, so carrying them across would open the second half on the first
-  // half's opening frame and replay its audio over it — same rule as `splitClipAt`.
+  // half's opening frame — same rule as `splitClipAt`.
   b.image_b64 = null;
-  b.v2v_source_b64 = null;
-  b.audio_b64 = null;
-  b.audio_kind = undefined;
   // The end of the span moved. Both sides, or the frame is pinned twice.
   b.h3_end_image = c.h3_end_image ?? null;
   a.h3_end_image = null;
@@ -169,9 +155,8 @@ export function splitClipForCut(
  * Cut the shot the playhead sits inside into two, at that moment. Returns null when the playhead is
  * outside every shot, or within 0.1s of a boundary (a cut there is a no-op the user did not mean).
  *
- * The second half deliberately loses the scene image, the v2v source and the audio clip: all three
- * are anchored to the shot's own t=0, so carrying them across would start the second half on the
- * first half's opening frame and replay its audio over it.
+ * The second half deliberately loses the scene image: it is anchored to the shot's own t=0, so
+ * carrying it across would start the second half on the first half's opening frame.
  */
 export function splitClipAt(clips: DirectorClip[], playhead: number): ClipSelection | null {
   let t = 0;
@@ -181,14 +166,10 @@ export function splitClipAt(clips: DirectorClip[], playhead: number): ClipSelect
     if (playhead > t + 0.1 && playhead < end - 0.1) {
       const firstDur = Math.round((playhead - t) * 10) / 10;
       const secondDur = Math.round((end - playhead) * 10) / 10;
-      // 🔴 The first half KEEPS the original id. This used to mint two fresh ones, which is
-      // harmless on LTX and destructive on H3: `packGenerations` re-attaches a generation's
-      // authored block by clip-id OVERLAP, so splitting the only clip of a generation whose ids all
-      // changed orphans the block — the sections, the soundscape and the prompt the author wrote
-      // become an unclaimed stored entry and the generation reseeds itself empty. Keeping it is
-      // also the better answer on LTX, where takes and renders are keyed by clip id and would
-      // otherwise be stranded by a split. `splitClipForCut` has always done this; this function was
-      // the one that had not caught up.
+      // 🔴 The first half KEEPS the original id: `packGenerations` re-attaches a generation's
+      // authored block by clip-id OVERLAP, so changing it orphans the block — the sections, the
+      // soundscape and the prompt the author wrote become an unclaimed stored entry and the
+      // generation reseeds itself empty.
       const a: DirectorClip = { ...structuredClone(c), seconds: firstDur };
       const b: DirectorClip = { ...structuredClone(c), id: uid(), seconds: secondDur };
       a.keyframes = c.keyframes.filter((k) => k.seconds <= firstDur);
@@ -196,9 +177,6 @@ export function splitClipAt(clips: DirectorClip[], playhead: number): ClipSelect
         .filter((k) => k.seconds > firstDur)
         .map((k) => ({ ...k, seconds: k.seconds - firstDur }));
       b.image_b64 = null;
-      b.v2v_source_b64 = null;
-      b.audio_b64 = null;
-      b.audio_kind = undefined;
       // 🔴 `h3_end_image` anchors the END of the span, and after a cut the end of the span is the
       // SECOND half; leaving a copy on the first would pin a frame to a moment that is now in the
       // middle of the shot.

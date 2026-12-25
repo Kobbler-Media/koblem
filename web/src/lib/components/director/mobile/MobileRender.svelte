@@ -23,7 +23,6 @@
     keepNos = [],
     tierPref,
     tier,
-    previewFullRes,
     previewW,
     previewH,
     running,
@@ -54,14 +53,13 @@
     queueAccepted: EnqueueLike | null;
     cutSource?: { url: string; proxy: boolean } | null;
     totalDuration: number;
-    /** Render units, which is generations on H3 and prompted shots on LTX. */
+    /** Render units, which is generations. */
     unitCount: number;
     /** RAW editor numbers of the shots a full render would redo, and of the ones it would keep. */
     staleNos?: number[];
     keepNos?: number[];
     tierPref: TierPreference;
     tier: RenderTier;
-    previewFullRes: boolean;
     previewW: number;
     previewH: number;
     running: boolean;
@@ -99,9 +97,7 @@
   // final one under-converged, not a small version of it.
   const tierNote = $derived(
     tierPref === 'proxy'
-      ? previewFullRes
-        ? `Preview holds the full ${previewW}×${previewH} canvas and cuts the steps, so the framing and the music bed are the ones the final render will have. Cheaper, not tiny.`
-        : `Preview renders at ${previewW}×${previewH} — cheap to make and small to stream. Final renders stay untouched.`
+      ? `Preview holds the full ${previewW}×${previewH} canvas and cuts the steps, so the framing and the music bed are the ones the final render will have. Cheaper, not tiny.`
       : tierPref === 'final'
         ? `Full resolution — a finished ${vocab.renderUnit} is megabytes, and every playback fetches all of it.`
         : `Auto: this screen is narrow, so ${vocab.renderUnitPlural} render and play as previews.`

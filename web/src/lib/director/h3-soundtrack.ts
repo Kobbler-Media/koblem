@@ -16,9 +16,7 @@
  * relationship; the output audio still comes out of the joint denoise, so what H3 returns is a
  * RECONSTRUCTION of the song. The real track is remuxed over the finished cut afterwards. Both
  * halves are needed and neither substitutes for the other — the conditioning is what syncs the
- * performance, the mux is what makes the deliverable listenable. This is exactly the split LTX
- * already runs (`ltx_video.rs:3016`: drive with the upload, then remux it, because "the model audio
- * is conditioning only").
+ * performance, the mux is what makes the deliverable listenable.
  *
  * ## The arithmetic, and the two timelines it has to keep apart
  *

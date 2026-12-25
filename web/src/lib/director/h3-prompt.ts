@@ -59,7 +59,7 @@ import type {
   H3Task,
   H3TaskType
 } from '#lib/api/client.ts';
-import { vocabFor } from './engine';
+import { DEFAULT_VOCAB } from './engine';
 
 /**
  * What one render, and one piece of one, are CALLED in the messages below — `"shot"` and `"cut"`.
@@ -69,8 +69,8 @@ import { vocabFor } from './engine';
  * that names the tag keeps writing it that way and calls the thing a cut in the same sentence. See
  * `EngineVocab`.
  */
-const UNIT = vocabFor('h3').renderUnit;
-const SUB = vocabFor('h3').subUnit ?? 'cut';
+const UNIT = DEFAULT_VOCAB.renderUnit;
+const SUB = DEFAULT_VOCAB.subUnit;
 
 /** MiniMax's serving limit. Rejected, never truncated — see {@link validateH3Prompt}. */
 export const H3_PROMPT_MAX_CHARS = 7000;

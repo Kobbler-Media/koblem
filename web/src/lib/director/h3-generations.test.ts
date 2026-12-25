@@ -429,7 +429,7 @@ describe('dedupeH3GenerationIds — repairing the STORE', () => {
 });
 
 describe('clipRenders / h3BlockedClipIds — where the prompt actually lives', () => {
-  /** The bare form is the LTX test, and it is what every non-H3 caller still passes. */
+  /** The bare form reads the clip's own prose alone. */
   it('renders a clip with its own prose, and nothing for a blank one', () => {
     expect(clipRenders(clip({ prompt: 'a shot' }))).toBe(true);
     expect(clipRenders(clip({ prompt: '   ' }))).toBe(false);

@@ -1,125 +1,57 @@
 /**
- * The timeline → `LtxVideoGenerateRequest` compiler.
+ * The timeline → `H3GenerateRequest` compiler.
  *
  * Every rule in here is an "only when it differs" rule, and the reason is always the same: a project
  * that never touched a control must compile to the byte-identical request it always did, or an
  * untouched render stops reproducing. That contract is invisible in the markup and impossible to
  * eyeball in a 7,000-line component, so it lives here with tests.
- *
- * Two omissions are deliberate and load-bearing:
- *  - `undefined` is INHERIT and is never conflated with `"off"` (per-shot `frame_drop`) or with an
- *    empty override (per-shot `loras`), because both compile to the same wire bytes as absent;
- *  - the `ref_t2v:` prompt prefix is added by the BACKEND, so the prompt this emits stays exactly
- *    the prompt the editor shows and stores.
  */
 
 import type {
-  DirectorCharacter,
   DirectorClip,
-  DirectorEngine,
   DirectorH3Generation,
   DirectorH3Reference,
-  DirectorRequest,
   H3GenerateRequest,
   H3RequestGeneration,
-  H3RequestReference,
-  LtxAudioSource,
-  LtxFrameDrop,
-  LtxHiresStage,
-  LtxQualityProfile,
-  LtxRuntimeLora,
-  LtxSegment,
-  LtxUpscalerRatio,
-  LtxVideoGenerateRequest
+  H3RequestReference
 } from '#lib/api/client.ts';
-import { ltxRequestOf } from '#lib/api/client.ts';
-import { carriedCharacterIds, characterRefsForClip, resolveClipVariants } from './characters';
-import { v2vSourceOf, v2vStrengthDefault } from './continuity';
-import { capabilities } from './engine';
-import {
-  DETAIL_STRENGTH_DEFAULT,
-  UPSCALER_NAME,
-  parseSigmas,
-  snap32,
-  type CustomStage
-} from './resolution';
-import { framesFromSeconds } from '#lib/ltx/frames.ts';
-// H3's own frame arithmetic lives in `h3-generations.ts` because it applies to a GENERATION, not
-// to a shot — `framesForSeconds` from `./engine` is the LTX-shaped per-shot answer and using it
-// here is what made shots look like renders.
 import { packGenerations, pinsAFrame } from './h3-generations';
 import { composeH3Prompt } from './h3-prompt';
 import { h3SeedInput } from './h3-document';
 
 export type AudioKind = 'none' | 'voice' | 'bgm' | 'mixed';
 
-export function audioSource(kind: AudioKind): LtxAudioSource {
-  switch (kind) {
-    case 'voice':
-      return { kind: 'voice_upload' };
-    case 'bgm':
-      return { kind: 'bgm_upload' };
-    case 'mixed':
-      return { kind: 'mixed_upload' };
-    default:
-      return { kind: 'none' };
-  }
-}
-
 /** Everything the compiled request reads. One bag, so a new knob cannot be forgotten at a caller. */
 export interface CompileInput {
-  /**
-   * Which engine this project renders on. Everything below this line that H3 has no concept of is
-   * simply not emitted for it — see `compileH3Timeline`, and `lib/director/engine.ts` for why each
-   * field is or is not on that list.
-   */
-  engine: DirectorEngine;
   clips: DirectorClip[];
-  characters: DirectorCharacter[];
   /**
-   * H3 omni references, project-level and IN ORDER — position assigns each one's `<Picture i>`
-   * ordinal, so this array is copied through verbatim. Empty (and ignored entirely) on LTX.
+   * Omni references, project-level and IN ORDER — position assigns each one's `<Picture i>`
+   * ordinal, so this array is copied through verbatim.
    */
   h3References: DirectorH3Reference[];
   /**
-   * H3 generations — the AUTHORED sections of each render unit. The packing itself is re-derived
-   * here from the clips, so this array only supplies content; see `h3-generations.ts`. Empty (and
-   * ignored entirely) on LTX.
+   * The AUTHORED sections of each render unit. The packing itself is re-derived here from the
+   * clips, so this array only supplies content; see `h3-generations.ts`.
    */
   h3Generations: DirectorH3Generation[];
-  /** H3 only: ask the engine for in-flight preview frames. Off by default — the cost is unmeasured. */
+  /** Ask the engine for in-flight preview frames. Off by default — the cost is unmeasured. */
   h3Preview?: boolean;
   /**
-   * H3 only: the project's LoRAs (bare engine filenames) and their positional multipliers, and the
-   * project's step count.
+   * The project's LoRAs (bare engine filenames) and their positional multipliers, and the project's
+   * step count.
    *
    * 🔴 DEFAULTS, not overrides. Each is written into a generation only when that generation names
-   * none of its own, mirroring how LTX's project LoRAs inherit into a clip with an empty list
-   * (`effectiveLoras` in `./loras`). A generation that set its own keeps it — the project value must
-   * never overwrite something an author typed on the card.
-   *
-   * 🔴 Separate from {@link CompileInput.loras} / {@link CompileInput.steps} because they are not
-   * the same field in a different dress: an H3 LoRA is a bare filename with no path (the shim
-   * resolves it inside `minimax_h3/`), and the H3 request has no top-level `steps` at all — the
-   * wire carries one per generation.
+   * none of its own: the project value must never overwrite something an author typed on the card.
    */
   h3Loras?: string[];
   h3LoraMultipliers?: number[];
   h3Steps?: number | undefined;
-  model: string | undefined;
-  loras: LtxRuntimeLora[];
   width: number;
   height: number;
-  fps: number;
-  shotSeconds: number;
-  upscalerRatio: LtxUpscalerRatio;
-  qualityProfile: LtxQualityProfile;
   audioKind: AudioKind;
   /**
-   * The project song, `asset:<hash>` or base64.
-   *
-   * On LTX it becomes `audio_source`; on H3 it becomes the per-generation `<Audio N>` slices AND the
-   * delivery mux. Both engines take it — see the audio block in `./engine`.
+   * The project song, `asset:<hash>` or base64. It becomes the per-generation `<Audio N>` slices
+   * AND the delivery mux.
    */
   audioB64?: string | null;
   /**
@@ -131,237 +63,6 @@ export interface CompileInput {
    * ducked version of it.
    */
   h3SoundtrackMode?: 'replace' | 'keep' | 'mix';
-  steps: number | undefined;
-  cfgScale: number | undefined;
-  negativePrompt: string;
-  seed: number | undefined;
-  frameDrop: LtxFrameDrop;
-  detailStrength: number;
-  customBaseSampler: string;
-  customBaseSigmasText: string;
-  customStages: CustomStage[];
-  /** The ENGINE dir id to continue from, or null for a full fresh prefix. LTX only — H3 keeps no
-   *  bank, so there is nothing to continue from. */
-  resumeJobId: string | null;
-}
-
-export interface CompiledTimeline {
-  /** Shape follows the engine — see `isH3Request` / `ltxRequestOf` for narrowing it. */
-  request: DirectorRequest;
-  /** Per RAW clip: the asset ref to ship as `seg_image_<i>`, or null. */
-  segImageRefs: (string | null)[];
-  /** Per RAW clip: the asset ref to ship as `seg_v2v_<i>`, or null. */
-  segV2vRefs: (string | null)[];
-}
-
-function compileSegment(
-  c: DirectorClip,
-  ci: number,
-  input: CompileInput,
-  routedModel: string | undefined,
-  /**
-   * Character ids this shot's CARRY already supplies — see `carriedCharacterIds`. Decides, with
-   * `clip.reference_mode`, whether the sheet is re-sent here. Passing an empty set means "nothing
-   * carries in", i.e. every enabled character sends a reference, which is what every shot did
-   * before this existed.
-   */
-  carried: Set<string>
-): LtxSegment {
-  const seg: LtxSegment = { prompt: c.prompt.trim(), seconds: c.seconds };
-  // Only when it DIFFERS from the project model, so an untouched project stays byte-identical.
-  if (routedModel && routedModel !== (input.model || undefined)) seg.model = routedModel;
-  // AUTHORED sets only. Prop routing yields advice, never an adapter set, so nothing here can opt a
-  // shot into an adapter silently. Empty and absent are the same "inherit" to koblem and the engine.
-  if (c.loras?.length) seg.loras = c.loras;
-  if (c.frame_drop !== undefined) seg.frame_drop = c.frame_drop;
-  const v2vSource = v2vSourceOf(c, capabilities(input.engine).v2vPriorRenderSource);
-  if (v2vSource) {
-    // A v2v shot owns its content, so it carries no keyframes / scene image. A v2v clip with no
-    // source falls through to t2v/i2v below rather than emitting a source-less v2v.
-    seg.mode = c.mode;
-    seg.v2v_strength = c.v2v_strength ?? v2vStrengthDefault(c.mode);
-    seg.v2v_source = v2vSource;
-    // 🔴 A v2v shot CANNOT ALSO BE A CONTINUATION, and this branch is the only place that can say
-    // so — `startsFresh` has always agreed, but the chain below is an `else if` and never reaches
-    // the line that emits the marker. The source is VAE-encoded over the init latent, which is
-    // exactly what the carry writes into; the engine refuses the pair outright rather than
-    // obliterating one of them the way the retired C++ engine did. And unlike an i2v or keyframed
-    // shot — whose frame-0 guide clears the continuation inside the engine — a v2v source is not a
-    // guide, so nothing downstream clears it and an unmarked v2v shot past the first 400s every
-    // time. Shot 0 is fresh by definition, so the marker there would be noise on the wire.
-    if (ci >= 1) seg.scene_cut = true;
-  } else if (c.keyframes.length) {
-    const pins = c.keyframes.map((k) => ({
-      image_b64: k.image_b64,
-      seconds: Math.min(k.seconds, c.seconds)
-    }));
-    // An i2v scene image + pins means "start on this image, then interpolate to the pinned
-    // frame(s)". Inject the scene image as the frame-0 pin (unless one already sits at frame 0) or
-    // keyframes win and the scene image is silently dropped, leaving a model-invented opening.
-    if (c.mode === 'i2v' && c.image_b64 && !pins.some((p) => p.seconds <= 0.001)) {
-      pins.unshift({ image_b64: c.image_b64, seconds: 0 });
-    }
-    seg.keyframes = pins;
-    if (c.pin_strength !== undefined && Math.abs(c.pin_strength - 1) > 1e-6) {
-      seg.pin_strength = c.pin_strength;
-    }
-  } else if (c.mode === 'i2v' && c.image_b64) {
-    seg.image = { kind: 'upload' };
-    if (c.pin_strength !== undefined && Math.abs(c.pin_strength - 1) > 1e-6) {
-      seg.pin_strength = c.pin_strength;
-    }
-  } else if (ci >= 1 && c.new_scene === true) {
-    // Shot 0 is always fresh, so never set there; omitted otherwise so the request stays
-    // byte-identical for ordinary continuation shots.
-    seg.scene_cut = true;
-  }
-  // This shot's own audio, whatever its visual mode. The engine composites it over the project
-  // track for exactly this shot's span, so no offset is computed here.
-  if (c.audio_b64) {
-    seg.audio_b64 = c.audio_b64;
-    seg.audio_kind = c.audio_kind ?? 'voice';
-  }
-  // Prompt Relay beats. `label` is editor-only and deliberately not sent. Clamped into the clip so
-  // a beat left behind by a shortened shot cannot land past its end.
-  const beats = (c.beats ?? []).filter((b) => b.text.trim().length > 0);
-  if (beats.length) {
-    seg.beats = beats.map((b) => ({
-      seconds: Math.max(0, Math.min(b.seconds, c.seconds)),
-      text: b.text.trim()
-    }));
-  }
-  if (c.seed !== undefined && c.seed >= 0) seg.seed = c.seed;
-  if (c.steps !== undefined && c.steps > 0) seg.steps = c.steps;
-  if (c.cfg !== undefined && c.cfg >= 0) seg.cfg = c.cfg;
-  if (c.negative_prompt?.trim()) seg.negative_prompt = c.negative_prompt.trim();
-  seg.character_refs = characterRefsForClip(c, input.characters, carried);
-  return seg;
-}
-
-/**
- * The compiled request as the ENGINE must receive it — which is not always the document the author
- * wrote, and is why this is a separate step rather than part of the compile.
- *
- * 🔴 An engine with no upscale chain renders ONE PASS AT THE TARGET, and has to say so.
- * `dims_are_target` makes koblem divide the request dims by the profile's total upscale factor to
- * size the base pass, so a 1080p project on `standard` + `x2` submits 960×544 and relies on the
- * refine to put it back. LTX-2.5 declines that refine for any shot carrying an opening frame,
- * keyframes or character references — nearly every Director shot — and the base pass becomes the
- * delivery: the user picks 1080p and is handed 544p, with the picker hidden (`caps.upscaleChain`)
- * so the value is not even theirs to change.
- *
- * 🔴 APPLIED ON DISPATCH, NEVER ON SAVE. It used to live inside `compileTimeline`, which also
- * builds the request embedded in the saved document — and `readTimelineDoc` reads the ladder back
- * out of that request, because it is where those two settings are STORED. So an LTX-2.3 project
- * put on 2.5 for one autosave came back reading `standard` / `none`, and switching to 2.5 and back
- * silently deleted a High ×2 ladder the author had chosen. What the engine may honour is a fact
- * about this render; what the author asked for is the document.
- */
-export function compileForDelivery(
-  engine: DirectorEngine,
-  request: DirectorRequest
-): DirectorRequest {
-  const ltx = ltxRequestOf(request);
-  if (!ltx || capabilities(engine).upscaleChain) return request;
-  // 🔴 THREE fields, matching `apply_engine_delivery_limits` (`api/src/routes/ltx_director.rs`)
-  // field for field — the two are one rule and the server path is the one the critic's unattended
-  // auto-retakes go through. `hires_chain` is only reachable via Custom, whose ladder `standard`
-  // does not read today; stating it here means the two sides cannot answer differently if it ever
-  // does, rather than agreeing by way of a default.
-  return { ...ltx, profile: 'standard', upscaler_ratio: 'none', hires_chain: undefined };
-}
-
-/**
- * Compile the timeline into the request the project's ENGINE renders.
- *
- * The LTX branch below is unchanged and must stay byte-identical for a project that never touched
- * a control — see the contract at the top of this file. H3 gets its own builder rather than a
- * filtered LTX request: the engine hard-400s on the LTX-only fields, so an omission that is merely
- * *usually* right would fail the render, and a subtractive filter is only correct until the next
- * LTX field is added.
- */
-export function compileTimeline(input: CompileInput): CompiledTimeline {
-  if (input.engine === 'h3') return compileH3Timeline(input);
-  const { clips, model, loras, qualityProfile, upscalerRatio } = input;
-  // Per-shot routing: an explicit `clip.model` pin is resolved here and nowhere else.
-  const clipVariants = resolveClipVariants(clips, input.characters, model, loras);
-  // 🔴 Computed over the WHOLE clip list, once, because whether a shot needs a reference depends on
-  // the shot BEFORE it — which a per-segment compile cannot see.
-  const carried = carriedCharacterIds(clips, input.characters);
-  const segments = clips.map((c, ci) =>
-    compileSegment(c, ci, input, clipVariants.get(c.id)?.model, carried[ci] ?? new Set<string>())
-  );
-
-  const request: LtxVideoGenerateRequest = {
-    segments,
-    model: model || undefined,
-    // width/height are the OUTPUT target; the backend sizes the profile's base pass down from here
-    // (dims_are_target). snap32 keeps them on-grid even for a hand-typed custom value.
-    width: snap32(input.width),
-    height: snap32(input.height),
-    dims_are_target: true,
-    fps: input.fps,
-    segment_frames: framesFromSeconds(input.shotSeconds, input.fps),
-    // Custom fully specifies its upscale via `hires_chain` (empty stage list = base-only). Force the
-    // single-hires ratio off so an empty chain cannot fall back to a phantom ×2 in the backend's
-    // single-hires path; a non-empty chain takes precedence and ignores this anyway. The upscaler
-    // dropdown only renders for Standard, so upscalerRatio is stale under Custom.
-    upscaler_ratio: qualityProfile === 'custom' ? 'none' : upscalerRatio,
-    audio_source: audioSource(input.audioKind),
-    save_clip: true,
-    steps: input.steps,
-    cfg_scale: input.cfgScale,
-    negative_prompt: input.negativePrompt.trim() || undefined,
-    seed: input.seed,
-    profile: qualityProfile,
-    // Sent always (including "auto", the default) so the compiled request states the contract rather
-    // than relying on koblem's own default — the same reason `profile` is always sent.
-    frame_drop: input.frameDrop
-  };
-  // Omitted entirely when there are none, so a project that never opened the picker compiles to the
-  // byte-identical request it always did. This is also what every shot without its own override
-  // inherits — the engine does the inheriting, so no resolved copy is written onto the segments.
-  if (loras.length) request.loras = loras;
-  // Only the baked High/4× recipes honour it (Custom edits sigmas directly; Standard has no upscale
-  // refine). Sent only when moved off the baked default so an untouched render is byte-identical.
-  if (
-    (qualityProfile === 'high' || qualityProfile === 'upscale_4x') &&
-    Math.abs(input.detailStrength - DETAIL_STRENGTH_DEFAULT) > 1e-6
-  ) {
-    request.upscale_detail_strength = input.detailStrength;
-  }
-  if (qualityProfile === 'custom') {
-    request.sampling_method = input.customBaseSampler || undefined;
-    const baseSigmas = parseSigmas(input.customBaseSigmasText);
-    request.base_custom_sigmas = baseSigmas.length ? baseSigmas : undefined;
-    request.hires_chain = input.customStages.map((s): LtxHiresStage => ({
-      upscaler: UPSCALER_NAME[s.upscaler] ?? s.upscaler,
-      custom_sigmas: parseSigmas(s.sigmasText),
-      sample_method: s.sample_method || undefined,
-      cfg: s.cfg,
-      steps: s.steps
-    }));
-  }
-  // Continue: reuse the prior render's banked shots, render only the newly-added tail shots.
-  // The ENGINE dir id, NOT koblem's job id — the engine resolves its own dir by it.
-  if (input.resumeJobId) request.resume_job_id = input.resumeJobId;
-
-  return {
-    request,
-    // Only i2v clips WITHOUT keyframes supply one (a shot with keyframes carries the scene image
-    // inline as its frame-0 pin instead).
-    segImageRefs: clips.map((c) =>
-      c.mode === 'i2v' && c.image_b64 && c.keyframes.length === 0 ? c.image_b64 : null
-    ),
-    // Only uploaded-source v2v clips supply one (a prior_render source resolves server-side).
-    // Through the same resolver the segment was built from, so bytes cannot be shipped for a shot
-    // whose source the request never claimed — or withheld from one it did.
-    segV2vRefs: clips.map((c) =>
-      v2vSourceOf(c, capabilities(input.engine).v2vPriorRenderSource)?.kind === 'upload'
-        ? (c.v2v_source_b64 ?? null)
-        : null
-    )
-  };
 }
 
 /**
@@ -428,7 +129,7 @@ function wireReference(r: DirectorH3Reference): H3RequestReference {
  *    different weight sets. The packer already isolates a pinned shot into its own generation, so
  *    this function cannot construct the illegal combination.
  */
-function compileH3Timeline(input: CompileInput): CompiledTimeline {
+export function compileTimeline(input: CompileInput): H3GenerateRequest {
   const { clips, h3References, h3Generations } = input;
   // The soundtrack reference is already IN `h3References` — the editor keeps it there whenever a
   // song is attached, so it is persisted, scopeable and numbered like any other. Augmenting the
@@ -476,10 +177,8 @@ function compileH3Timeline(input: CompileInput): CompiledTimeline {
     // generation keeps ONE copy of the setting: change the project number and every generation that
     // never overrode it follows, instead of drifting apart the moment one was edited.
     //
-    // 🔴 The override test is the GENERATION'S OWN list being non-empty, matching `effectiveLoras`
-    // on the LTX side. An empty list therefore means "inherit" and not "no LoRAs" — see the note in
-    // `./loras` about why explicitly clearing the set is not currently representable on either
-    // engine, and why that is a wire limitation rather than a UI choice.
+    // 🔴 The override test is the GENERATION'S OWN list being non-empty, so an empty list means
+    // "inherit" and not "no LoRAs".
     const genLoras = doc.loras?.length ? doc.loras : (input.h3Loras ?? []);
     // The multipliers follow whichever list won, so a generation that overrides the LoRAs can never
     // inherit the project's multipliers and silently apply them positionally to different adapters.
@@ -578,11 +277,5 @@ function compileH3Timeline(input: CompileInput): CompiledTimeline {
   // Canvas rules are enforced by koblem, which has the generation index; the settings sheet shows
   // the same verdict live via `checkCanvas`. Neither of them snaps: the ×32 grid is REPORTED and
   // the area budget is a VRAM warning, not a refusal.
-  return {
-    request,
-    // H3 carries its keyframes INLINE on the generation (there is no `assets.seg_images_b64`
-    // sidecar to keep aligned), and has no v2v path at all.
-    segImageRefs: clips.map(() => null),
-    segV2vRefs: clips.map(() => null)
-  };
+  return request;
 }

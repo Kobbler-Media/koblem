@@ -38,7 +38,7 @@ describe('readH3Telemetry — absence is unknown, never zero', () => {
     expect(t.etaSeconds).toBeNull();
   });
 
-  it('is safe on a null job — an LTX render never carries these keys', () => {
+  it('is safe on a null job', () => {
     expect(readH3Telemetry(null).known).toBe(false);
   });
 
@@ -66,8 +66,7 @@ describe('readH3Telemetry — absence is unknown, never zero', () => {
     expect(t.generationLabel).toBe('shot 2 of 4');
   });
 
-  /** `segments` exists on every LTX job too. Reading it without a generation index would invent a
-   *  generation count for an engine that has no generations. */
+  /** `segments` is set before the engine reports anything, so on its own it is not progress. */
   it('does not read a generation count off a job with no generation index', () => {
     expect(readH3Telemetry(job({ segments: 6 })).generationCount).toBeNull();
   });

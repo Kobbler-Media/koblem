@@ -3,11 +3,9 @@
     DirectorClip,
     DirectorH3Generation,
     H3ContinuationMode,
-    H3LoraListing,
-    LtxLoraInfo,
-    LtxRuntimeLora
+    H3LoraListing
   } from '#lib/api/client.ts';
-  import type { EngineCapabilities, EngineVocab } from '#lib/director/engine.ts';
+  import { H3_FPS, type EngineVocab } from '#lib/director/engine.ts';
   import { parseH3Block } from '#lib/director/h3-block.ts';
   import { H3_PROMPT_MAX_CHARS } from '#lib/director/h3-prompt.ts';
   import {
@@ -39,7 +37,6 @@
     deadLabel = $bindable(null),
     gen = null,
     doc = null,
-    caps,
     vocab,
     index,
     count,
@@ -56,14 +53,11 @@
     findingBusy = false,
     frames,
     renderSeconds = null,
-    fps,
     maxFrames = null,
     songNote = null,
     reachableNote = null,
     promptBusy = false,
-    canReroll = false,
     retakeNote = '',
-    resumeNote = '',
     tier,
     opensOnImage = false,
     frameMode = 'pin',
@@ -73,9 +67,6 @@
     joinNote = null,
     loraCatalogue = null,
     projectLoras = [],
-    ltxLoras = [],
-    projectLtxLoras = [],
-    loraNote = null,
     projectSteps = undefined,
     projectWidth = 0,
     projectHeight = 0,
@@ -101,8 +92,7 @@
     onremoveframe,
     onjoin,
     onjoindepth,
-    onupdate,
-    onchange
+    onupdate
   }: {
     clip: DirectorClip;
     /**
@@ -118,10 +108,9 @@
     card?: MobileRef | null;
     /** The `<Label N>` the open card is about when nothing in scope carries it. */
     deadLabel?: string | null;
-    /** `null` on engines with no structured prompt — the whole H3 half then draws nothing. */
+    /** The render unit this clip is packed into; `null` while nothing is packed. */
     gen?: { id: string; seconds: number } | null;
     doc?: DirectorH3Generation | null;
-    caps: EngineCapabilities;
     vocab: EngineVocab;
     index: number;
     count: number;
@@ -143,11 +132,10 @@
     frames: number;
     /** The render unit's delivered length when it packs more than this clip; `null` otherwise. */
     renderSeconds?: number | null;
-    fps: number;
     /**
      * The frame ceiling in force for THIS project, or `null` where the engine has none.
      *
-     * 🔴 Not `caps.maxFrames`. A project carrying a song is capped lower (345 vs 362) so the audio
+     * 🔴 Not `H3.maxFrames`. A project carrying a song is capped lower (345 vs 362) so the audio
      * reference can be as long as the picture — see `h3MaxFrames`. A budget bar drawn off the spec
      * cap tells the author they have room the packer will not give them.
      */
@@ -155,25 +143,8 @@
     songNote?: string | null;
     reachableNote?: string | null;
     promptBusy?: boolean;
-    /**
-     * This DEPLOYMENT can re-roll one unit on its own, which is what makes the primary button a
-     * retake.
-     *
-     * 🔴 Deployment, not engine: LTX-2.5 implements a single-shot retake and answers 501 to it when
-     * the box has no bank directory, so a phone offered the button off the capability alone spends
-     * the queue wait to be told no.
-     */
-    canReroll?: boolean;
-    /** What a reroll does to the units after it. See `retakeTailNote`. */
+    /** What a reroll does to the units after it. See `RETAKE_NOTE`. */
     retakeNote?: string;
-    /**
-     * Why a reroll is unavailable, when it is — `unavailableFor(engine, 'resume')`.
-     *
-     * 🔴 Rendered as the disabled button's title. Without it this shell is the one place that
-     * message never appears, so a phone user meets a greyed-out Retake with no account of why,
-     * which reads as a bug rather than as a deployment fact.
-     */
-    resumeNote?: string;
     tier: 'proxy' | 'final';
     opensOnImage?: boolean;
     frameMode?: 'pin' | 'keyframe';
@@ -183,10 +154,6 @@
     joinNote?: string | null;
     loraCatalogue?: H3LoraListing | null;
     projectLoras?: string[];
-    /** The `loraIdentity: 'path'` checklist and its project defaults. See `MobileDetails`. */
-    ltxLoras?: LtxLoraInfo[];
-    projectLtxLoras?: LtxRuntimeLora[];
-    loraNote?: string | null;
     projectSteps?: number | undefined;
     projectWidth?: number;
     projectHeight?: number;
@@ -214,10 +181,8 @@
     onjoin: (mode: H3ContinuationMode) => void;
     onjoindepth: (k: number) => void;
     onupdate: (patch: Partial<DirectorH3Generation>) => void;
-    onchange: () => void;
   } = $props();
 
-  const structured = $derived(caps.structuredPrompt);
   const hasPrompt = $derived(!!prompt.trim());
   /** `<Picture 1>` → the prose in `subject_definitions` that says what it IS — the card's body. */
   const definitions = $derived(
@@ -229,22 +194,14 @@
     { id: 'beats', label: 'Beats' },
     { id: 'details', label: 'Details' }
   ];
-  const tabs = $derived(
-    structured ? TABS : TABS.filter((t) => t.id === 'prompt' || t.id === 'details')
-  );
-  // Switching to an engine with no structured prompt takes Sections and Beats away under whoever
-  // was standing on one, so the view falls back rather than drawing an empty panel.
-  const view = $derived(tabs.some((t) => t.id === sub) ? sub : 'prompt');
 
   // The two numbers that refuse a render, as bars — a length past what one call can hold, and a
   // block past MiniMax's serving limit. Both are cheap, and both are otherwise discovered after the
   // queue wait.
   const budgets = $derived.by(() => {
-    if (!structured || !gen) return [];
-    // The ceiling in force for THIS project (345 frames rather than 362 under a song), over the
-    // rate the engine actually renders at — not the document's `fps`, which a fixed-rate engine
-    // ignores.
-    const maxSeconds = maxFrames !== null ? maxFrames / (caps.fixedFps ?? fps) : gen.seconds;
+    if (!gen) return [];
+    // The ceiling in force for THIS project (345 frames rather than 362 under a song).
+    const maxSeconds = maxFrames !== null ? maxFrames / H3_FPS : gen.seconds;
     return [
       {
         key: 'length',
@@ -267,13 +224,12 @@
   // enqueues past both — and a label that read them would change under the thumb.
   const blocked = $derived(!hasPrompt);
   // 🔴 Routed exactly as `renderCurrent()` routes: an unrendered unit appends a render, a rendered
-  // one on an engine that can re-roll a single unit becomes a retake. The label has to say which,
+  // one becomes a retake. The label has to say which,
   // because on a phone there is no tooltip and no confirm dialog to say it afterwards.
-  const isReroll = $derived(canReroll && rendered);
   const primaryLabel = $derived(
     !hasPrompt
       ? `Write a prompt first`
-      : isReroll
+      : rendered
         ? `▶ Reroll this ${vocab.renderUnit}`
         : `▶ Render this ${vocab.renderUnit}`
   );
@@ -390,39 +346,36 @@
   </div>
 {/if}
 
-{#if caps.omniReferences}
-  <div class="refstrip">
-    {#each refs as r (r.id)}
-      <button class="ref" type="button" onclick={() => (card = r)}>
-        <span class={['rv', { audio: r.kind === 'audio', scoped: r.scoped }]}>
-          {#if r.image}<img src={r.image} alt="" />{:else}<span class="gl" aria-hidden="true">
-              {MOBILE_REF_GLYPH[r.kind]}
-            </span>{/if}
-          <span class="ord">{r.badge}</span>
-        </span>
-        <span class="rn">{r.scoped ? `this ${vocab.renderUnit}` : r.name}</span>
-      </button>
-    {/each}
-    <button class="ref add" type="button" onclick={onopenrefs}>
-      <span class="rv"><span class="gl" aria-hidden="true">＋</span></span>
-      <span class="rn">{refs.length ? 'Add' : 'References'}</span>
+<div class="refstrip">
+  {#each refs as r (r.id)}
+    <button class="ref" type="button" onclick={() => (card = r)}>
+      <span class={['rv', { audio: r.kind === 'audio', scoped: r.scoped }]}>
+        {#if r.image}<img src={r.image} alt="" />{:else}<span class="gl" aria-hidden="true">
+            {MOBILE_REF_GLYPH[r.kind]}
+          </span>{/if}
+        <span class="ord">{r.badge}</span>
+      </span>
+      <span class="rn">{r.scoped ? `this ${vocab.renderUnit}` : r.name}</span>
     </button>
-  </div>
-{/if}
+  {/each}
+  <button class="ref add" type="button" onclick={onopenrefs}>
+    <span class="rv"><span class="gl" aria-hidden="true">＋</span></span>
+    <span class="rn">{refs.length ? 'Add' : 'References'}</span>
+  </button>
+</div>
 
 <div class="subseg" role="group" aria-label="Prompt view">
-  {#each tabs as t (t.id)}
-    <button type="button" aria-pressed={view === t.id} onclick={() => (sub = t.id)}>
+  {#each TABS as t (t.id)}
+    <button type="button" aria-pressed={sub === t.id} onclick={() => (sub = t.id)}>
       {t.label}
     </button>
   {/each}
 </div>
 
-{#if view === 'prompt'}
+{#if sub === 'prompt'}
   <MobilePromptView
     value={prompt}
     {idea}
-    {structured}
     {hasPrompt}
     busy={promptBusy}
     {resolvedLabels}
@@ -440,7 +393,7 @@
     }}
     onordinal={openOrdinal}
   />
-{:else if view === 'sections'}
+{:else if sub === 'sections'}
   <MobileSections
     value={prompt}
     bind:section
@@ -448,11 +401,11 @@
     {onprompt}
     onrework={(name) => onrework(name)}
   />
-{:else if view === 'beats'}
+{:else if sub === 'beats'}
   <MobileBeats
     value={prompt}
     seconds={gen?.seconds ?? clip.seconds}
-    subUnit={vocab.subUnit ?? vocab.renderUnit}
+    subUnit={vocab.subUnit}
     {frameFor}
     {onprompt}
   />
@@ -460,12 +413,10 @@
   <MobileDetails
     {clip}
     {doc}
-    {caps}
-    {fps}
     {maxFrames}
     {frames}
     {renderSeconds}
-    partUnit={vocab.subUnit ?? vocab.renderUnit}
+    partUnit={vocab.subUnit}
     unit={vocab.renderUnit}
     {songNote}
     {reachableNote}
@@ -478,9 +429,6 @@
     {joinNote}
     {loraCatalogue}
     {projectLoras}
-    {ltxLoras}
-    {projectLtxLoras}
-    {loraNote}
     {projectSteps}
     {projectWidth}
     {projectHeight}
@@ -491,7 +439,6 @@
     {onjoin}
     {onjoindepth}
     {onupdate}
-    {onchange}
   />
 {/if}
 
@@ -500,15 +447,7 @@
     {primaryLabel}
   </button>
   <div class="arow">
-    <button
-      class="btn"
-      type="button"
-      disabled={blocked || !canReroll}
-      title={canReroll ? undefined : resumeNote || undefined}
-      onclick={onretake}
-    >
-      ↻ Retake
-    </button>
+    <button class="btn" type="button" disabled={blocked} onclick={onretake}> ↻ Retake </button>
     <button class="btn" type="button" disabled={!rendered && !takeSrc} onclick={onopentakes}>
       ▣ Takes{takeCount ? ` · ${takeCount}` : ''}
     </button>
@@ -516,7 +455,7 @@
   <p class="hint">
     {#if !hasPrompt}
       Nothing to render yet — this {vocab.renderUnit} has no prompt.
-    {:else if isReroll}
+    {:else if rendered}
       Rerolling adds a take; the one in the cut stays until you pick the new one. It {retakeNote} The
       tier is a cut-wide choice and lives on the Render tab.
     {:else}
@@ -539,5 +478,5 @@
     card = null;
     deadLabel = null;
   }}
-  onedit={caps.omniReferences && !deadLabel ? onopenrefs : undefined}
+  onedit={!deadLabel ? onopenrefs : undefined}
 />

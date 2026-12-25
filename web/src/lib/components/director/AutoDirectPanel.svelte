@@ -11,7 +11,6 @@
     hasAudio,
     onaudio,
     onopenaudio,
-    projectSoundtrack = true,
     ondirect
   }: {
     autoBrief: string;
@@ -23,7 +22,6 @@
     onaudio: (files: FileList | null) => void;
     onopenaudio: () => void;
     /** Whether a song can be attached to the project at all. True on both engines. */
-    projectSoundtrack?: boolean;
     /** What this engine calls its units. The planner emits CUTS — see `EngineVocab`. */
     vocab?: EngineVocab;
     ondirect: () => void;
@@ -51,26 +49,25 @@
   <!-- Shown on both engines. The planner cuts to word onsets, which is timeline metadata rather
        than anything the engine sees; how the track then REACHES the engine is
        `caps.soundtrackRoute`'s business, and on H3 it does reach it as per-generation slices. -->
-  {#if projectSoundtrack}
-    <label class="field">
-      <span>Song (optional)</span>
-      {#if !audioFile}
-        <label class="drop" style="min-height:34px;padding:0;font-size:11px">
-          Add song
-          <input
-            type="file"
-            accept="audio/*"
-            hidden
-            onchange={(e) => onaudio(e.currentTarget.files)}
-          />
-        </label>
-      {:else}
-        <button class="drop" style="min-height:34px;padding:0;font-size:11px" onclick={onopenaudio}>
-          ♪ {audioFile.name}
-        </button>
-      {/if}
-    </label>
-  {/if}
+
+  <label class="field">
+    <span>Song (optional)</span>
+    {#if !audioFile}
+      <label class="drop" style="min-height:34px;padding:0;font-size:11px">
+        Add song
+        <input
+          type="file"
+          accept="audio/*"
+          hidden
+          onchange={(e) => onaudio(e.currentTarget.files)}
+        />
+      </label>
+    {:else}
+      <button class="drop" style="min-height:34px;padding:0;font-size:11px" onclick={onopenaudio}>
+        ♪ {audioFile.name}
+      </button>
+    {/if}
+  </label>
 </div>
 <button
   class="btn primary"

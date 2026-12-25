@@ -12,7 +12,6 @@
     waveDuration,
     lyrics,
     transcribing,
-    soundtrackIsReference = false,
     fitNote = null,
     onclose,
     onfiles,
@@ -21,7 +20,7 @@
     onchange
   }: {
     audioKind: 'none' | 'voice' | 'bgm' | 'mixed';
-    /** H3 only — see {@link soundtrackIsReference}. Inert everywhere else. */
+    /** What happens to the audio the model makes for itself once a song is attached. */
     h3SoundtrackMode?: 'replace' | 'keep' | 'mix';
     /**
      * H3 only: can the characters HEAR this track?
@@ -37,20 +36,6 @@
     waveDuration: number;
     lyrics: LyricWord[];
     transcribing: boolean;
-    /**
-     * Does the supplied track reach the engine as a REFERENCE (`caps.soundtrackRoute ===
-     * 'audio_reference'`) rather than as the request's audio source?
-     *
-     * 🔴 The whole reason the two dials below exist, and NOT `caps.generatesAudio` — which is also
-     * true on LTX-2.5 and would draw them there, where both write H3-only document fields that
-     * `compile.ts` reads inside `compileH3Timeline` alone. Where the track is an `audio_source` it
-     * is sliced onto the request to drive lip-sync and koblem remuxes the original over the
-     * finished cut, so there is nothing to displace and nothing to choose. On H3 a synchronised
-     * stereo track is denoised in the same pass and the supplied song rides in as an `<Audio N>`
-     * reference — so "what happens to the one the model made" is a real question, and so is
-     * whether the characters can hear yours.
-     */
-    soundtrackIsReference?: boolean;
     /**
      * How the song and the timeline fit — generations that will not be scored, a song that outruns
      * the cut. `null` when there is nothing to say.
@@ -102,7 +87,7 @@
             <option value="none">Ignore</option>
           </select>
         </label>
-        {#if soundtrackIsReference && audioKind !== 'none'}
+        {#if audioKind !== 'none'}
           <label class="field">
             <span>The model's own audio</span>
             <select class="inp" bind:value={h3SoundtrackMode} {onchange}>

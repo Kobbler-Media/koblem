@@ -487,7 +487,7 @@ function addH3Generation(
   const clip: DirectorClip = {
     id: uid(),
     ...(a.idea?.trim() ? { idea: a.idea.trim() } : {}),
-    // ⚠️ LTX reads this; on H3 the prose lives in the generation's block and this stays empty. The
+    // ⚠️ The prose lives in the generation's block. The
     // block's `[Shot N]` marks are beats inside this one render, never clips.
     prompt: parseH3Block(block).shots[0]?.body.trim() ?? '',
     mode: 't2v',

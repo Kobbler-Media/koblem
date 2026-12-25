@@ -18,11 +18,9 @@
   import { H3_ROLES, defaultRoleFor } from '#lib/director/h3-roles.ts';
 
   /**
-   * MiniMax-H3 omni references — the H3 counterpart of `CastPanel`, and deliberately a separate
-   * component rather than a mode of it.
+   * MiniMax-H3 omni references.
    *
-   * The two mechanisms are not variants of one idea. An LTX character sheet is a rotary-tagged
-   * latent identity: it is injected, and the prompt cannot refer to it. An H3 reference goes
+   * A reference goes
    * through the Qwen3-VL text encoder and arrives ORDINAL-LABELLED in language-model space, so a
    * prompt can address it — "&lt;Picture 2&gt; wears the red coat". That is the whole reason this panel
    * numbers every row and refuses to sort them.

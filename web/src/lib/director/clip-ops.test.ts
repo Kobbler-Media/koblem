@@ -118,16 +118,11 @@ describe('mergeClips', () => {
     ]);
   });
 
-  /** One span can hold only one clip: the second shot's audio would have nowhere to start. */
-  it('keeps only the media belonging to the first shot', () => {
-    const a = clip('a', { image_b64: 'img-a', audio_b64: 'aud-a', audio_kind: 'voice' });
-    const b = clip('b', { image_b64: 'img-b', audio_b64: 'aud-b' });
-    const out = mergeClips([a, b], ['a', 'b'])!;
-    expect(out.clips[0]).toMatchObject({
-      image_b64: 'img-a',
-      audio_b64: 'aud-a',
-      audio_kind: 'voice'
-    });
+  /** One span can hold only one opening frame: the second shot's would have nowhere to start. */
+  it('keeps only the scene image of the first shot', () => {
+    const a = clip('a', { image_b64: 'img-a' });
+    const b = clip('b', { image_b64: 'img-b' });
+    expect(mergeClips([a, b], ['a', 'b'])!.clips[0]).toMatchObject({ image_b64: 'img-a' });
   });
 });
 
@@ -160,26 +155,12 @@ describe('splitClipAt', () => {
     expect(out.clips[1].keyframes).toEqual([{ image_b64: 'k1', seconds: 2 }]);
   });
 
-  /** All three are anchored to the shot's own t=0: cloning them would open the second half on the
-   *  first half's frame and replay its audio over it. */
-  it('strips the start frame, v2v source and audio from the second half', () => {
-    const src = [
-      clip('a', {
-        seconds: 8,
-        image_b64: 'img',
-        v2v_source_b64: 'vid',
-        audio_b64: 'aud',
-        audio_kind: 'voice'
-      })
-    ];
-    const out = splitClipAt(src, 4)!;
-    expect(out.clips[0]).toMatchObject({ image_b64: 'img', v2v_source_b64: 'vid' });
-    expect(out.clips[1]).toMatchObject({
-      image_b64: null,
-      v2v_source_b64: null,
-      audio_b64: null,
-      audio_kind: undefined
-    });
+  /** Anchored to the shot's own t=0: cloning it would open the second half on the first half's
+   *  frame. */
+  it('strips the start frame from the second half', () => {
+    const out = splitClipAt([clip('a', { seconds: 8, image_b64: 'img' })], 4)!;
+    expect(out.clips[0]).toMatchObject({ image_b64: 'img' });
+    expect(out.clips[1]).toMatchObject({ image_b64: null });
   });
 
   /**
@@ -233,13 +214,13 @@ describe('splitClipForCut', () => {
    *  frame is pinned twice, in the middle and at the end. */
   it('moves the last-frame image to the second half and strips the t=0 anchors', () => {
     const out = splitClipForCut(
-      [clip('a', { seconds: 8, image_b64: 'img', audio_b64: 'aud', h3_end_image: 'end' })],
+      [clip('a', { seconds: 8, image_b64: 'img', h3_end_image: 'end' })],
       'a',
       4,
       'x'
     )!;
     expect(out.clips[0]).toMatchObject({ image_b64: 'img', h3_end_image: null });
-    expect(out.clips[1]).toMatchObject({ image_b64: null, audio_b64: null, h3_end_image: 'end' });
+    expect(out.clips[1]).toMatchObject({ image_b64: null, h3_end_image: 'end' });
   });
 
   it('declines a cut at the very edge, and an unknown clip', () => {

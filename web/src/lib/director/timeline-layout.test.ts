@@ -9,7 +9,7 @@ import {
   planSoundtrack,
   shotClockAt
 } from './h3-soundtrack';
-import { layoutClips, ltxDeliveredSeconds, toAuthoredSeconds } from './timeline-layout';
+import { layoutClips, toAuthoredSeconds } from './timeline-layout';
 
 /** Derived, never spelled — see the note on the same constant in `h3-soundtrack.test.ts`. */
 const TRIM = H3_TRIM_JOIN / 24;
@@ -107,31 +107,6 @@ describe('layoutClips — the block and the waveform on one clock', () => {
     ]);
     expect(layout.end).toBe(6.5);
     expect(layout.drifts).toBe(false);
-  });
-
-  /**
-   * 🔴 LTX is not exempt. It rounds every shot to `8k+1` frames, so 8 s at 24 fps delivers 193
-   * frames (8.042 s) and 7.9 s delivers 8.042 s too — the server calls this the produced length
-   * outright. The error ROUNDS rather than ceils, so unlike H3's it wanders in both directions
-   * instead of marching, which makes it harder to spot and no less wrong by the end.
-   */
-  it('lays LTX shots out at their 8k+1 delivered length, not the authored one', () => {
-    const clips = [clip({ id: 'a', seconds: 8 }), clip({ id: 'b', seconds: 5 })];
-    const layout = layoutClips(clips, [], null, ltxDeliveredSeconds(24));
-    expect(layout.clips[0].width).toBeCloseTo(193 / 24, 9);
-    // 5 s = 120 raw → k = round(119/8) = 15 → 121 frames, which is SHORTER than authored.
-    expect(layout.clips[1].width).toBeCloseTo(121 / 24, 9);
-    expect(layout.clips[1].start).toBeCloseTo(193 / 24, 9);
-    expect(layout.drifts).toBe(true);
-  });
-
-  it('keeps an LTX split landing on the shot it was aimed at', () => {
-    const clips = [clip({ id: 'a', seconds: 8 }), clip({ id: 'b', seconds: 8 })];
-    const layout = layoutClips(clips, [], null, ltxDeliveredSeconds(24));
-    // A point just inside the second block on the drawn axis must convert to a time inside the
-    // second shot on the authored one — 8.0, not 8.042, is where `splitClipAt` counts from.
-    expect(toAuthoredSeconds(layout, layout.clips[1].start + 0.01)).toBeGreaterThan(8);
-    expect(toAuthoredSeconds(layout, layout.clips[1].start - 0.01)).toBeLessThan(8);
   });
 
   it('floors a zero-length shot rather than collapsing it out of the lane', () => {
@@ -235,14 +210,7 @@ describe('layoutClips — runUp', () => {
     });
   });
 
-  it('is zero everywhere nothing is anchored — LTX, and the unplaced path', () => {
-    const ltx = layoutClips(
-      [clip({ id: 'a', seconds: 8 }), clip({ id: 'b', seconds: 5 })],
-      [],
-      null,
-      ltxDeliveredSeconds(24)
-    );
-    expect(ltx.clips.map((l) => l.runUp)).toEqual([0, 0]);
+  it('is zero on the unplaced path', () => {
     expect(layoutClips([clip({ id: 'a' })], [], null).clips[0].runUp).toBe(0);
   });
 });

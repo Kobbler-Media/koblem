@@ -49,9 +49,7 @@
     perShotEstimate,
     renderTier,
     hasPrompt,
-    canRetake = true,
     retakeNote = '',
-    retakeUnavailableNote = '',
     expanded = $bindable(false),
     onretake,
     onpreview,
@@ -83,15 +81,8 @@
     renderTier: RenderTier;
     /** Whether the shot has a prompt to render at all. */
     hasPrompt: boolean;
-    /**
-     * This DEPLOYMENT can re-roll one unit — the capability and the engine's live bank together.
-     * See the matching prop on `StageViewer`; `true` by default, so nothing else changes.
-     */
-    canRetake?: boolean;
-    /** What a retake does to the units after it. See `retakeTailNote`. */
+    /** What a retake does to the units after it. See `RETAKE_NOTE`. */
     retakeNote?: string;
-    /** Why there is no retake, when there is none — the deployment's reason, not the model's. */
-    retakeUnavailableNote?: string;
     expanded?: boolean;
     onretake: () => void;
     onpreview: () => void;
@@ -185,12 +176,10 @@
     <button
       class="btn sm"
       onclick={onretake}
-      disabled={!canRetake || retakeStatus === 'none'}
-      title={!canRetake
-        ? retakeUnavailableNote
-        : retakeStatus === 'none'
-          ? `Render this ${vocab.renderUnit} first, then you can reroll it`
-          : `A new seed for this ${vocab.renderUnit}. It ${retakeNote}`}
+      disabled={retakeStatus === 'none'}
+      title={retakeStatus === 'none'
+        ? `Render this ${vocab.renderUnit} first, then you can reroll it`
+        : `A new seed for this ${vocab.renderUnit}. It ${retakeNote}`}
     >
       Retake
     </button>

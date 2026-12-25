@@ -172,7 +172,7 @@ describe('continuityOf', () => {
     expect(continuityOf(units)[1].state).toBe('ok');
   });
 
-  it('labels units through the caller, so LTX shot numbers survive', () => {
+  it('labels units through the caller, so its own numbering survives', () => {
     const units = fullRun(3);
     units[1].takes = [
       T({ variant: 0, source_job_id: 'run-1', created_at: '2026-08-08T10:00:00Z' }),
@@ -181,18 +181,6 @@ describe('continuityOf', () => {
     const rows = continuityOf(units, { labelOf: (i) => `shot ${i + 10}` });
     expect(rows[2].reason).toContain('shot 12');
     expect(rows[2].reason).toContain('shot 11');
-  });
-
-  it('reports the break but skips the cascade where a retake end-pins to the tail (LTX)', () => {
-    const units = fullRun(5);
-    units[1].takes = [
-      T({ variant: 0, source_job_id: 'run-1', created_at: '2026-08-08T10:00:00Z' }),
-      T({ variant: 1, selected: true, source_job_id: 'r', created_at: '2026-08-08T13:00:00Z' })
-    ];
-    const rows = continuityOf(units, { retakeSplicesTail: true });
-    expect(rows.map((r) => r.state)).toEqual(['first', 'ok', 'broken', 'ok', 'ok']);
-    expect(rows[2].reason).toContain('end-pins its final frame');
-    expect(repairPlan(rows)).toEqual([2]);
   });
 });
 

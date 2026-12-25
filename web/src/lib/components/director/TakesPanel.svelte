@@ -1,41 +1,26 @@
 <script lang="ts">
-  import type { DirectorCharacter, DirectorTake } from '#lib/api/client.ts';
+  import type { DirectorTake } from '#lib/api/client.ts';
 
   // Every retake — yours or the critic's — is kept as its own take, so this is where the choice
-  // actually gets made. Picking one re-derives the stitched cut from the selections; promoting a
-  // frame of one is how a character introduced in a text-to-video shot gets a reference at all.
+  // actually gets made. Picking one re-derives the stitched cut from the selections.
   let {
     takesTier = $bindable(),
-    promoteTargetId = $bindable(),
-    takeVideoEls = $bindable(),
     takes,
     takeUrls,
     takesBusy,
     criticNote,
-    characters,
-    promoteTarget,
-    promoteBusy,
     onload,
     onpick,
-    onreview,
-    onpromote
+    onreview
   }: {
     takesTier: 'final' | 'proxy';
-    /** Which character a promoted frame lands on. Null follows the shot's first cast member. */
-    promoteTargetId: string | null;
-    /** The take previews, so a promotion can take the frame the user actually scrubbed to. */
-    takeVideoEls: (HTMLVideoElement | null)[];
     takes: DirectorTake[];
     takeUrls: string[];
     takesBusy: boolean;
     criticNote: string;
-    characters: DirectorCharacter[];
-    promoteTarget: DirectorCharacter | null;
-    promoteBusy: boolean;
     onload: () => void;
     onpick: (variant: number) => void;
     onreview: (autoRetake: boolean) => void;
-    onpromote: (variant: number, ti: number) => void;
   } = $props();
 </script>
 
@@ -78,7 +63,6 @@
       {#if takeUrls[ti]}
         <video
           class="take-vid"
-          bind:this={takeVideoEls[ti]}
           src={takeUrls[ti]}
           muted
           loop
@@ -123,44 +107,9 @@
             Use
           </button>
         {/if}
-        {#if characters.length}
-          <button
-            class="btn sm"
-            disabled={promoteBusy || !promoteTarget}
-            title={promoteTarget
-              ? `Freeze the frame this preview is paused on and make it ${promoteTarget.name || 'that character'}'s reference`
-              : 'Pick a character below first'}
-            onclick={() => onpromote(take.variant, ti)}
-          >
-            → reference
-          </button>
-        {/if}
       </div>
     </div>
   {/each}
-  {#if takes.length && characters.length}
-    <div class="inline-row" style="margin-top:6px">
-      <label class="field" style="flex:1">
-        <span>Promote frames to</span>
-        <select
-          class="inp sm"
-          value={promoteTarget?.id ?? ''}
-          onchange={(e) => (promoteTargetId = e.currentTarget.value || null)}
-        >
-          <option value="">— pick a character —</option>
-          {#each characters as ch (ch.id)}<option value={ch.id}>
-              {ch.name || 'unnamed'} #{ch.source_id}
-            </option>{/each}
-        </select>
-      </label>
-    </div>
-    <p class="hint">
-      Scrub a take to the frame you want, then <b>→ reference</b>. This is how a character
-      introduced in a text-to-video shot gets a reference at all: the shot that establishes the look
-      becomes the reference for every shot after it. Promote an UNCROPPED frame — a reference only
-      carries what it shows, and cropping it changes the body, not just the crop.
-    </p>
-  {/if}
   {#if takes.length === 0 && !takesBusy}
     <p class="hint">
       No takes loaded. Every retake of this shot is kept as a separate take — nothing overwrites

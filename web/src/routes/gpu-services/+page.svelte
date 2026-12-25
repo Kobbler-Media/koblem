@@ -108,7 +108,7 @@
     flux: 'Images (FLUX.2)',
     krea2: 'Images (Krea 2)',
     songgen: 'Music: SongGen (LeVo2)',
-    ltx: 'Video (LTX-2.5)',
+    ltx: 'Video (LTX, removed)',
     minimax_h3: 'Video + audio (MiniMax-H3)',
     flito: 'Bg removal + 3D (flito)',
     pixal3d: '3D (Pixal3D / longcat-rig)'

@@ -34,7 +34,7 @@
   }: {
     /** One entry per render unit in engine index order. Empty until `onload` has run. */
     rows: UnitContinuity[];
-    /** How a unit is named on screen — the composer's `Shot N`, or LTX's raw shot number. */
+    /** How a unit is named on screen — the composer's `Shot N`. */
     labelOf: (index: number) => string;
     vocab: EngineVocab;
     busy: boolean;

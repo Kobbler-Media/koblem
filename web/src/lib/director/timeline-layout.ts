@@ -29,7 +29,6 @@
  */
 
 import type { DirectorClip } from '#lib/api/client.ts';
-import { actualDuration } from '#lib/ltx/frames.ts';
 import type { PackedGeneration } from './h3-generations';
 import type { SoundtrackPlan } from './h3-soundtrack';
 
@@ -58,8 +57,7 @@ export interface LaidOutClip {
    *
    * ⚠️ Carried on the generation's FIRST shot only, and 0 on every other clip. It is a property of
    * the RENDER, not of a shot: a shot in the middle of a generation is already mid-render, so
-   * nothing precedes it that delivery is going to drop. 0 on LTX throughout, which is why every
-   * caller can add it unconditionally.
+   * nothing precedes it that delivery is going to drop. Every caller can add it unconditionally.
    */
   runUp: number;
 }
@@ -74,34 +72,15 @@ export interface TimelineLayout {
 }
 
 /**
- * The delivered length of a clip that no generation packing covers — which is every clip on LTX.
- *
- * 🔴 **LTX drifts too, and for its own reason.** It rounds each shot to a VAE-valid `8k+1` frame
- * count (`framesFromSeconds`), so an 8 s shot at 24 fps delivers 8.042 s and a 7.9 s one delivers
- * 7.875 s. The server is explicit that this IS the produced length — a continuation shot's seam
- * overlap is padded and trimmed by the same number, so it contributes nothing
- * (`ltx_video.rs`: "a shot's produced length is EXACTLY `shot_visible`").
- *
- * Unlike H3's the error is a ROUND, not a ceil, so it does not march in one direction — it wanders,
- * which is worse to diagnose and no less wrong by the last chorus.
- */
-export const ltxDeliveredSeconds =
-  (fps: number) =>
-  (clip: DirectorClip): number =>
-    actualDuration(clip.seconds, fps);
-
-/**
  * Lay the clips out on delivered time.
  *
- * Clips a generation covers take their length from the pack; the rest take it from
- * `deliveredSeconds`, which is how the LTX rule gets in without this module knowing an engine.
- * Omitting it falls back to the authored length, which is only right where nothing snaps.
+ * Clips a generation covers take their length from the pack; any other falls back to its authored
+ * length.
  */
 export function layoutClips(
   clips: DirectorClip[],
   generations: PackedGeneration[],
-  plan: SoundtrackPlan | null,
-  deliveredSeconds?: (clip: DirectorClip) => number
+  plan: SoundtrackPlan | null
 ): TimelineLayout {
   const placed = new Map<string, { start: number; width: number; runUp: number }>();
 
@@ -137,11 +116,9 @@ export function layoutClips(
   let authoredAt = 0;
   for (const c of clips) {
     const authored = Math.max(MIN_CLIP_SECONDS, c.seconds);
-    // Unplaced means either LTX (nothing is packed there) or — on H3, where packing covers every
-    // clip — a bug. Both want the same answer: draw the clip at the length it will really deliver,
-    // laid end to end, so the lane can never contain a hole.
-    const own = Math.max(MIN_CLIP_SECONDS, deliveredSeconds?.(c) ?? authored);
-    const p = placed.get(c.id) ?? { start: delivered, width: own, runUp: 0 };
+    // Packing covers every clip, so an unplaced one is a bug: draw it at its authored length, laid
+    // end to end, so the lane can never contain a hole.
+    const p = placed.get(c.id) ?? { start: delivered, width: authored, runUp: 0 };
     out.push({
       id: c.id,
       start: p.start,

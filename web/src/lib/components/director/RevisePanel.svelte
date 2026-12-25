@@ -50,7 +50,7 @@
     findingCount: number;
     scriptingAll: boolean;
     /**
-     * How many render units one pass would write — generations on H3, clips on LTX.
+     * How many render units one pass would write — one per generation.
      *
      * Passed in rather than counted here: the panel has neither the packing nor the clips, and the
      * count is the request's `n_segments`, so it has to be the one the caller will actually send.

@@ -15,7 +15,7 @@
  * now join a version of shot 3 that no longer plays — and nothing said so.
  *
  * 🔴 **A rebuild cannot repair that; only a re-render can.** `rebuild_cut`'s own doc says why:
- * picking an older take cannot rewind the engine's banked latents, and neither engine is
+ * picking an older take cannot rewind the engine's banked latents, and the engine is not
  * bit-reproducible from a seed. Offering "rebuild the cut" as the fix would hand back a cut whose
  * seam is still wrong, with a green tick on it. The repair is to re-render the downstream units, in
  * order, through the existing single-unit retake path — each one pins to its predecessor's freshly
@@ -41,12 +41,8 @@
  *     between. Genuinely unknown. This module says `unrecorded` and claims NOTHING, because a
  *     warning that fires on a guess is a warning that gets ignored.
  *
- * ## Engine-neutral on purpose
- *
- * LTX has takes and continuations too and the same staleness applies to it, so nothing here branches
- * on the engine. The caller supplies, per render unit, whether that unit's join CARRIES anything
- * (H3: `continuation.mode !== 'none'`; LTX: the shot does not start fresh) and its takes. That is
- * the whole engine-specific surface.
+ * The caller supplies, per render unit, whether that unit's join CARRIES anything
+ * (`continuation.mode !== 'none'`) and its takes.
  */
 
 /** The fields of one take this module reads. A superset of `DirectorTake` plus its provenance. */
@@ -67,7 +63,7 @@ export interface JoinSpec {
    * Does this unit's opening carry anything over from the previous unit's tail?
    *
    * 🔴 `false` is the whole reason this is a parameter. The first unit has nothing before it, and a
-   * hard cut (`continuation.mode === 'none'` on H3, `startsFresh` on LTX) carries nothing over — so
+   * hard cut (`continuation.mode === 'none'`) carries nothing over — so
    * neither can be invalidated by a selection upstream, and flagging them would be pure noise. It
    * also STOPS the cascade: a re-render before a hard cut cannot disturb anything after it.
    */
@@ -182,22 +178,6 @@ const defaultLabel: LabelOf = (i) => `shot ${i + 1}`;
 
 export interface ContinuityOptions {
   labelOf?: LabelOf;
-  /**
-   * `EngineCapabilities.retakeSplicesTail` — does re-rendering one unit re-pin it to the footage
-   * that already follows it?
-   *
-   * 🔴 **This is what decides whether the cascade runs at all.** On LTX it is `true`: the retake
-   * reloads the banked prefix, re-renders shot `k` alone and splices the banked tail back
-   * end-pinned to `k`'s new final frame — keeping the seam after `k` is the point of that path, so
-   * demanding shots `k+1…` be re-rendered would spend hours of GPU on a seam the engine already
-   * holds. On H3 it is `false`: one generation renders, nothing splices, and the generation after
-   * it opened on a tail that no longer exists.
-   *
-   * ⚠️ It does not silence the report, only the cascade. The take that plays is still not the take
-   * the next unit was rendered against, and a take from a second FULL run was never end-pinned to
-   * anything — so the row is still shown, with the engine's own caveat attached.
-   */
-  retakeSplicesTail?: boolean;
 }
 
 /**
@@ -208,7 +188,7 @@ export interface ContinuityOptions {
  */
 export function continuityOf(
   units: UnitTakes[],
-  { labelOf = defaultLabel, retakeSplicesTail = false }: ContinuityOptions = {}
+  { labelOf = defaultLabel }: ContinuityOptions = {}
 ): UnitContinuity[] {
   const rows: UnitContinuity[] = units.map((u, i) => {
     const playingIdx = u.takes.findIndex((t) => t.selected);
@@ -258,14 +238,7 @@ export function continuityOf(
       state: 'broken' as JoinState,
       reason:
         `${labelOf(u.index)} was rendered from take ${pin.takeNo} of ${labelOf(prev.index)}; ` +
-        (playingPrev > 0 ? `take ${playingPrev} now plays.` : 'no take of it plays now.') +
-        // The engine's own mitigation, stated where the claim is made rather than as a footnote —
-        // "the seam is wrong" and "the seam was deliberately pinned to survive this" are different
-        // things to be told, and only one of them is worth a render.
-        (retakeSplicesTail
-          ? ' A retake here end-pins its final frame to the footage that follows, so the seam may' +
-            ' well hold — look at it before spending a render.'
-          : '')
+        (playingPrev > 0 ? `take ${playingPrev} now plays.` : 'no take of it plays now.')
     };
   });
 
@@ -278,12 +251,6 @@ export function continuityOf(
   // 🔴 A hard cut stops it dead. It carries nothing over, so a fresh tail upstream cannot reach it,
   // and neither can anything past it. Running the cascade through a cut would demand re-renders
   // that change nothing.
-  //
-  // 🔴 And it does not run at all where a retake re-pins to the tail it already has. On LTX the
-  // engine splices the banked tail back end-pinned to the re-rendered shot's new final frame, so
-  // repairing shot k leaves k+1… exactly as valid as they were — a cascade there would be a demand
-  // for hours of GPU time to fix nothing.
-  if (retakeSplicesTail) return rows;
   let cascading = false;
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];

@@ -102,120 +102,6 @@ export function planCutHydration<T extends RenderRowLike>(
   return { fetch: row, keep: false, drop: held?.url ?? null };
 }
 
-/** A persisted row, reduced to what names the bank its take came out of. */
-export interface BankedRowLike {
-  tier: string;
-  shot_index: number;
-  latent_job_id?: string | null;
-  /** Which engine's store `latent_job_id` addresses. Absent on a row migration `0039` could not place. */
-  engine?: string | null;
-}
-
-/**
- * The tier's `resume_job_id`: the chain the first shot was banked out of ON THIS ENGINE.
- *
- * 🔴 NOT the newest chain. The engine resolves `resume_job_id` by composing `"<job>:<segment>"` and
- * walking forward from segment 0, so the only id it can accept is one whose bank holds segment 0 —
- * and a continue banks ONLY the shots it rendered under a fresh job id. Render five shots as job A,
- * continue two more as job B, adopt B, and the next continue asks B for segment 0 and is answered
- * with a hard 400. LTX-2.3 masked this by aliasing each fresh id onto the bank it continued, so
- * every id resolved every segment; LTX-2.5's bank is a flat store with no aliases.
- *
- * 🔴 NOT another engine's chain either. The two LTX deployments keep separate job stores, and the
- * engine picker sits above a project that has already rendered — so after a switch every row here
- * names a job the current engine has never heard of. `engine` is the row's own record of where its
- * chain lives (see migration `0039`), and a row that cannot state one names nothing.
- *
- * WHICH TAKE: shot 0's SELECTED take, and this reads it without choosing, because `GET …/renders`
- * emits exactly one row per (tier, shot) — the selected one. `first_shot_latent_job_id` says the
- * same thing as a `WHERE … AND engine = $3 AND selected`, and skipping a row with no
- * `latent_job_id` is its `IS NOT NULL`: one rule, stated twice because the client cannot ask the
- * server mid-render. Where shot 0's selected take belongs to another engine BOTH answer nothing,
- * and the server then falls back to that engine's newest chain — a fallback the client has no rows
- * to compute, which is why it keeps the id it holds instead of inventing one.
- *
- * `null` when that row predates the `latent_job_id` column, or belongs to another engine — the
- * caller must then KEEP the id it already holds rather than read the null as "nothing to resume
- * from" and re-render the whole prefix. It is the engine SWITCH, not this function, that clears a
- * stale id.
- */
-export function bankedResumeTarget<T extends BankedRowLike>(
-  rows: T[],
-  tier: RenderTier,
-  engine: string
-): string | null {
-  const row = rows.find(
-    (r) => r.tier === tier && r.shot_index === 0 && r.engine === engine && !!r.latent_job_id
-  );
-  return row?.latent_job_id ?? null;
-}
-
-/** What a completed render is allowed to write back into the editor. */
-export interface BankAdoption {
-  /** The tier's resume target after this completion. */
-  resumeJobId: string | null;
-  /**
-   * May the render's own provenance be adopted — the banked prompt prefix, the v2v prior-render
-   * source it offers, and the autosave that makes both durable?
-   */
-  adopt: boolean;
-}
-
-/**
- * Does a render still speak for the project — i.e. is the engine it was DISPATCHED to the one the
- * project is on now?
- *
- * The one question every write-back off a render has to answer, asked in one place because the two
- * sides of a render answer it identically: a completion may not bank an id the project's engine has
- * never held, and a failure may not CLEAR a target belonging to an engine it did not run on. The
- * clear is the cheaper error of the two (a re-rendered prefix rather than a 404 chain), but it is
- * the same error, and it is reachable without touching the picker at all — a doc reload or a
- * harvest can move the project's engine underneath a render that is still polling.
- *
- * `false` for an unknown dispatch engine (a render adopted from another device or from a session
- * that did not record one): unknown is not a match, for the same reason a row with no `engine`
- * names nothing.
- */
-export function dispatchIsProjectEngine(
-  dispatchEngine: string | null,
-  projectEngine: string
-): boolean {
-  return dispatchEngine !== null && dispatchEngine === projectEngine;
-}
-
-/**
- * What a finished render may hand back to the editor, given the engine the project is on NOW.
- *
- * 🔴 A render carries no statement of which engine ran it, and the project's engine is a picker the
- * author may move WHILE it runs. So the completion has to be told: `dispatchEngine` is what the
- * editor sent the job to, and where it no longer matches the project, every id this job can offer
- * names a store the project has stopped using. Adopting one wrote a 2.3 chain id onto a project on
- * 2.5 and persisted it — every shot of the next render a 404 — and nothing downstream could undo it,
- * because `bankedResumeTarget` correctly answers `null` against those rows and `null` never clears.
- *
- * Withholding is the safe half of the trade: the id is recovered from the durable rows by
- * `bankedResumeTarget` on the very next read whenever it IS this engine's, and where it is not, the
- * next render simply re-renders the whole prefix.
- *
- * `null` for an unknown dispatch engine (a render adopted from a device or a session that did not
- * record one) — unknown is not a match, for the same reason a row with no `engine` names nothing.
- */
-export function adoptCompletedBank(opts: {
-  dispatchEngine: string | null;
-  projectEngine: string;
-  /** The target this render RESUMED from, kept stable across the chain. */
-  pending: string | null;
-  /** The engine dir this job banked into (`server_job_id`). */
-  banked?: string | null;
-  /** What the editor holds now — kept verbatim when nothing may be adopted. */
-  held: string | null;
-}): BankAdoption {
-  if (!dispatchIsProjectEngine(opts.dispatchEngine, opts.projectEngine)) {
-    return { resumeJobId: opts.held, adopt: false };
-  }
-  return { resumeJobId: opts.pending ?? opts.banked ?? opts.held, adopt: true };
-}
-
 /** One in-flight (or still-persisting) render, as `/active` reports it. */
 export interface ActiveJobLike {
   project_id: string;
@@ -242,14 +128,13 @@ export function harvestSettled(items: ActiveJobLike[], projectId: string): boole
  *
  * 🔴 Two unrelated situations, and neither source can answer for both:
  *
- *  - a resume or a retake, whose media is the rendered window. `predicted` covers this one, from
- *    `retakeSplicesTail` at DISPATCH — a poll earlier than any job body, which matters because by
+ *  - a retake or a continue, whose media is the rendered window. `predicted` covers this one, from
+ *    DISPATCH — a poll earlier than any job body, which matters because by
  *    the time the flag lands the fragment would already have replaced a good four-minute cut.
  *  - a full render whose ffmpeg concatenation failed, whose media is segment 0 alone. A RUNTIME
  *    failure, so no capability can predict it: `reported` is the only account of it.
  *
- * Hence the OR, and hence `reported === false` never clears `predicted`. The engines do not all
- * publish the flag — the C++ `ltx-video` engine publishes neither it nor a render window — so a
+ * Hence the OR, and hence `reported === false` never clears `predicted`. A
  * missing or false flag is "nothing to add", never "the dispatcher was wrong".
  */
 export function mediaIsFragment(predicted: boolean, reported: boolean | null | undefined): boolean {

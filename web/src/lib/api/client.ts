@@ -1980,455 +1980,6 @@ export function music3Suggest(req: Music3SuggestRequest): Promise<Music3SuggestR
   });
 }
 
-// ── LTX multi-segment video (T2V/I2V/AT2V/AI2V — generate_video_chain) ───────
-
-export type LtxImageSource =
-  | { kind: 'none' }
-  | { kind: 'upload' }
-  | { kind: 'url'; url: string }
-  | { kind: 'library_asset_id'; id: string };
-
-export type LtxAudioSource =
-  | { kind: 'none' }
-  | { kind: 'voice_upload' }
-  | { kind: 'bgm_upload' }
-  | { kind: 'mixed_upload' }
-  | { kind: 'tts'; voice?: string };
-
-/** A frame-pinned image within a shot (identity injection / reveal / first+last frame). */
-export interface LtxKeyframe {
-  /** Bare (or data-URI) base64 of the pinned image. */
-  image_b64: string;
-  /** Time within the shot (seconds) where it's pinned; koblem maps to a frame index. */
-  seconds: number;
-}
-
-/**
- * How the engine sizes a TASS reference image before encoding it.
- *  - `native_resolution` (default) — encode the sheet at its OWN resolution. Correct for a
- *    character sheet: the reference rides on the token axis, so it can carry its own spatial grid,
- *    and a native 1536×1024 sheet keeps the per-panel face detail the checkpoint relies on.
- *  - `match_target` — resize to the render's resolution. Squashes a sheet into the video bucket.
- */
-export type LtxRefResizeMode = 'native_resolution' | 'match_target';
-
-/**
- * One character-sheet identity reference attached to a shot (TASS overlap conditioning).
- *
- * A sheet is a single 1536×1024 image with four panels of ONE character — face close-up, then full
- * body front / side / back. Attaching it holds that character's identity in pure **t2v**: no i2v
- * opener, no continuation needed, and the shot is NOT made fresh by attaching one.
- *
- * `source_id` is the identity TAG the model keys off, not an array index. It must be the same
- * number for the same character in every shot of a scene, or identity changes shot to shot and the
- * mechanism is broken — so the Director allocates it once per character at PROJECT level
- * (`DirectorCharacter.source_id`) and never renumbers.
- *
- * Multi-character is architecturally supported (the tag generalises to 2, 3, 4…) but was NOT
- * trained: upstream training was single-subject and a 4-panel sheet depicts one person.
- */
-export interface LtxCharacterRef {
-  /** Bare (or data-URI) base64 of the sheet — an `asset:<hash>` ref inside a saved document. */
-  image_b64: string;
-  /** The TASS source-phase tag (>= 2). Absent → the engine assigns 2, 3, 4… in array order. */
-  source_id?: number;
-  /**
-   * Absent → the backend fills it from the render's identity regime: `native_resolution` for a
-   * 1536×1024 character sheet (the `faceid-sheet-rt` adapter), `match_target` for an Echo or MSR
-   * memory slot (which encode their slots at render size). Set it only to override that.
-   */
-  resize_mode?: LtxRefResizeMode;
-  /** Character name. Editor/log only — the backend never forwards it to the engine. */
-  name?: string;
-  /**
-   * Identity attributes (skin tone, hair, eyes, facial hair, glasses, face shape). The backend
-   * folds this into the rendered prompt after the `ref_t2v: ` prefix — the model card is explicit
-   * that identity is strongly prompt-driven and that a bare prompt gives weak identity.
-   */
-  identity?: string;
-}
-
-/**
- * Per-shot generation mode. Absent → inferred from `image`/`keyframes` (legacy t2v/i2v). A
- * `v2v_*` mode renders the shot from `v2v_source` (video-to-video):
- *  - `v2v_restyle` — SDEdit restyle (engine v2v_mode=1): re-render under a new prompt; strength
- *    1 = ignore source, lower = keep more of it. A restyle, not structure-preserving.
- *  - `v2v_edit` — guide-edit (engine v2v_mode=2): hold the source scene as a partial-strength
- *    guide and add the prompt's change ("keep the scene, add an explosion"). strength 1 = hold
- *    the scene hard (subtle edit), ~0.5 = bigger edit. The Director-2 "edit a video" mechanism.
- */
-export type LtxSegmentMode = 'auto' | 't2v' | 'i2v' | 'v2v_restyle' | 'v2v_edit';
-
-/** Where a v2v shot's source clip comes from. */
-export type LtxV2vSource =
-  /** Foreign/uploaded clip — bytes ride as multipart `seg_v2v_<i>` or inline `assets.seg_v2v_b64`. */
-  | { kind: 'upload' }
-  /** A clip WE rendered: a prior koblem LTX job + its FILTERED (rendered) segment index. */
-  | { kind: 'prior_render'; job_id: string; segment: number };
-
-export interface LtxSegment {
-  prompt: string;
-  /**
-   * Base DiT variant for THIS shot. Absent inherits the request's top-level `model`.
-   *
-   * The engine leases variants at segment boundaries, so a chain can mix them. As of 2026-07-30
-   * this is an AUTHOR'S PIN only: the automatic prop routing sets `loras` instead, because the
-   * `msr-v2` checkpoint it used to switch to is deleted and MSR is a runtime adapter now. See
-   * `resolveClipVariants`.
-   *
-   * Not free: each CHANGE of variant down the shot order is a DiT swap on the worker, so grouping
-   * the shots that need one is worth doing. Unchanged neighbours cost nothing.
-   */
-  model?: string;
-  /**
-   * Runtime LoRAs for THIS shot only. Empty/absent inherits the request's top-level `loras`;
-   * a non-empty list REPLACES them for this shot (so a shot can also drop an inherited one).
-   * Switched at the same segment boundary as a per-shot `model`, but much cheaper — re-applying
-   * adapters is ~1s vs a whole DiT swap. Needs an engine that parses a per-segment `lora` key;
-   * older engines ignore it silently and use the top-level set for every shot.
-   */
-  loras?: LtxRuntimeLora[];
-  seconds?: number;
-  /**
-   * Frame-pinned images within this shot. A shot with keyframes renders fresh (i2v keyframe
-   * path); frame 0 = first, shot-length = last, a middle time = a reveal. Wins over `image`.
-   */
-  keyframes?: LtxKeyframe[];
-  /**
-   * Optional per-shot scene image (i2v). When set, this shot starts a NEW scene from the
-   * image instead of continuing the previous shot; audio stays continuous across the cut.
-   * Shot 0's image is the opener (overrides top-level `image_source`); later shots = a
-   * mid-chain scene change. For an uploaded file the bytes ride as multipart `seg_image_<i>`
-   * and this is `{ kind: "upload" }`.
-   */
-  image?: LtxImageSource;
-  /** Generation mode. Absent → inferred t2v/i2v. A `v2v_*` mode renders from `v2v_source`. */
-  mode?: LtxSegmentMode;
-  /** Per-segment v2v guide/edit strength (0..1). See `LtxSegmentMode`. */
-  v2v_strength?: number;
-  /** Source clip for a `v2v_*` shot. Ignored for non-v2v shots. */
-  v2v_source?: LtxV2vSource;
-  /**
-   * Force a FRESH scene from this shot's prompt alone — a hard cut with no init image and no
-   * continuation from the prior shot. Absent/false = ordinary continuation. Only meaningful for
-   * shot index >= 1 (shot 0 is always fresh); redundant when the shot has an `image` or
-   * `keyframes`, whose frame-0 guide clears the continuation inside the engine anyway.
-   *
-   * 🔴 **NOT redundant on a `v2v_source` shot — REQUIRED.** A v2v source is not a guide: it is
-   * VAE-encoded over the init latent, which is the very thing a continuation carry writes into. The
-   * engine refuses the pair outright rather than obliterating one of them (the retired C++ engine
-   * obliterated the carry), so an unmarked v2v shot past index 0 is a 400. `compileSegment` emits
-   * this for every sourced v2v shot at index >= 1.
-   */
-  scene_cut?: boolean;
-  /**
-   * Per-shot image-pin hold strength (this shot's keyframes / scene image), 0..1. 1 = the pinned
-   * image is held exactly at its frame (crispest); lower blends it into the generated motion.
-   * Absent → the request's top-level `pin_strength`, else the backend default. The backend folds
-   * the first shot that sets it into the chain-global pin `strength`.
-   */
-  pin_strength?: number;
-  /** What this shot's own audio clip is for. Absent → `voice`. Only read alongside `audio_b64`. */
-  audio_kind?: LtxShotAudioKind;
-  /**
-   * This shot's own audio, base64 (or data-URI). Starts at THIS shot and is cut at the shot
-   * boundary, so it can never bleed into the next; shorter than the shot, it's padded with
-   * silence. Composited OVER the chain-level `audio_source` track, which therefore still works as
-   * a bed each shot replaces its own span of (music bed + per-shot VO).
-   */
-  audio_b64?: string;
-  /**
-   * Prompt Relay beats for this shot, in VISIBLE clip seconds. Absent/empty → one prompt for the
-   * whole shot (byte-identical to before). The backend shifts each beat onto the render timeline
-   * by this shot's seam drop, so `seconds: 0` is the first frame the viewer sees.
-   */
-  beats?: LtxBeat[];
-  /** Per-shot seed. Absent → the chain seed offset by shot index. */
-  seed?: number;
-  /** Per-shot base step count. Absent → the render's steps. */
-  steps?: number;
-  /** Per-shot text CFG. Absent → the render's cfg. */
-  cfg?: number;
-  /** Per-shot negative prompt. Absent/empty → the render's negative prompt. */
-  negative_prompt?: string;
-  /**
-   * Character sheets conditioning this shot's identity. Absent/empty → today's behaviour exactly
-   * (the engine keeps its untagged path). The backend prefixes this shot's rendered prompt with
-   * `ref_t2v: ` whenever it's non-empty — do NOT type the prefix by hand as well.
-   */
-  character_refs?: LtxCharacterRef[];
-  /**
-   * Drop the reference-contaminated leading frame(s) of THIS shot. Absent inherits the request's
-   * top-level `frame_drop`; a value here is authoritative for this shot, `"off"` included — which
-   * is the only way to switch the trim off for one shot of a project that has it on.
-   */
-  frame_drop?: LtxFrameDrop;
-}
-
-/**
- * Drop the leading frame(s) a character reference contaminates on a bare t2v shot.
- *
- * A reference sits at the target's first-frame rotary address, and on some checkpoints the decoder
- * hands that address straight back: pixel frame 0 renders the reference verbatim. With a location
- * plate in the set, frame 0 is the empty plate (which reads as "the subject never appears"); with
- * only a character sheet, it is that sheet's own source photo, background and all.
- *
- * | value | meaning |
- * |---|---|
- * | `"auto"` | let the engine decide how many frames to drop (the default) |
- * | `"off"`  | never trim |
- * | a number | drop exactly that many frames — an escape hatch, effectively never needed |
- *
- * Whether it happens is a property of the CHECKPOINT: `echo-e50` leaks, `echo-full` and `base` do
- * not, and no adapter changes it either way. `"auto"` is safe as a project-wide default, because the
- * engine self-gates the
- * trim to a no-op on any shot that already pins frame 0 (i2v scene image, keyframe at 0, or a
- * continuation shot) and on any shot with no references. The shot comes back one frame SHORTER
- * rather than being re-rendered — LTX frame counts are `8k+1`, so the smallest legal re-render
- * would cost eight.
- */
-export type LtxFrameDrop = 'auto' | 'off' | number;
-
-/** One Prompt Relay beat: a timed sub-prompt inside a shot. See `DirectorBeat`. */
-export interface LtxBeat {
-  /** Seconds on the shot's VISIBLE clip timeline. */
-  seconds: number;
-  /** The beat clause — one action, short. */
-  text: string;
-  /** Penalty multiplier. Absent → 1.0. */
-  strength?: number;
-  /** Flat-top half-width in seconds. Absent → the paper default (~0.67s crossfade at 24fps). */
-  window?: number;
-}
-
-/** What a per-shot audio clip is for: drives lip-sync + delivered, or delivered only. */
-export type LtxShotAudioKind = 'voice' | 'bgm';
-
-/** Spatial upscaler ratio for the LTX hires pass. */
-export type LtxUpscalerRatio = 'none' | 'x1.5' | 'x2';
-
-/** Named LTX quality profile. `standard` (default) is byte-identical to the historical
- * single-hires ver3 request; `high`/`upscale_4x` bake the multi-stage upscale recipe;
- * `custom` exposes every field. */
-export type LtxQualityProfile = 'standard' | 'high' | 'upscale_4x' | 'custom';
-
-/** One upsample + SDEdit-refine stage in a Custom-profile `hires_chain`. Any field left
- * undefined falls to koblem's contract default (×2 upscaler, `euler_cfg_pp`, cfg 1.0,
- * 3 steps, sigmas [0.85, 0.725, 0.421875, 0.0]). */
-export interface LtxHiresStage {
-  /** Full spatial ×2 upscaler name (e.g. "ltx-2.3-spatial-upscaler-x2-1.1"). */
-  upscaler?: string;
-  custom_sigmas?: number[];
-  sample_method?: string;
-  cfg?: number;
-  steps?: number;
-}
-
-export interface LtxVideoGenerateRequest {
-  segments: LtxSegment[];
-  /** Base DiT variant name (server-registered, e.g. "base", "audioreactive"). Absent → "base". */
-  model?: string;
-  /**
-   * Runtime LoRAs applied on top of `model`, each at its own strength. Absent/empty → none.
-   * Orthogonal to `model`: a folded variant already contains its LoRA, so don't send the same
-   * one again here. Each adapter costs VRAM and sampling time.
-   */
-  loras?: LtxRuntimeLora[];
-  image_source?: LtxImageSource;
-  audio_source?: LtxAudioSource;
-  negative_prompt?: string;
-  width?: number;
-  height?: number;
-  fps?: number;
-  segment_frames?: number;
-  cont_latent_frames?: number;
-  steps?: number;
-  cfg_scale?: number;
-  /** How hard image pins (keyframes/scene images/opener) hold: 1.0 = exact, lower = softer blend. */
-  pin_strength?: number;
-  /**
-   * Prompt Relay tail floor, chain-global. Absent → engine default 0.01. Lower = harder
-   * separation between beats. Only meaningful when some shot carries `beats`.
-   *
-   * ⚠️ NOT portable. It feeds `sigma = (L - w) / sqrt(2 ln(1/eps))`, whose width scales with the
-   * beat's own cell `L`; the published ComfyUI relay packs use `sigma = 1/log(1/eps)`, which does
-   * not. A value copied from one of those means something else here.
-   */
-  relay_eps?: number;
-  /**
-   * Fraction of the base schedule that carries the relay mask, chain-global. Absent → 1.0.
-   *
-   * 🔴 **Accepted and NOT honoured on LTX-2.5**, where the relay is a block-level attention patch:
-   * retiring the mask partway needs a per-step hook such a patch does not receive, so the mask
-   * stays on for the whole sample whatever this says. The consequence is behavioural rather than
-   * cosmetic — beats read HARDER there than they did on the C++ engine, which did retire it.
-   */
-  relay_steps_frac?: number;
-  sampling_method?: string;
-  scheduler?: string;
-  seed?: number;
-  /** Legacy ×2 toggle; prefer `upscaler_ratio`. `true` ≡ `upscaler_ratio: "x2"`. */
-  upscale?: boolean;
-  /** Spatial upscaler ratio. Absent → falls back to `upscale` (true → x2, false → none). */
-  upscaler_ratio?: LtxUpscalerRatio;
-  /** Refine (hires) pass sampler. Absent → backend ver3 default ("euler"). */
-  refine_sampler?: string;
-  /** Refine (hires) pass step count. Absent → backend ver3 default (2). */
-  refine_steps?: number;
-  /** Explicit base-pass sigma schedule. Absent → backend ver3 default array. */
-  base_custom_sigmas?: number[];
-  /** Explicit refine-pass sigma schedule. Absent → backend ver3 default array. */
-  refine_custom_sigmas?: number[];
-  /** Named quality profile. Absent → "standard" (byte-identical to the ver3 request). */
-  profile?: LtxQualityProfile;
-  /** Custom-profile multi-stage upscale+refine chain. Consulted only when `profile === "custom"`;
-   * empty/absent → no upscale chain. High/4x build their own and ignore this. */
-  hires_chain?: LtxHiresStage[];
-  /** "Detail / upscale strength" for the FINAL refine stage of the baked High/4× recipes — the
-   * renoise sigma0 (default ~0.85). Higher (→1) = sharper, more new detail (can drift); lower
-   * (→0.5) = truer to the base. Absent → the exact baked schedule (byte-identical). Ignored by
-   * Standard/Custom. */
-  upscale_detail_strength?: number;
-  /** Interpret `width`/`height` as the desired OUTPUT resolution rather than the engine base pass.
-   * When true, the quality profile sizes its base DOWN by the total upscale factor so every profile
-   * lands on the same output (a 4×-upscale render starts from a quarter-size base). Absent/false =
-   * legacy: the dims ARE the base pass. The Director sets this true; other panels leave it unset. */
-  dims_are_target?: boolean;
-  /**
-   * TASS source-phase scale, chain-global. Only sent when some shot carries `character_refs`.
-   *
-   * Absent → the backend supplies the resolved REGIME's default: nothing in the `sheet` regime
-   * (leaving the engine on 1.0, which the sheet adapter's own metadata declares), and an explicit
-   * **0** in `memory` — Echo and MSR are UNTAGGED, and 0 is not the same as omitting the field.
-   * Setting it by hand is an experiment, not a setting.
-   */
-  tass_phase_scale?: number;
-  save_clip?: boolean;
-  /** Resume a failed/cancelled render from its banked segments (the server job id). */
-  resume_job_id?: string;
-  /**
-   * Project-level default for `LtxSegment.frame_drop`. Absent = `"auto"`, which is safe as a
-   * default because the engine self-gates the trim off every shot that already pins frame 0.
-   */
-  frame_drop?: LtxFrameDrop;
-}
-
-export interface LtxVideoClip {
-  filename: string;
-  url: string;
-  content_type: string;
-  bytes: number;
-  duration_ms?: number;
-}
-
-export interface LtxVideoGenerateResponse {
-  clip: LtxVideoClip;
-  segments_rendered: number;
-  render_ms: number;
-  gate_wait_ms: number;
-  scripts_used?: string[];
-  gpu_log_id?: number;
-}
-
-export interface LtxVideoProps {
-  healthy: boolean;
-  default_segment_frames: number;
-  default_cont_latent_frames: number;
-  default_steps: number;
-  default_fps: number;
-  default_resolution: string;
-  last_render_sec?: number;
-  /** Server-registered base DiT variant names for the model selector (e.g. ["base", ...]). */
-  variants?: string[];
-  /**
-   * Runtime LoRAs the engine offers. Each can be applied per render (and per shot) at its own
-   * strength — the tunable counterpart to a folded variant, which bakes its LoRA in at a fixed
-   * strength but costs nothing extra at render time.
-   *
-   * 🔴 [2026-07-30] WAS `string[]` of bare file names, and the picker guessed everything else.
-   * The entries are annotated now, sourced from `loras.json` in the engine's own LoRA directory
-   * (falling back to koblibs' compiled-in catalogue): see {@link LtxLoraInfo}.
-   */
-  loras?: LtxLoraInfo[];
-  /**
-   * Whether THIS engine build can resume a render and retake a single shot right now, read live
-   * from its own capabilities (`bank.enabled` AND `resume.supported` AND `retake.supported`).
-   *
-   * 🔴 A DEPLOYMENT FACT, not a feature flag — which is why it overrides the compiled-in
-   * capability rather than restating it. LTX-2.5 is fully capable of both and answers 501 to each
-   * when its bank directory is unconfigured, so drawing the controls off the engine's NAME offers a
-   * button that fails at submit.
-   *
-   * ⚠️ Absent means "no live fact", and what that costs depends on the engine — so read it through
-   * `resumeAvailable` in `lib/director/engine.ts` rather than here. koblem asks only an engine that
-   * could plausibly answer, so absence is a NO on LTX-2.5 (unreachable, and there is nothing to
-   * resume from) and carries nothing at all for the C++ ltx-video build, whose bank is part of the
-   * build and which is never asked.
-   */
-  bank_enabled?: boolean;
-  /**
-   * Is the Prompt Relay custom node mounted — i.e. will a shot carrying `beats` render?
-   *
-   * 🔴 The same shape as `bank_enabled`, and the same reason for existing. LTX-2.5 implements
-   * Prompt Relay, but it is served by `custom_nodes/ltx25_prompt_relay`, which ComfyUI lists in
-   * `/object_info` only after the **comfyui** container restarts — separately from the comfy-api
-   * container that answers this endpoint. Until then `beats` is refused at graph build with a 501,
-   * after the GPU-gate wait. `undefined` = the engine did not answer, or is old enough not to
-   * publish it; `beatsAvailable()` in `#lib/director/engine` is what a control reads.
-   */
-  beats_enabled?: boolean;
-}
-
-/**
- * One adapter the engine offers, plus what is known about how to USE it.
- *
- * The three annotated fields are things a file name cannot carry and the UI was previously
- * guessing at 1.0 / no-trigger / raw-filename:
- *
- * - `default_multiplier` — the strength this adapter should be ADDED at. Not always 1.0. None of
- *   these files ship `.alpha` tensors, so the engine applies the multiplier raw, and an adapter
- *   trained at alpha/r = 2 rendered at 1.0 is simply half an adapter with nothing on screen or on
- *   the wire saying so.
- * - `trigger` — a phrase the prompt must contain before the adapter does anything. The BACKEND
- *   appends it (per shot, against that shot's effective set); this field is here so the UI can say
- *   that is happening rather than leaving it to look like magic.
- * - `label` / `blurb` — display only. The real file name is always shown alongside, because that
- *   is the string an operator needs when the engine 400s on it.
- *
- * `path` is the only field that goes back on the wire.
- */
-export interface LtxLoraInfo {
-  /** File name under the engine's LoRA directory, **including the extension**. The wire value. */
-  path: string;
-  /** Display name. The file name itself when the adapter is undescribed. */
-  label: string;
-  /** One-line description; absent/empty when undescribed. */
-  blurb?: string;
-  /** Strength to add this adapter at. */
-  default_multiplier: number;
-  /** Phrase auto-appended to the prompts of shots this adapter is on, if any. */
-  trigger?: string;
-  /** True when the adapter does nothing at all without its trigger. */
-  trigger_required?: boolean;
-  /**
-   * Whether the engine that listed this adapter can actually use it. Absent ⇒ yes.
-   *
-   * 🔴 Informational only HERE — the backend already filters these out of `props.loras`, so a UI
-   * that ignores this field still cannot offer one. Present because the answer is not derivable
-   * from the file name and a picker that ever shows the unfiltered listing must not treat every
-   * entry as usable: `h3` and `ltx25` are two plugins on ONE ComfyUI sharing one `models/loras`,
-   * and an H3 adapter attached to the LTX DiT matches zero keys and renders the unmodified model.
-   */
-  for_this_model?: boolean;
-}
-
-/** One runtime LoRA applied to a render, with its strength. 1.0 = the LoRA's native scale. */
-export interface LtxRuntimeLora {
-  /** File name under the engine's LoRA directory, **including the extension**. */
-  path: string;
-  multiplier: number;
-}
-
 /**
  * One `[Shot N]` body as the H3 prompt writer returns it.
  *
@@ -2464,23 +2015,6 @@ export interface H3PromptDraft {
   non_diegetic_music?: string;
 }
 
-export interface LtxScriptFromLlmResponse {
-  /**
-   * @deprecated The prose carrier. Kept so a koblem that predates the typed field still works, and
-   * marked for deletion — on H3 it carries the draft as JSON text and `h3_generations` carries it
-   * properly.
-   */
-  segments: string[];
-  /**
-   * The H3 drafts, one per GENERATION, in order.
-   *
-   * 🔴 Per generation, not per shot. The six sections are properties of a render unit, and a
-   * generation holds 1–N shots whose bodies come back in `shots[]` — so this array is NOT aligned
-   * to `segments`, and zipping the two is the mistake to avoid.
-   */
-  h3_generations?: H3PromptDraft[];
-}
-
 /** An image handed to the per-shot prompt writer, tagged with role + position. */
 export interface LtxPromptImage {
   image_b64: string;
@@ -2514,22 +2048,11 @@ export interface LtxPromptFromLlmRequest {
   /** "t2v" | "i2v" | "v2v_edit" | "v2v_restyle"; omit to infer from images. */
   mode?: string;
   seconds?: number;
-  fps?: number;
-  audio_supplied?: boolean;
   /** Whether anyone audibly speaks or sings DURING this shot, read off the transcript's word
    * onsets. false = the shot falls in a gap between lines or over instrumental/ambient audio, so
    * the prompt must not put a moving mouth on anyone. Omit when there is no transcript to judge
    * from — the writer is then told nothing rather than guessing. */
   speech_in_shot?: boolean;
-  /** Whether THIS shot renders from the previous shot's final frame (a plain continuation): true =
-   * treat as image-to-video even with no attached image — the prior frame is the opening frame, so
-   * describe only what changes. Omit for shot 0, hard cuts, and i2v/v2v shots with their own source. */
-  continuation?: boolean;
-  /** Whether this shot explicitly CLOSES its scene at the end — true = nothing continues out of it
-   * (next is a hard cut, or it's a deliberate final beat), so it may close on any framing; false =
-   * the next shot continues from its final frame (or none exists yet while building), so it must end
-   * on one that still shows the whole scene. Omit when unknown (no end-framing guidance either way). */
-  closes_scene?: boolean;
   images?: LtxPromptImage[];
   /** Visual references to match (framing/composition/mood) — NOT frames of this shot. */
   references?: LtxPromptImage[];
@@ -2542,20 +2065,6 @@ export interface LtxPromptFromLlmRequest {
   rewrite?: string;
   /** Rework: a directed change to apply to the shot ("make her angry", a continuity note). */
   instruction?: string;
-  /**
-   * This shot's Prompt Relay beats — the timed moments conditioned SEPARATELY, which the prompt
-   * being written must therefore leave out. Sent so the writer holds the shot's SETTING instead of
-   * narrating the beats back into the anchor that conditions every frame.
-   */
-  beats?: LtxBeat[];
-  /**
-   * Which engine's PROMPT CONVENTIONS to write in — `'ltx'` (default) or `'h3'`. They are not
-   * variations on each other: an H3 prompt is block-structured, carries its negatives inline (there
-   * is no negative-prompt field), directs its own soundtrack (H3 generates one), and addresses
-   * references by ordinal. See `api/src/routes/h3_prompting.rs`, which is the single place those
-   * conventions live.
-   */
-  engine?: DirectorEngine;
   /**
    * H3 only: the references IN SCOPE FOR THIS SHOT, in project order.
    *
@@ -2614,10 +2123,6 @@ export interface LtxPromptFromLlmRequest {
   project_brief?: string;
   /** Also return a one-sentence plain-language `gist` of the shot alongside the prompt. */
   want_gist?: boolean;
-  /** Let the writer PROPOSE Prompt Relay beats when the idea holds a moment rather than one
-   * continuous action. Ignored server-side unless `beats` is empty, so a redraft never overwrites
-   * timing placed by hand. */
-  want_beats?: boolean;
   /** Produce ONLY the gist for the supplied prompt (`rewrite`/`idea`); don't (re)write the prompt. */
   gist_only?: boolean;
   /** Project canon so a lone draft describes the established subject instead of inventing it. */
@@ -2641,9 +2146,6 @@ export interface LtxPromptFromLlmResponse {
   prompt: string;
   /** One-sentence plain-language scene summary (no camera jargon). Present when requested. */
   gist?: string;
-  /** Beats the writer proposed, in shot-relative seconds. Only populated when `want_beats` was set
-   * AND the shot had none — treat them as suggestions to keep or delete, not as authoritative. */
-  beats?: LtxBeat[];
   /**
    * H3 only: the structured draft for the GENERATION this shot belongs to.
    *
@@ -2654,7 +2156,7 @@ export interface LtxPromptFromLlmResponse {
   h3_draft?: H3PromptDraft;
 }
 
-/// Draft ONE detailed LTX shot prompt for a single prompt field. Image- and mode-aware — attach the
+/// Draft ONE detailed shot prompt for a single prompt field. Image- and mode-aware — attach the
 /// shot's scene image / keyframes (with roles + seconds) so the model writes the transition, and set
 /// `mode` so i2v describes only "what happens next" while t2v defines the scene from scratch.
 export function ltxPromptFromLlm(body: LtxPromptFromLlmRequest): Promise<LtxPromptFromLlmResponse> {
@@ -2666,7 +2168,7 @@ export function ltxPromptFromLlm(body: LtxPromptFromLlmRequest): Promise<LtxProm
 
 export type LtxJobState = 'queued' | 'rendering' | 'completed' | 'failed' | 'cancelled';
 
-/** Status of an async LTX render (poll `…/jobs/{id}`). */
+/** Status of an async H3 render (poll `…/jobs/{id}`). */
 export interface LtxJobStatus {
   job_id: string;
   status: LtxJobState;
@@ -2675,9 +2177,8 @@ export interface LtxJobStatus {
    * elapsed from. Absent from a koblem predating the field.
    */
   created_at?: string | null;
-  /** The ltx-video-server's own job id; pass as `resume_job_id` to continue a failed render. */
+  /** The engine's own job id. */
   server_job_id?: string | null;
-  resume_job_id?: string | null;
   resumable: boolean;
   segments: number;
   scripts: string[];
@@ -2698,8 +2199,7 @@ export interface LtxJobStatus {
    * Two unrelated situations set it, and the reader's action is the same for both — never adopt
    * these bytes as the project's stitched cut:
    *
-   *  - a resume or a retake: the media is the rendered WINDOW. Predictable at dispatch from
-   *    `retakeSplicesTail`, a poll before any job body exists.
+   *  - a resume or a retake: the media is the rendered WINDOW. Predictable at dispatch.
    *  - a full render whose concatenation FAILED: the media is segment 0 alone. A runtime failure,
    *    so no capability predicts it — this flag is the only structured warning a client gets, and
    *    the prose account of it rides `last_render_warnings`.
@@ -2710,15 +2210,9 @@ export interface LtxJobStatus {
 
   // ── MiniMax-H3 render telemetry ────────────────────────────────────────────
   //
-  // 🔴 **Every field here is optional and absence means UNKNOWN, never zero.** The LTX stack has no
-  // numeric progress at all — state transitions plus `created_at` are its whole progress signal —
-  // so on an LTX job these keys are simply not on the wire, and they never will be. A reader that
-  // defaults them to 0 draws "step 0 of 0", which a progress bar renders as FINISHED, on the one
-  // engine whose renders take ~830 s per generation.
-  //
-  // They ride the shared LTX job route on purpose: the Director polls ONE endpoint for both
-  // engines (`routes/minimax_h3.rs` — H3 jobs live in the LTX job store), so a second store would
-  // mean a second poll, a second TTL sweep and a second restart-reattach path.
+  // 🔴 **Every field here is optional and absence means UNKNOWN, never zero.** A reader that
+  // defaults them to 0 draws "step 0 of 0", which a progress bar renders as FINISHED, on an engine
+  // whose renders take ~830 s per generation.
   /**
    * The engine's own ETA for the WHOLE job, taken at submit time and INCLUDING any checkpoint
    * reload a mixed `fl2va`/`ref2va` chain forces. The one number worth showing before an hour-long
@@ -2752,7 +2246,7 @@ export interface LtxJobStatus {
 }
 
 /**
- * What the engine is doing right now. Absent on LTX, and possibly a value this build has never
+ * What the engine is doing right now. Possibly a value this build has never
  * heard of — the shim owns the vocabulary, so consumers must treat an unknown string as "busy"
  * rather than as an error.
  */
@@ -2782,246 +2276,12 @@ export async function fetchH3Preview(jobId: string): Promise<string | null> {
   }
 }
 
-/**
- * UI bootstrap for an LTX engine: health, defaults and the LoRA picker's contents.
- *
- * `engine` selects which service answers. It is sent whenever it is given; koblem's own default for
- * an absent one is LTX-2.5, the only LTX that still exists.
- */
-export function getLtxVideoProps(engine?: DirectorEngine): Promise<LtxVideoProps> {
-  const q = engine ? `?engine=${encodeURIComponent(engine)}` : '';
-  return request(`/api/v1/ltx-video/props${q}`);
-}
-
-/** One banked segment: what it holds, what it cost, and enough provenance to recognise it. */
-export interface LtxBankEntry {
-  /** `"<engine job id>:<segment index>"`. What a resume or a retake reaches through its job half. */
-  key: string;
-  width: number;
-  height: number;
-  frames: number;
-  latent_t: number;
-  tail_frames: number;
-  /** Always false on LTX: its chain has no fixed frame-0 restoring force to propagate. */
-  has_anchor: boolean;
-  size_bytes: number;
-  created: number;
-  /** Whatever else the plugin chose to publish — `job`, `segment`, `template`, `seed`, `fps`, … */
-  [extra: string]: unknown;
-}
-
-export interface LtxBankListing {
-  model: string;
-  enabled: boolean;
-  dir: string | null;
-  count: number;
-  bytes: number;
-  cap_bytes: number;
-  tail_frames_written?: number | null;
-  /** Newest first. */
-  entries: LtxBankEntry[];
-}
-
-/**
- * The engine's latent bank — which segments are still continuable, and what the store costs.
- *
- * 🔴 A live question about the engine's disk, not a projection of what was rendered. An entry is
- * written when a segment COMPLETES and dropped by a byte-bounded newest-first-keep sweep, so a
- * render old enough to have been swept can no longer be resumed however recently it was watched.
- * 404 on the C++ ltx-video engine, which keeps its latents in a job dir rather than a swept store.
- */
-export function getLtxBank(engine?: DirectorEngine): Promise<LtxBankListing> {
-  const q = engine ? `?engine=${encodeURIComponent(engine)}` : '';
-  return request(`/api/v1/ltx-video/bank${q}`);
-}
-
-/// Submit a chain render. Returns immediately (HTTP 202) with a koblem `job_id`; the render
-/// runs in a background task that owns the GPU guard, so a disconnect/navigation can't drop
-/// it. Poll `getLtxJob(job_id)` for status and fetch the clip from `result_url` when done.
-/// Multipart with optional `image` (seg-0 i2v), `audio` (voice/mixed), `bgm`, and per-shot
-/// scene images `seg_image_<i>` (raw segment index) for mid-chain scene changes.
-/**
- * Optional Director-persistence routing for a render: tag the job so its output is harvested into
- * `projectId`'s owned store on completion. `tier` picks the stream ('proxy'|'final'); `wipe`
- * replaces that tier's prior set (a full run) vs updating in place (a through-K / retake render).
- * Carried as query params so the shared render body is untouched.
- */
-export interface LtxDirectorTag {
-  projectId: string;
-  tier: 'proxy' | 'final';
-  wipe?: boolean;
-  /**
-   * Run the vision critic once this render finishes, honouring the project's
-   * `timeline.critique` settings. Set ONLY on a full run: it is an explicit flag rather than
-   * something the server infers, so a retake — including one the critic itself dispatched — can
-   * never chain back into another review.
-   */
-  critique?: boolean;
-}
-
-function ltxGenerateUrl(director?: LtxDirectorTag | null, engine?: DirectorEngine): string {
-  const base = '/api/v1/ltx-video/generate';
-  const q = new URLSearchParams();
-  if (director) {
-    q.set('director_project_id', director.projectId);
-    q.set('director_tier', director.tier);
-    q.set('director_wipe', String(!!director.wipe));
-    if (director.critique) q.set('director_critique', 'true');
-  }
-  // 🔴 The engine rides in the QUERY, not the body: the render body is the koblibs
-  // `LtxVideoGenerateRequest` and koblem parses it strictly (an unknown key is a 400), so which
-  // service serves the request — koblem's own routing concern — is carried the same way the
-  // Director tag is.
-  if (engine) q.set('engine', engine);
-  const query = q.toString();
-  return query ? `${base}?${query}` : base;
-}
-
-/**
- * Submit a compiled Director render.
- *
- * Both engines ride this one transport — koblem routes on the project's engine, not on the URL —
- * which is why the body is the {@link DirectorRequest} union rather than the LTX shape. The two
- * BODIES are not variants of each other and the union keeps that visible; only the multipart
- * sidecars below are LTX-only (H3 carries its openers inline, has no v2v path and takes no audio).
- */
-export async function submitLtxVideo(
-  req: DirectorRequest,
-  image?: File | null,
-  audio?: File | null,
-  bgm?: File | null,
-  segImages?: (File | null | undefined)[],
-  segV2v?: (File | null | undefined)[],
-  director?: LtxDirectorTag | null,
-  /**
-   * Which LTX service renders this. Absent (and `'ltx'`) is the C++ ltx-video engine — what every
-   * caller sent before LTX-2.5 existed. `'h3'` never reaches here: an H3 project dispatches from
-   * its saved document through `/run`.
-   */
-  engine?: DirectorEngine,
-  queue?: QueueSubmitOptions
-): Promise<{ job_id: string; status: LtxJobState }> {
-  const url = ltxGenerateUrl(director, engine);
-  const hasSegImages = !!segImages?.some((f) => !!f);
-  const hasSegV2v = !!segV2v?.some((f) => !!f);
-  if (!image && !audio && !bgm && !hasSegImages && !hasSegV2v) {
-    return request(url, {
-      method: 'POST',
-      headers: queueHeaders(queue),
-      body: JSON.stringify(req)
-    });
-  }
-  const form = new FormData();
-  form.append('request', JSON.stringify(req));
-  if (image) form.append('image', image);
-  if (audio) form.append('audio', audio);
-  if (bgm) form.append('bgm', bgm);
-  // Per-shot scene images, keyed by RAW segment index so the server matches them to shots.
-  segImages?.forEach((f, i) => {
-    if (f) form.append(`seg_image_${i}`, f);
-  });
-  // Per-shot foreign v2v source clips, keyed by RAW segment index.
-  segV2v?.forEach((f, i) => {
-    if (f) form.append(`seg_v2v_${i}`, f);
-  });
-  const response = await authedFetch(url, {
-    method: 'POST',
-    headers: queueHeaders(queue),
-    body: form
-  });
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`ltx-video submit failed: ${response.status} ${text}`);
-  }
-  return response.json();
-}
-
-/// Poll one LTX job's status.
+/// Poll one render job's status.
 export function getLtxJob(jobId: string): Promise<LtxJobStatus> {
   return request(`/api/v1/ltx-video/jobs/${encodeURIComponent(jobId)}`);
 }
 
-/// List in-flight + recently-finished LTX jobs, newest first — how a client finds the render
-/// another device started. Pass `standalone` to drop the Director renders that share this store;
-/// nothing else can tell them apart, and they belong to a project this caller has no part in.
-export function listLtxJobs(standalone = false): Promise<{ jobs: LtxJobStatus[] }> {
-  return request(`/api/v1/ltx-video/jobs${standalone ? '?standalone=true' : ''}`);
-}
-
-/**
- * `POST /api/v1/ltx-video/script-from-llm`.
- *
- * 🔴 **An OBJECT, because the positional signature could not reach half the endpoint.** This was
- * `(brief, nSegments, secondsPerSegment?, image?, audioSupplied?)` with a body literal of exactly
- * those five keys, so it was structurally incapable of sending `engine`, `h3_references` or `cast`
- * — and the server has read all three the whole time. koblem's handler wraps the shared request in
- * `H3Envelope` (`ltx_video.rs:997-1041`), and on `engine: "h3"` it swaps in
- * `h3_prompting::script_system_prompt` + `block_contract_many` and parses the `===GENERATION===`
- * batch reply into `h3_generations`. None of that had a caller: not one UI could set the flag that
- * selects it. Mirrors {@link ltxPromptFromLlm}, which has taken a body object all along.
- *
- * ⚠️ `brief` and `n_segments` are the only required fields; `image` is BARE base64 (no `data:`
- * prefix) and makes it image-to-video. `audio_supplied` true means the caller brings its own track,
- * so the prompts must not describe sound.
- */
-export interface LtxScriptFromLlmRequest {
-  brief: string;
-  /** How many units to write. Server clamps to 1..24. */
-  n_segments: number;
-  /**
-   * Target seconds per unit. On H3 it is re-snapped onto the 17n+5 grid server-side before the
-   * writer sees it — a writer given the authored number places cuts past the end of the generation.
-   */
-  seconds_per_segment?: number;
-  /** Bare base64 opening frame. Present ⇒ image-to-video. */
-  image?: string;
-  audio_supplied?: boolean;
-  /** Project canon, so a lone draft describes the established world instead of inventing one. */
-  story?: StoryContext;
-  /** The recurring cast whose appearance sentences must come back verbatim. */
-  cast?: LtxCastMember[];
-  /**
-   * `"ltx"` (default) or `"h3"`. Absent = LTX, which is what every existing caller sends.
-   *
-   * 🔴 This is the switch for the whole H3 batch path — the block contract, the per-generation
-   * schema and the structured `h3_generations` reply. Sending `"h3"` changes what comes back, not
-   * merely how it is worded.
-   */
-  engine?: DirectorEngine;
-  /**
-   * H3 only: the references in scope, in the order the runner will add them.
-   *
-   * ⚠️ ORDER IS THE REQUEST. Position assigns `<Picture i>` / `<Video k>` / `<Audio j>`, so a
-   * reordered list makes the writer address the wrong asset and still produce something plausible.
-   * Scope is the GENERATION — one call builds one reference presentation for all of its shots.
-   */
-  h3_references?: H3PromptReference[];
-  /** H3 only: the aspect as a phrase for the prompt's spec line ("16:9 landscape"). */
-  aspect?: string;
-  /**
-   * H3 only: where the song's voice falls, ONE LANE PER GENERATION in render order, each on that
-   * generation's own local clock.
-   *
-   * 🔴 This writer decides the standing `<Audio N>` sentence for every generation in one turn, and
-   * until 2026-08-14 it was the one writer never told whether anybody sings — `script_system_prompt`
-   * did not call the audio clause at all. A single boolean could never have served it; a lane per
-   * generation can.
-   */
-  h3_vocal_lanes?: H3VocalLane[];
-}
-
-/// Ask the main VL model to expand a brief into N per-unit director prompts. See the request type
-/// for why this takes an object and what the H3 arm unlocks.
-export function ltxVideoScriptFromLlm(
-  body: LtxScriptFromLlmRequest
-): Promise<LtxScriptFromLlmResponse> {
-  return request('/api/v1/ltx-video/script-from-llm', {
-    method: 'POST',
-    body: JSON.stringify(body)
-  });
-}
-
-/// Fetch a rendered clip as an object URL for `<video>` playback.
+/// Fetch a clip's bytes as an object URL.
 export async function fetchLtxClip(url: string): Promise<string> {
   const response = await authedFetch(url);
   if (!response.ok) {
@@ -3031,15 +2291,14 @@ export async function fetchLtxClip(url: string): Promise<string> {
   return URL.createObjectURL(blob);
 }
 
-/// Cancel the in-flight LTX render (SIGKILL the worker child via /v1/admin/unload).
+/// Cancel the in-flight H3 render.
 export function cancelLtxRender(): Promise<unknown> {
   return request('/api/v1/ltx-video/cancel', { method: 'POST' });
 }
 
 // ── Director 2 (timeline editor: saved, re-runnable multi-shot video projects) ─
-// The editor persists a timeline doc, then compiles it to an LtxVideoGenerateRequest
-// + inline base64 assets and runs it through the SAME chain render as ltx-video. A
-// director "run" creates a job in the shared ltx job store, so poll it with
+// The editor persists a timeline doc and the server renders from it. A director "run" creates a job
+// in the shared job store (`ltx_jobs` on the server, kept from the first engine), so poll it with
 // getLtxJob() and fetch the clip with fetchLtxClip() — no separate job API.
 
 /**
@@ -3047,10 +2306,7 @@ export function cancelLtxRender(): Promise<unknown> {
  * prompt (SDEdit); `v2v_edit` holds the source scene and adds the prompt's change (guide-edit).
  * (Legacy projects may carry the old `"v2v"` value — compile() maps it to `v2v_restyle`.)
  */
-export type DirectorClipMode = 't2v' | 'i2v' | 'v2v_restyle' | 'v2v_edit';
-
-/** Where a v2v clip's source comes from: an uploaded file, or a segment of a prior render. */
-export type DirectorV2vSourceKind = 'upload' | 'prior_render';
+export type DirectorClipMode = 't2v' | 'i2v';
 
 /** One frame-pinned image inside a clip (identity injection / reveal / first-last). */
 export interface DirectorPin {
@@ -3063,96 +2319,28 @@ export interface DirectorPin {
 }
 
 /**
- * One Prompt Relay beat inside a clip: a moment where something specific happens. The clip's
- * `prompt` stays the SETTING and conditions the whole shot; each beat is a short clause that gets
- * cross-attention priority around its own time. Zero beats renders exactly as before.
+ * One character in the cast of a project first made for LTX.
  *
- * Copy rule: never repeat the setting in a beat — the setting is what anchors every frame.
- */
-export interface DirectorBeat {
-  /** Time within the clip (seconds) — VISIBLE clip time, i.e. what the viewer sees. */
-  seconds: number;
-  /** The beat clause. One action, not a whole prompt. */
-  text: string;
-  /** Optional label (e.g. the lyric word it snapped to). Editor-only, never sent to the engine. */
-  label?: string;
-}
-
-/**
- * One character in the project's cast, and the identity tag it owns.
- *
- * This is the whole point of the character-sheet feature working across a scene rather than within
- * one shot. The model keys identity off `source_id`, so the SAME character must present the SAME
- * number in every shot; a per-shot "first ref is 2, second is 3" scheme silently swaps identities
- * the moment a shot's cast differs. So the tag is allocated ONCE here, at project level, ascending
- * from 2, and persisted with the project.
- *
- * `source_id` is never reassigned and never compacted: deleting the character holding 2 leaves the
- * next one at 3. A stale gap costs nothing; a reused tag re-labels a face.
+ * Nothing on MiniMax-H3 conditions on the picture; the name and appearance sentence still brief the
+ * prompt writer, and the rest is kept so a save loses nothing.
  */
 export interface DirectorCharacter {
   /** Stable client id (uuid). What a clip's `character_ids` reference. */
   id: string;
-  /** Display name — shown on the shot chips, logged with the render, never sent to the engine. */
   name: string;
-  /**
-   * The character's reference image, as an `asset:<hash>` ref (or legacy inline base64).
-   *
-   * WHAT it must be depends on the render's identity regime (see `ltxIdentityRegime`), and the two
-   * answers are not interchangeable:
-   *  - `sheet` (the `faceid-sheet-rt` adapter) — a single 1536×1024 image of ONE person, four
-   *    panels: face close-up, then full body front / side / back.
-   *  - `memory` (either Echo dose, or the MSR adapter) — one ordinary FULL FRAME of the character,
-   *    uncropped and framed like the shots it will condition.
-   *
-   * (Field name kept from when only sheets existed; every saved project stores it under this key.)
-   */
+  /** The character's reference image, as an `asset:<hash>` ref (or legacy inline base64). */
   sheet_b64?: string | null;
-  /**
-   * The TASS source-phase tag. Allocated once, ascending from 2, and never changed for the life of
-   * the project. See the type docs — this is the load-bearing field.
-   *
-   * Only carries meaning in the `sheet` regime; Echo and MSR run UNTAGGED (`tass_phase_scale: 0`).
-   * It is still allocated and still stable either way, so changing the model or swapping the
-   * identity adapter doesn't renumber the cast.
-   */
+  /** Allocated once, ascending from 2, and never reassigned or compacted. */
   source_id: number;
   /**
    * The character's APPEARANCE SENTENCE — skin tone, hair, eyes, facial hair, glasses, face shape,
-   * clothing. Stable looks only: never expression or mood.
-   *
-   * It is folded into every rendered prompt for a shot this character appears in, and the LLM
-   * drafting paths are told to reproduce it character-for-character. That is not cosmetic: in the
-   * Echo regime there is no per-character token at all, so this sentence is the ONLY thing that
-   * routes a shot to the right anchor, and a paraphrase reads as a different person.
+   * clothing. Stable looks only: never expression or mood. The LLM drafting paths are told to
+   * reproduce it character-for-character.
    */
   identity?: string;
-  /**
-   * The clip that INTRODUCED this character — the shot whose footage `sheet_b64` was promoted
-   * from. Set by "use this frame as the reference"; absent for an uploaded reference.
-   *
-   * Load-bearing, not just provenance: that shot is skipped when compiling references, because
-   * conditioning a shot on a still taken from its own render is circular.
-   */
+  /** The clip whose footage `sheet_b64` was taken from. Absent for an uploaded reference. */
   introduced_by?: string | null;
-  /**
-   * WHAT this reference is — a person, a place, or a thing.
-   *
-   * The engine cannot know: an image is just pixels. Only the editor can say, and it matters
-   * because the two memory-regime mechanisms differ on exactly one axis. Echo and MSR are
-   * equivalent on characters and locations (measured, n=4 on identity parity), but only MSR
-   * composes a PROP as a separate thing — Echo fuses multiple heterogeneous subjects into one
-   * entity (a rider welded into a bike, a drone absorbed into its frame).
-   *
-   * So the role is what makes a shot ADVISE the MSR adapter — advice only, never applied. See
-   * `resolveClipVariants`.
-   *
-   * Absent means `"character"`: every reference that existed before this field was one.
-   *
-   * NOTE this lives on the CHARACTER, not on the asset. `director_assets` is content-addressed by
-   * hash, so the same bytes used as a character in one project and a prop in another would collide
-   * on one row. Role is a property of the USAGE.
-   */
+  /** Absent means `"character"`. */
   role?: DirectorReferenceRole;
 }
 
@@ -3164,99 +2352,6 @@ export interface DirectorCharacter {
  * diverge on places the rule has somewhere to attach.
  */
 export type DirectorReferenceRole = 'character' | 'location' | 'prop';
-
-/**
- * WHICH identity mechanism a render implements. Mirrors `LtxIdentityRegime` in koblem-client —
- * the backend decides for real (from `request.model` plus `request.loras`); this is here so the
- * editor can say what a reference image needs to BE before one is uploaded.
- *
- * The failure mode when they disagree is silent: the render succeeds, identity just doesn't hold.
- */
-export type LtxIdentityRegime = 'sheet' | 'memory';
-
-/**
- * Identity mechanisms that ship as runtime LoRAs. Mirrors the `LTX_LORA_*` constants in
- * koblem-client; values are file names as `LTX_VIDEO_LORAS` offers them, extension included.
- *
- * 🔴 [2026-07-30] These were DiT variants (`faceid-sheet`, `msr-v2`) until their folded checkpoints
- * were deleted. The reason inverted: a fold existed because the same LoRA applied at runtime cost
- * +43.8s and +686 MiB per render, and fold-at-load reclaims all of it (+0.0s, +0 MiB measured). So a
- * 16.3 GB checkpoint per effect buys nothing, while an adapter is tunable, stackable and per-shot.
- *
- * They are named here — unlike every other adapter, which is an ordinary effect — because identity
- * conditioning is a CONTRACT: which of these is attached decides what a reference must be, how it is
- * sized, whether it is rotary-tagged and whether the prompt carries a prefix.
- */
-export const LTX_LORA_MSR_V2 = 'LTX-2.3-Licon-MSR-V2.gguf';
-export const LTX_LORA_FACEID_SHEET = 'faceid-sheet-rt.gguf';
-export const LTX_LORA_FACEID_CLOSEUP = 'faceid-closeup-rt.gguf';
-export const LTX_LORA_LIPDUB = 'ltx-2.3-22b-ic-lora-lipdub-0.9.gguf';
-
-/**
- * The regime a render implements, from its model AND its attached adapters.
- *
- * The model name alone is no longer enough and cannot be made enough: `base` is `sheet`, but `base`
- * with {@link LTX_LORA_MSR_V2} attached is a `memory` render, and nothing in the string "base" says
- * so. An adapter therefore WINS over the bare name — which is sound because the only checkpoints
- * that carry a regime in their name are the Echo doses, already `memory`, so the reachable
- * disagreement is a sheet-ish model with an MSR adapter, and there the adapter is what supplies the
- * trained response.
- *
- * MUST stay in step with `LtxIdentityRegime::for_render` in koblibs, or the editor advises one
- * contract while the backend sends another.
- */
-export function ltxIdentityRegime(
-  model: string | undefined,
-  loras: LtxRuntimeLora[] | undefined = undefined
-): LtxIdentityRegime {
-  let sawSheet = false;
-  for (const l of loras ?? []) {
-    const p = l.path.toLowerCase();
-    // MSR shares every knob with Echo (match_target, untagged, no ref_t2v prefix).
-    if (p.includes('msr')) return 'memory';
-    if (p.includes('faceid')) sawSheet = true;
-  }
-  // An explicit sheet adapter pins `sheet` even on an Echo checkpoint. Contradictory, but
-  // author-chosen, so it is honoured rather than silently reinterpreted.
-  if (sawSheet) return 'sheet';
-  const m = (model ?? '').toLowerCase();
-  return m.includes('echo') || m.includes('msr') ? 'memory' : 'sheet';
-}
-
-/**
- * True when this render has something that actually conditions on identity — an identity-trained
- * checkpoint or an identity adapter. Anything else renders, but holds nothing.
- *
- * Takes the LoRA set for the same reason {@link ltxIdentityRegime} does: `base` is identity-trained
- * exactly when one of the identity adapters is attached.
- */
-export function ltxModelIsIdentityTrained(
-  model: string | undefined,
-  loras: LtxRuntimeLora[] | undefined = undefined
-): boolean {
-  const m = (model ?? '').toLowerCase();
-  if (m.includes('echo') || m.includes('faceid') || m.includes('msr')) {
-    return true;
-  }
-  return (loras ?? []).some((l) => {
-    const p = l.path.toLowerCase();
-    return p.includes('faceid') || p.includes('msr');
-  });
-}
-
-/** What a reference image must BE in each regime — editor copy, kept next to the rule it states. */
-export const LTX_REFERENCE_SPEC: Record<LtxIdentityRegime, string> = {
-  sheet:
-    'One 1536×1024 image, four panels: face close-up, then full body front, side and back — same ' +
-    'person, same clothes in all four.',
-  memory:
-    'The subject CUT OUT on a plain white background, evenly lit, UNCROPPED — nothing touching ' +
-    'the frame edge. Three measured failures, all invisible in a successful render: a crop ' +
-    'severs the subject and the missing part is reinvented differently every shot (cutting the ' +
-    'feet out changed the feet); an unmatted photo can leak its own background and hijack the ' +
-    "location; and lighting with no visible source in frame is read as the subject's own colour " +
-    'and travels with it (a neon-lit cutout stayed pink on a moonlit beach).'
-};
 
 /** One member of the cast, as the LLM prompt writers need to see them. */
 export interface LtxCastMember {
@@ -3304,68 +2399,15 @@ export interface DirectorClip {
   mode: DirectorClipMode;
   /** Clip duration in seconds. */
   seconds: number;
-  /** Per-shot base DiT variant override (falls back to the project model). */
-  model?: string;
-  /**
-   * Per-shot runtime LoRA override. Sits next to `model` because it switches at the same chain
-   * boundary — but re-applying adapters is ~1s against ~36s for a folded-DiT swap, which is why
-   * this, not `model`, is the cheap way to vary an effect's STRENGTH shot to shot.
-   *
-   * TWO states, not three, and deliberately so: `undefined` inherits the project's set, a
-   * non-empty list REPLACES it for this shot. An empty list is NOT "deliberately none" — the
-   * engine (and koblibs' `LtxSegment.loras`, a `Vec` skipped when empty) reads empty and absent
-   * identically as "inherit", so `normaliseLoraOverride` in `lib/director/loras.ts` collapses an
-   * emptied override back to `undefined` rather than persisting a state the wire cannot express.
-   */
-  loras?: LtxRuntimeLora[];
-  /**
-   * Per-shot reference frame-drop override (falls back to the project `frame_drop`). Sits next to
-   * `model` because it IS a property of the model this shot renders on: `echo-e50` leaks its
-   * references into frame 0 and wants the trim, `echo-full` and `base` do not.
-   *
-   * Three states, the same shape as `character_ids`: `undefined` inherits the project, `"off"` is
-   * an explicit no, `"auto"`/a number is an explicit yes. `undefined` is never "off".
-   */
-  frame_drop?: LtxFrameDrop;
   /**
    * i2v scene image (mode "i2v") or the v2v source's reference frame (mode "v2v"),
    * bare base64. For i2v this starts a fresh scene; audio stays continuous.
    */
   image_b64?: string | null;
   /**
-   * v2v source: where the clip to edit/restyle comes from. `upload` uses `v2v_source_b64`;
-   * `prior_render` references a previous render's segment (`v2v_prior_job_id` + segment). Absent
-   * on a v2v clip defaults to `upload`.
-   */
-  v2v_source_kind?: DirectorV2vSourceKind;
-  /** v2v source clip, base64 (webm/mp4) — for `v2v_source_kind = "upload"`. */
-  v2v_source_b64?: string | null;
-  /** Prior koblem LTX render job id — for `v2v_source_kind = "prior_render"`. */
-  v2v_prior_job_id?: string | null;
-  /** FILTERED (rendered) segment index within that prior render (matches its banked seg_<i>.bin). */
-  v2v_prior_segment?: number;
-  /**
-   * v2v strength 0..1 — the SDEdit fraction of the schedule that is re-run, so higher = further
-   * from the source and 1 = a full re-render, on both v2v modes.
+   * MiniMax-H3 only: this shot's CLOSING anchor (`fl2va`'s last frame).
    *
-   * 🔴 It does not behave like SDEdit strength elsewhere on LTX-2.5, whose distilled schedule is
-   * FRONT-LOADED: the first four of its eight steps sit between noise 1.0 and 0.975, so 0.5 starts
-   * at 0.975 and is very nearly a fresh generation. Only nine outcomes exist (0–8 entered steps),
-   * and useful editing lives below about 0.3. See `v2vStrengthDefault` / `V2V_STRENGTH_STEP` in
-   * `lib/director/continuity.ts`, which is where the defaults and the slider grid come from.
-   */
-  v2v_strength?: number;
-  /**
-   * How hard this shot's image pins (keyframes / i2v scene image) are held, 0..1. 1 = exact (the
-   * pinned image IS that frame, crispest), lower = the frame blends into the generated motion.
-   * Absent → the backend default (1.0). Compiles to the segment's `pin_strength`.
-   */
-  pin_strength?: number;
-  /**
-   * MiniMax-H3 only: this shot's CLOSING anchor (`fl2va`'s last frame). LTX has no equivalent —
-   * it pins an opener and interpolates through mid-shot keyframes, but nothing anchors its end.
-   *
-   * On H3 this shares the shot's opener (`image_b64`) in one respect that matters: both belong to
+   * This shares the shot's opener (`image_b64`) in one respect that matters: both belong to
    * the `fl2va` transformer, and a shot conditioned that way CANNOT also carry omni references
    * (`ref2va` is a different model, not a flag). Setting either one takes the shot out of the
    * reference path.
@@ -3396,8 +2438,7 @@ export interface DirectorClip {
   /**
    * MiniMax-H3 only: what this shot SOUNDS like, in a few words ("rain on the awning, no music").
    *
-   * A per-shot authoring field with no LTX equivalent, because on LTX the soundtrack is supplied
-   * once for the whole timeline while H3 generates one per shot, from noise, inside each call.
+   * H3 generates its audio per shot, from noise, inside each call.
    * Written by the planner and expanded by the per-shot writer into the prompt's audio block. Never
    * sent to the engine — it reaches the render only as part of the prompt text.
    */
@@ -3434,26 +2475,6 @@ export interface DirectorClip {
    */
   new_scene?: boolean;
   /**
-   * This shot's own audio (bare base64), replacing the project track for its span. `voice` also
-   * drives the shot's lip-sync; `bgm` is delivered only. Absent → the shot uses the project track.
-   */
-  audio_b64?: string | null;
-  audio_kind?: LtxShotAudioKind;
-  /**
-   * Prompt Relay beats — timed sub-prompts inside this one continuous shot. Absent/empty = one
-   * prompt for the whole shot (today's behaviour, no cross-attention mask, no cost). Two or three
-   * is the practical ceiling for a 4–5s shot.
-   */
-  beats?: DirectorBeat[];
-  /** Per-shot seed override. Absent → the project seed (offset by shot index). */
-  seed?: number;
-  /** Per-shot base step count. Absent → the project steps. */
-  steps?: number;
-  /** Per-shot CFG. Absent → the project cfg. Only the `dev` variant responds to > 1. */
-  cfg?: number;
-  /** Per-shot negative prompt. Absent/empty → the project negative prompt. */
-  negative_prompt?: string;
-  /**
    * Which of the project's characters are IN this shot, by `DirectorCharacter.id` — a per-shot
    * ENABLE list with an all-on default. Three distinct states:
    *
@@ -3468,63 +2489,10 @@ export interface DirectorClip {
    * engine did before per-shot scoping existed (one chain-level array applied to every segment), so
    * the default describes what actually rendered.
    *
-   * Each enabled character contributes its reference + its stable `source_id` to this shot's
-   * `character_refs`, and its appearance sentence to the cast sent to the LLM for this shot. The
-   * backend collapses the per-shot selections into one top-level array whose entries carry a
-   * `segments` scope, so a reference's image bytes are sent once however many shots use it.
-   *
-   * One character per shot is the trained case. Two is architecturally supported and expected to be
-   * the shakiest part of the feature — which is what the per-shot switch is for.
+   * Each enabled character contributes its appearance sentence to the cast sent to the LLM for this shot.
    */
   character_ids?: string[];
-  /**
-   * Whether this shot RE-SENDS the references of the characters it carries.
-   *
-   * 🔴 Cast membership and reference scope are two different questions, and conflating them is a
-   * measured quality bug. A character can be in a shot without that shot needing to be conditioned
-   * on their sheet: on a plain continuation the 17-frame carry ALREADY holds the identity, and
-   * appending the reference on top of it re-imposes the reference's own state.
-   *
-   * Measured 2026-08-15, two shots, one variable (a robot whose head comes off in shot 1 and is
-   * asked to stay off in shot 2):
-   *
-   * | | head stays off | motion step at the cut | ΔRGB | Δluma |
-   * |---|---|---|---|---|
-   * | reference re-sent on the continuation | **no — the head comes back** | 15.20 | 8.49 | −8.78 |
-   * | reference on the opener only | yes | **6.83** | **3.82** | **−3.86** |
-   *
-   * And the opposite case, from the same session: a shot whose camera tilts UP off the subject to
-   * the moon carries frames with no subject in them at all, and with no reference the character
-   * dissolves. So neither blanket answer is right, which is why this is per shot.
-   *
-   * - `always` — **the default, and what an absent value means.** Re-send the references on every
-   *   shot that has them. This is what every project did before this field existed, so adding the
-   *   field changed no existing render.
-   * - `auto` — send them only where the carry cannot supply the identity: a fresh shot, a scene
-   *   cut, an explicit frame-0 pin or scene image, or a shot whose previous shot did not carry
-   *   that character.
-   * - `never` — never send them here, whatever the carry looks like.
-   *
-   * 🔴 `auto` IS OPT-IN, AND THAT IS AN OWNER DECISION, NOT AN OVERSIGHT. The measurement above is
-   * real, but it was taken on a shot that ENDS ON A WELL-FRAMED SUBJECT. When a shot does not —
-   * the camera tilts off, the subject is small or turned away, the frame fills with dust — the
-   * carry has no identity to give and withholding the reference loses the character outright. That
-   * was measured too, in the same session: a shot that tilted up to the moon dissolved its
-   * character into a domed blob when the reference was withheld. Losing the character is a worse
-   * failure than a reference re-imposing a pose, so the safe answer is the default.
-   *
-   * ⚠️ A character whose look CHANGED (the head coming off, a costume change) needs a NEW reference
-   * of the changed look, as its own cast member. Neither `auto` nor `never` fixes that — they only
-   * stop the OLD sheet arguing with the new look.
-   */
-  reference_mode?: DirectorReferenceMode;
 }
-
-/**
- * Per-shot reference scope. See {@link DirectorClip.reference_mode}, which documents the
- * measurement this exists for.
- */
-export type DirectorReferenceMode = 'auto' | 'always' | 'never';
 
 /** A word (or segment) with start/end seconds — the lyric lane, from STT. */
 export interface LyricWord {
@@ -3535,13 +2503,10 @@ export interface LyricWord {
 
 /** Compiled render inputs derived from the clips on save/run. */
 export interface DirectorAssets {
-  opener_image_b64?: string | null;
   audio_b64?: string | null;
   bgm_b64?: string | null;
   /** Aligned to request.segments (RAW segment index). */
   seg_images_b64?: (string | null)[];
-  /** Per-shot uploaded v2v source clips, base64, aligned to request.segments (RAW index). */
-  seg_v2v_b64?: (string | null)[];
 }
 
 /**
@@ -3561,30 +2526,6 @@ export interface DirectorCritiqueSettings {
   /** Score below which a take fails (0..1). */
   threshold?: number;
 }
-
-/** The full persisted timeline doc (editor state + compiled render spec). */
-/**
- * Which engine a Director project renders on.
- *
- * `ltx25` is LTX-2.5 under ComfyUI: chained shots with banked latents, runtime LoRAs, one DiT, and
- * a soundtrack it writes itself. `h3` is MiniMax-H3: video and its synchronised stereo soundtrack
- * out of ONE denoise, guidance-distilled, and no chained continuation at all.
- * `capabilities()` in `#lib/director/engine` is where the differences are stated, and
- * `resumeAvailable()` there is what a control reads.
- *
- * ⚠️ A third value, `'ltx'`, was LTX-2.3 — a separate C++ deployment with its own job store and its
- * own adapter directory. It has been retired, and it is deliberately NOT a member of this union any
- * more: a value that cannot be constructed cannot be sent to a service that no longer exists.
- * `readEngine` maps a stored `"ltx"` onto `ltx25`, which is right for a timeline's engine field —
- * it only decides which controls to draw.
- *
- * 🔴 It is NOT right for a bank or job id, and that is why `DirectorShotRender.engine` is typed
- * `string` rather than this union. A row stamped `'ltx'` names a job in the retired engine's store;
- * handing one to 2.5 is a 404 after the full queue wait (migration `0039` exists for exactly this).
- * Those rows are matched as raw strings against the project's engine, so a project reading as
- * `ltx25` never adopts one.
- */
-export type DirectorEngine = 'h3' | 'ltx25';
 
 /** What an H3 omni reference IS. See {@link DirectorH3Reference}. */
 export type H3ReferenceKind = 'image' | 'video' | 'audio';
@@ -3630,9 +2571,7 @@ export type H3ReferenceRole =
 /**
  * One MiniMax-H3 omni reference — a cast member, a location, a voice.
  *
- * NOT the same thing as an LTX {@link DirectorCharacter}, and not convertible to one. An LTX
- * character ref is a rotary-tagged latent token: it injects an identity the prompt cannot name.
- * An H3 reference goes through the Qwen3-VL text encoder and is presented ordinal-labelled in
+ * NOT the same thing as a {@link DirectorCharacter}, and not convertible to one. It goes through the Qwen3-VL text encoder and is presented ordinal-labelled in
  * language-model space, so the prompt can ADDRESS it — `"<Picture 2> wears the red coat"`.
  *
  * ⚠️ **Order is semantic.** A reference's position in the array assigns its `<Picture i>` /
@@ -4056,8 +2995,7 @@ export interface DirectorH3Generation {
    *
    * ⚠️ Not the same thing as `DirectorClip.gist`, which survives untouched and is still the label
    * for one BEAT inside this shot. A beat still wants a short line in a list of beats; this is the
-   * line for the thing that renders. On LTX, where a shot IS a clip, `clip.gist` remains the only
-   * one and nothing here applies.
+   * line for the thing that renders.
    */
   gist?: string;
   /**
@@ -4473,17 +3411,8 @@ export interface H3RequestGeneration {
 /**
  * `POST /h3/v1/generate` — the MiniMax-H3 request, as its own type.
  *
- * 🔴 It is NOT a filtered `LtxVideoGenerateRequest` and must never be typed as one. This shape was
- * previously built as a `Record<string, unknown>` and double-cast, which meant the frontend had
- * zero type safety on the entire H3 wire: a renamed field, a dropped `fps`, a `segments` array
- * left behind from the LTX shape — none of them was a compile error, and all of them fail minutes
- * later on a GPU.
- *
- * Built ADDITIVELY from what H3 has. The fields it lacks are not fields the engine 400s on: they
- * do not exist, and anything unrecognised comes back in `ignored[]` having changed nothing. So
- * `negative_prompt`, `cfg`, LoRAs, model variants, the hires chain, `resume_job_id`,
- * `retake_segment`, `pin_strength`, mid-shot `keyframes`, every `v2v_*` field, the LTX audio sheet
- * and both `sigma_shift_*` knobs are simply unnameable here.
+ * Typed in full because every mistake here is silent: a field the engine does not know comes back in
+ * `ignored[]` having changed nothing, minutes later on a GPU.
  */
 export interface H3GenerateRequest {
   /** Ordered. The engine runs them as a manifest and does NOT re-pack them. */
@@ -4520,51 +3449,21 @@ export interface H3GenerateRequest {
   };
 }
 
-/**
- * What a Director project compiles to — one shape per engine, discriminated by structure.
- *
- * `generations` exists only on H3 and `segments` only on LTX, so {@link isH3Request} narrows
- * without a cast and every reader has to say which engine it means.
- */
-export type DirectorRequest = LtxVideoGenerateRequest | H3GenerateRequest;
-
-export function isH3Request(r: DirectorRequest | undefined | null): r is H3GenerateRequest {
-  return !!r && 'generations' in r;
-}
-
-/**
- * The LTX request, or `undefined` when this project compiled for another engine.
- *
- * Every reader of `timeline.request` that wants an LTX field goes through here. Without it the
- * union would make `t.request?.upscaler_ratio` a type error at a dozen call sites, and the fix
- * people reach for is a cast — which is how the H3 wire lost its type safety the first time.
- */
-export function ltxRequestOf(
-  r: DirectorRequest | undefined | null
-): LtxVideoGenerateRequest | undefined {
-  return r && !isH3Request(r) ? r : undefined;
-}
-
 export interface DirectorTimeline {
   version: number;
+  /** `"h3"` on everything saved now; `"ltx"`, `"ltx25"` or absent on a project saved for LTX. */
+  engine?: string;
   fps: number;
   segment_frames: number;
   width: number;
   height: number;
-  /**
-   * Which engine this project renders on. TOP-LEVEL, next to `model`, because it is render state
-   * rather than editor state: a doc that lost it would compile its shots for an engine that
-   * refuses half of them. Absent = `'ltx'`, which every existing document is.
-   */
-  engine?: DirectorEngine;
   /**
    * H3 omni references — the project's cast and locations, in an order that is PART OF THE
    * REQUEST (see {@link DirectorH3Reference}). Top-level for the same reason `characters` is: a
    * reference is a cast member, not a property of one shot.
    *
    * Deliberately a SEPARATE field from `characters` rather than a reinterpretation of it. The two
-   * are different mechanisms and do not convert, so a project switched between engines keeps both
-   * and uses whichever its engine understands.
+   * are different mechanisms and do not convert, so a project saved for LTX keeps both.
    */
   h3_references?: DirectorH3Reference[];
   /**
@@ -4576,7 +3475,6 @@ export interface DirectorTimeline {
    * {@link DirectorH3Generation}); this array only carries what a human wrote.
    */
   h3_generations?: DirectorH3Generation[];
-  model?: string;
   audio_kind: 'none' | 'voice' | 'bgm' | 'mixed';
   /**
    * H3 only: what happens to the model's OWN generated audio once a song is supplied.
@@ -4596,20 +3494,12 @@ export interface DirectorTimeline {
    * character sheets (every existing document).
    */
   characters?: DirectorCharacter[];
-  /** May the planner propose Prompt Relay beats? Absent = on, as every pre-beats document is. */
-  beats_enabled?: boolean;
-  /**
-   * Project default for dropping the reference-contaminated first frame of a t2v shot. Absent =
-   * `"auto"`, which is what a pre-existing document gets and what a new project starts on — the
-   * engine self-gates it off every shot that cannot be affected, so it costs nothing to leave on.
-   */
-  frame_drop?: LtxFrameDrop;
   /** Unattended dailies review after a full render. Absent = off. */
   critique?: DirectorCritiqueSettings;
   /** Cached word-level lyric alignment for the audio track. */
   lyrics?: LyricWord[];
-  /** Compiled on save/run — what the backend actually renders. Shape follows `engine`. */
-  request: DirectorRequest;
+  /** An LTX project carries the request that engine took, of which only the canvas scale is read. */
+  request: H3GenerateRequest | { upscaler_ratio?: string };
   assets: DirectorAssets;
   /** Opaque editor UI state (zoom, scroll, pixels-per-second, selection). */
   editor?: Record<string, unknown>;
@@ -4731,17 +3621,7 @@ export interface DirectorRenderItem {
   /** The vision critic's verdict on this take, once judged. */
   critic?: DirectorCritic | null;
   /**
-   * The engine chain THIS take was banked out of. Per row, not per project: a continue banks only
-   * the shots it rendered, under its own fresh job id, so a chain of continues leaves the tier's
-   * shots spread over several banks. `lib/director/renders.ts:bankedResumeTarget` picks the one a
-   * `resume_job_id` may name. Null on a row written before the column existed.
-   */
-  latent_job_id?: string | null;
-  /**
-   * Which engine's store `latent_job_id` addresses. The two LTX deployments keep separate job
-   * stores, and a project's engine is a picker that can move after it has rendered — so without
-   * this the editor re-adopts a chain the engine it is now on has never heard of. Null on a row
-   * migration `0039` could not place, and on a rebuilt cut, which names no chain at all.
+   * Which engine rendered this. Null on a row migration `0039` could not place, and on a rebuilt cut.
    */
   engine?: string | null;
   /**
@@ -4788,8 +3668,8 @@ export interface DirectorActiveJob {
    * This render's `/media` is a FRAGMENT of the cut — one render unit, or (when the engine's
    * concatenation failed) segment 0 alone.
    *
-   * 🔴 The only way an adopting client can know. A tab that dispatched the render predicts this
-   * from the engine's capabilities; a tab that reloaded, or a second device, predicted nothing —
+   * 🔴 The only way an adopting client can know. A tab that dispatched the render predicts this;
+   * a tab that reloaded, or a second device, predicted nothing —
    * so without it the adoption starts out believing the render is the whole cut and would file a
    * fifteen-second retake over a four-minute one. Server-side it is `delivers_fragment()`, the
    * same expression the job status body answers with, because it is the same question.
@@ -4811,8 +3691,8 @@ export async function listDirectorActiveJobs(id: string): Promise<DirectorActive
 export type H3Staleness =
   'never_rendered' | 'prompt_changed' | 'continues_from_stale' | 'inside_the_span';
 
-/// What a run would do, and what a full one would destroy. `supported: false` on LTX, which has its
-/// own resume path — callers fall back to plain "render everything" there.
+/// What a run would do, and what a full one would destroy. `supported: false` on a
+/// project saved for LTX — callers fall back to plain "render everything" there.
 export interface DirectorRenderPlan {
   supported: boolean;
   engine: string;
@@ -4839,7 +3719,7 @@ export function getDirectorRenderPlan(
 }
 
 /// Run a saved project in one of its two tiers ('final' by default, 'proxy' for a cheap preview).
-/// Returns a koblem `job_id` in the shared ltx job store; poll with getLtxJob() and fetch the clip
+/// Returns a koblem `job_id` in the shared job store; poll with getLtxJob() and fetch the clip
 /// via fetchLtxClip(result_url).
 ///
 /// 🔴 `scope` decides whether this DESTROYS the tier's existing takes. `all` (the default, and what
@@ -4875,17 +3755,14 @@ export interface DirectorRetakePayload {
   seed?: number;
   /** New scene image (base64); "" clears it back to a continuation; absent ⇒ untouched. */
   image_b64?: string;
-  /** Banked render to retake from; absent ⇒ derived from the project's last render. */
-  resume_job_id?: string;
   /** Persist the overrides back into the saved timeline (default true). */
   persist?: boolean;
   /** Which stream to re-roll: 'final' (default) or 'proxy', the cheap preview tier. */
   tier?: 'proxy' | 'final';
 }
 
-/// Re-render ONE shot of a saved, previously-rendered project, reusing the banked prefix.
-/// Returns a koblem `job_id`; poll with getLtxJob(). Works for any shot: the engine re-renders
-/// only this shot and splices the banked tail back, end-pinned for a seamless seam.
+/// Re-render ONE shot of a saved, previously-rendered project.
+/// Returns a koblem `job_id`; poll with getLtxJob(). Renders the generation that holds the shot.
 export function retakeDirectorSegment(
   id: string,
   payload: DirectorRetakePayload,
@@ -4931,7 +3808,7 @@ export interface DirectorTake {
   source_job_id?: string | null;
   /**
    * H3 only: this take's own latent-bank entry, `"<engine job id>:<generation index>"` — what the
-   * NEXT generation's `continuation.from` pins to. Null on LTX takes and on the stitched cut.
+   * NEXT generation's `continuation.from` pins to. Null on old LTX takes and on the stitched cut.
    */
   bank_key?: string | null;
 }
@@ -4960,56 +3837,6 @@ export async function listDirectorTakes(
     `/api/v1/ltx-director/projects/${encodeURIComponent(id)}/renders/${tier}/${shot}/takes`
   );
   return r.items ?? [];
-}
-
-/**
- * Freeze one frame of a rendered shot into the asset store and get back its `asset:<hash>`.
- *
- * This is how a character INTRODUCED in a text-to-video shot acquires a reference: there is no init
- * image to point at, so the shot that establishes the look becomes the reference after it has been
- * rendered. Extraction is server-side — the bytes are already there, and ffmpeg keeps the exact
- * decoded pixels where a browser canvas grab of a 10-bit clip would tone-map them to 8-bit first.
- *
- * `seconds` is a timecode within the take (default 0.5s). `variant` picks a specific take; omitted,
- * it uses the selected one. Content-addressed, so promoting the same frame twice writes nothing.
- *
- * The frame goes through the reference-preparation pipeline by DEFAULT (server-side `prepare`,
- * default true), because a raw video frame is close to the worst input for a reference: unmatted,
- * so it carries its own background, and a subject in a rendered shot almost always touches a frame
- * edge. **That makes a 422 reachable here** — it means this FRAME cannot serve as a reference and
- * the message names the offending edge. Show it and pick a different moment; retrying is pointless.
- * Pass `width`/`height` so the letterbox matches the project's render aspect rather than the
- * server's 1280×704 fallback.
- */
-export async function promoteRenderStill(
-  id: string,
-  tier: 'proxy' | 'final',
-  shot: number | 'final',
-  body: {
-    seconds?: number;
-    variant?: number;
-    /** Run the preparation pipeline. Omitted → true; `false` stores the raw frame. */
-    prepare?: boolean;
-    width?: number;
-    height?: number;
-  } = {}
-): Promise<{
-  ref: string;
-  hash: string;
-  bytes: number;
-  width: number;
-  height: number;
-  seconds: number;
-  variant: number;
-  /** Whether the pipeline ran (echoes the request's `prepare`). */
-  prepared?: boolean;
-  /** Per-edge subject-alpha fractions when it did, for explaining a near-miss. */
-  edges?: PreparedReference['edges'];
-}> {
-  return request(
-    `/api/v1/ltx-director/projects/${encodeURIComponent(id)}/renders/${tier}/${shot}/still`,
-    { method: 'POST', body: JSON.stringify(body) }
-  );
 }
 
 /** Choose which take of a shot is the one. Call rebuildDirectorCut() to re-derive the stitched cut. */
@@ -5082,16 +3909,6 @@ export interface DirectorPlanRequest {
   fps?: number;
   width?: number;
   height?: number;
-  /** Base DiT variant; the auto-director never picks the lipdub variant (native AV, not relip). */
-  model?: string;
-  /**
-   * Project runtime LoRAs, passed straight through to the plan's compiled `request.loras`.
-   *
-   * Sent for the same reason `model` is: `adoptTimeline` rebuilds the editor's state FROM the
-   * returned doc, so a field the plan request omits comes back empty and silently wipes what the
-   * user had set before they hit auto-direct. The planner itself never chooses these.
-   */
-  loras?: LtxRuntimeLora[];
   audio_kind?: 'none' | 'voice' | 'bgm' | 'mixed';
   /** Song/voice track (base64). When set and `lyrics` is empty, koblem word-aligns it via STT. */
   audio_b64?: string;
@@ -5110,20 +3927,6 @@ export interface DirectorPlanRequest {
    * byte-identical to before. See `LtxCastMember`.
    */
   cast?: LtxCastMember[];
-  /** May the planner place Prompt Relay beats inside shots? Omit/true = yes. false = every shot is
-   * a single continuous action, for a project that wants plain one-prompt shots. */
-  beats?: boolean;
-  /**
-   * Which engine this plan is for — `'ltx'` (default) or `'h3'`. It changes the planner's JOB, not
-   * just its wording: LTX composes continuations out of a carried final frame, H3 composes CUTS
-   * (shots share no latent state and each generates its own soundtrack from noise), so boundaries
-   * go on natural audio/action breaks and every shot carries its own audio intent.
-   *
-   * Also stamped onto the returned document. Without it a plan comes back reading as LTX and, since
-   * the editor rebuilds its whole state from that document, accepting it would move the project
-   * onto the other engine.
-   */
-  engine?: DirectorEngine;
   /** H3 only: the project's omni references, in order, so a shot's idea can name the ones it is
    *  about. Briefs only — the planner is never sent the pixels, and the editor re-attaches the real
    *  roster on commit exactly as it does for `characters`. */
@@ -5133,7 +3936,7 @@ export interface DirectorPlanRequest {
 /**
  * LLM auto-director, STAGE 1 of two: compose a DirectorTimeline's STRUCTURE from a brief +
  * optional song (lyrics with word timings) + reference images. Shot cuts snap to lyric onsets so
- * the visuals track what's sung/said when. Dialogue/singing uses native LTX joint-AV (no lipdub).
+ * the visuals track what's sung/said when.
  *
  * Each planned clip comes back with an `idea` (a light one-liner to yes/no at a glance), its
  * duration, mode, scene image and `new_scene` flag — but an EMPTY `prompt`. Stage 2 is the
@@ -5207,9 +4010,6 @@ export async function reworkDirectorScript(body: {
   instruction: string;
   story?: StoryContext;
   cast?: LtxCastMember[];
-  /** Which engine's conventions to rewrite INTO. A rework touches every prompt in the project at
-   *  once, so an engine mismatch here converts a whole script in a single call. */
-  engine?: DirectorEngine;
   h3_references?: H3PromptReference[];
   /**
    * H3 only: one vocal lane per GENERATION, render order. A rework rewrites every block in the
@@ -5257,7 +4057,6 @@ export async function extendDirectorScript(body: {
   direction?: string;
   story?: StoryContext;
   cast?: LtxCastMember[];
-  engine?: DirectorEngine;
   h3_references?: H3PromptReference[];
 }): Promise<{ shots: DirectorExtendShot[] }> {
   return request('/api/v1/ltx-director/extend', {
@@ -5320,8 +4119,6 @@ export async function directorChat(body: {
   shots: DirectorEditorShot[];
   story?: StoryContext;
   reference_images?: string[];
-  /** A chat turn can rewrite a prompt, so it needs the same conventions the batch writers get. */
-  engine?: DirectorEngine;
   h3_references?: H3PromptReference[];
   /** The project's cast, so a chat turn can name a character the same way the batch writers do. */
   cast?: LtxCastMember[];
@@ -5345,8 +4142,8 @@ export async function directorChat(body: {
    *
    * 🔴 `'generation'` ⇒ `DirectorH3Generation.id`, and each action means the generation-level thing:
    * `set_prompt` is that render's whole block, `set_gist` its display label, `set_seconds` its total
-   * length, `add_shot`/`delete_shot` a whole render. **Absent ⇒ `DirectorClip.id`** — every LTX turn,
-   * and every H3 turn whose briefs carried no ids.
+   * length, `add_shot`/`delete_shot` a whole render. **Absent ⇒ `DirectorClip.id`** — a turn whose
+   * briefs carried no ids.
    *
    * ⚠️ A value this client does not recognise must be REFUSED, not applied. Resolving a generation
    * id against the clip list happens to find nothing today, so applying is a silent no-op rather
@@ -5419,9 +4216,6 @@ export interface DirectorH3GenerationBrief {
 export async function reviewDirectorShots(body: {
   shots: DirectorEditorShot[];
   story?: StoryContext;
-  /** The review's own subject changes with the engine: on LTX it hunts for a shot that CONTRADICTS
-   *  the frame it renders out of, on H3 for one that DEPENDS on a frame that will not be there. */
-  engine?: DirectorEngine;
   /**
    * H3 only: the timeline packed into renders, each carrying its block.
    *
@@ -5460,64 +4254,6 @@ export async function transcribeDirectorAudio(
   if (!response.ok) {
     const text = await response.text().catch(() => '');
     throw new Error(`transcribe failed: ${response.status} ${text}`);
-  }
-  return response.json();
-}
-
-// ── LTX lip-dub / relip (attach drive-audio to a video → re-sync mouths) ──────
-
-export interface LtxRelipRequest {
-  /** Optional mouth-style / scene prompt for the relip pass. */
-  prompt?: string;
-  /** Audio→video guidance. 1 = distilled default; the owner pushes up to ~3. */
-  a2v_guidance?: number;
-  /**
-   * Two-stage (latent upsampler between two samplers).
-   *
-   * 🔴 An identity switch rather than a quality dial: guides are cropped before the upsampler, so
-   * with it on the frozen source conditions stage 1 only and the stage-2 refine has nothing holding
-   * the face being dubbed.
-   */
-  two_stage?: boolean;
-  width?: number;
-  height?: number;
-  fps?: number;
-  seed?: number;
-  save_clip?: boolean;
-  /**
-   * Strength of the DubIt IC-LoRA. Absent → 1.0, its trained scale.
-   *
-   * The adapter was trained against LTX-2.3 and its keys map onto the 2.5 DiT, which proves
-   * nothing about whether it still means the same thing there — this is the knob for settling that
-   * by eye.
-   */
-  lipdub_strength?: number;
-}
-
-/// Submit a relip / lip-dub: attach a drive-audio track to a source video → re-sync mouths.
-/// Multipart with the source `video` + drive `audio`. Returns 202 + a koblem `job_id`; poll
-/// it with `getLtxJob(job_id)` and fetch the clip from `result_url` (same job store as render).
-///
-/// No engine argument, unlike {@link submitLtxVideo}: relip's wire form is LTX-2.5's, so koblem
-/// renders it there and files the job under `ltx25` without being asked.
-export async function submitLtxRelip(
-  req: LtxRelipRequest,
-  video: File,
-  audio: File,
-  queue?: QueueSubmitOptions
-): Promise<{ job_id: string; status: LtxJobState }> {
-  const form = new FormData();
-  form.append('request', JSON.stringify(req));
-  form.append('video', video);
-  form.append('audio', audio);
-  const response = await authedFetch('/api/v1/ltx-video/relip', {
-    method: 'POST',
-    headers: queueHeaders(queue),
-    body: form
-  });
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`ltx relip submit failed: ${response.status} ${text}`);
   }
   return response.json();
 }
@@ -6588,62 +5324,6 @@ export async function uploadDirectorAsset(
   if (!response.ok) {
     const text = await response.text().catch(() => '');
     throw new Error(text || `asset upload failed: ${response.status}`);
-  }
-  return response.json();
-}
-
-/** What the reference-preparation pipeline did, and where the prepared image landed. */
-export interface PreparedReference {
-  ref: string;
-  hash: string;
-  bytes: number;
-  width: number;
-  height: number;
-  /** False when the caller asked to skip the matte (the image was already cut out on white). */
-  matted: boolean;
-  /** Per-edge subject-alpha fractions, for the editor to explain a near-miss. */
-  edges?: {
-    top: number;
-    bottom: number;
-    left: number;
-    right: number;
-    threshold: number;
-  } | null;
-}
-
-/**
- * Turn a snapshot into a reference the memory-regime checkpoints can actually hold: matted, on
- * white, letterboxed to the render aspect, and REFUSED if the subject is cut off at a frame edge.
- *
- * A 422 is not a transient failure — it means the image is unusable as a reference, and the message
- * says which edge and why. Show it; do not retry it. Every failure this catches is otherwise
- * invisible: the render succeeds and the subject's missing part is reinvented differently in every
- * shot.
- */
-export async function prepareDirectorReference(
-  data: Blob,
-  width: number,
-  height: number,
-  skipMatte = false
-): Promise<PreparedReference> {
-  const q = new URLSearchParams({
-    width: String(Math.round(width)),
-    height: String(Math.round(height))
-  });
-  if (skipMatte) q.set('skip_matte', 'true');
-  const response = await authedFetch(`/api/v1/ltx-director/assets/prepare-reference?${q}`, {
-    method: 'POST',
-    headers: { 'Content-Type': data.type || 'application/octet-stream' },
-    body: data
-  });
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    const error = new Error(
-      (body as { error?: string } | null)?.error ||
-        `reference preparation failed: ${response.status}`
-    ) as Error & { status?: number };
-    error.status = response.status;
-    throw error;
   }
   return response.json();
 }

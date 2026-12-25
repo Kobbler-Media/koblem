@@ -154,7 +154,7 @@
     flux: 'Images (FLUX.2)',
     krea2: 'Images (Krea 2)',
     songgen: 'Music: SongGen (LeVo2)',
-    ltx: 'Video (LTX-2.5)',
+    ltx: 'Video (LTX, removed)',
     flito: 'Bg removal + 3D (flito)'
   };
   // The gate never unloads these for being idle, whatever auto_evict says: `is_standing` in

@@ -5,36 +5,24 @@
   // just a retake button — the selected take is what the stitched cut is built from, and without a
   // picker every retake past the first is work with no way to reach it.
   let {
-    takeEls = $bindable([]),
     takes = [],
     takeUrls = [],
     busy = false,
     unit,
     tier,
     criticNote = '',
-    canPromote = false,
-    promoteLabel = null,
-    promoteBusy = false,
     onload,
     onpick,
-    onpromote,
     onreview
   }: {
-    /** The preview elements, so a promotion can take the frame the author actually scrubbed to. */
-    takeEls?: (HTMLVideoElement | null)[];
     takes?: DirectorTake[];
     takeUrls?: string[];
     busy?: boolean;
     unit: string;
     tier: 'final' | 'proxy';
     criticNote?: string;
-    /** Somewhere for a promoted still to land. Absent ⇒ the control is not drawn at all. */
-    canPromote?: boolean;
-    promoteLabel?: string | null;
-    promoteBusy?: boolean;
     onload: () => void;
     onpick: (variant: number) => void;
-    onpromote: (variant: number, index: number) => void;
     onreview: (autoRetake: boolean) => void;
   } = $props();
 
@@ -93,37 +81,13 @@
       {#if takeUrls[ti]}
         <div class="tile" style="width:100%">
           <!-- svelte-ignore a11y_media_has_caption -->
-          <video
-            class="tv"
-            bind:this={takeEls[ti]}
-            src={takeUrls[ti]}
-            controls
-            playsinline
-            preload="metadata"
-          ></video>
+          <video class="tv" src={takeUrls[ti]} controls playsinline preload="metadata"></video>
           <div class="cap">
             <span>take {ti + 1}</span>
-            {#if canPromote}
-              <button
-                class="btn sm"
-                type="button"
-                disabled={promoteBusy}
-                onclick={() => onpromote(take.variant, ti)}
-              >
-                {promoteBusy ? 'Promoting…' : 'Use this frame'}
-              </button>
-            {/if}
           </div>
         </div>
       {/if}
     {/each}
-
-    {#if canPromote}
-      <p class="hint">
-        Pause on a frame, then promote it{promoteLabel ? ` to ${promoteLabel}` : ''} — the cheapest way
-        there is to hold an identity across a cut, and it costs no render.
-      </p>
-    {/if}
 
     <!-- Inside the has-takes branch: the critic judges footage, and its re-roll arm SPENDS a render
          per failure. Offering it over an empty list is an expensive button with nothing to judge. -->

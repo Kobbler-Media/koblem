@@ -13,7 +13,6 @@
     waveDuration,
     lyrics,
     transcribing,
-    soundtrackIsReference,
     audioKind,
     fitNote = null,
     onopenfull,
@@ -29,7 +28,6 @@
     lyrics: LyricWord[];
     transcribing: boolean;
     /** See {@link AudioSheet}'s prop of the same name — the dials below are H3's, not "generates audio". */
-    soundtrackIsReference: boolean;
     /**
      * The desktop sheet's Audio kind. Read-only here: this screen offers no picker for it, but
      * `Ignore` means the track never reaches the engine at all, so the slice dials would be
@@ -70,7 +68,7 @@
     {#if fitNote}<p class="hint warn">{fitNote}</p>{/if}
   </div>
 
-  {#if soundtrackIsReference && audioKind !== 'none'}
+  {#if audioKind !== 'none'}
     <div class="grp">
       <p class="eye">How the engine hears it</p>
       <label class="field">

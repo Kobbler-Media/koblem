@@ -32,8 +32,7 @@
  *
  * 🔴 The packing is **always re-derived**. Only the authored sections and the forced breaks are
  * persisted. A stored packing would drift the moment a shot was trimmed or reordered, and a stale
- * boundary is invisible until it renders — the exact failure mode the LTX bank taught us
- * (`project_ltx_retake_destroyed_takes`: state that was only *believed* to be on disk).
+ * boundary is invisible until it renders .
  * {@link packGenerations} re-associates each derived generation with the sections a human already
  * wrote for it by clip-id overlap.
  */
@@ -45,7 +44,7 @@ import type {
   DirectorH3Reference,
   H3Task
 } from '#lib/api/client.ts';
-import { H3_FPS, capabilities, h3MaxFrames, snapFrames, vocabFor } from './engine';
+import { H3, H3_FPS, h3MaxFrames, snapFrames } from './engine';
 import { parseH3Block } from './h3-block';
 
 /**
@@ -55,9 +54,7 @@ import { parseH3Block } from './h3-block';
  * module keeps its name: a `PackedGeneration` is still a generation in the code and on disk. Only
  * the sentences {@link mergeBlockedReason} hands the UI use it. See `EngineVocab`.
  */
-const UNIT = vocabFor('h3').renderUnit;
-
-const H3 = capabilities('h3');
+const UNIT = H3.vocab.renderUnit;
 
 /**
  * 22 frames = 0.917 s. The video VAE's own DECODABLE minimum, and the only real floor per RENDER.
@@ -65,7 +62,7 @@ const H3 = capabilities('h3');
  * Below it a 2-latent block decodes 0 chunks and the decoder raises `decoded 0 frames, expected 5`
  * — so 5 frames genuinely fails, and 22 (= 5 + 17·1) is the first length that does not.
  */
-export const H3_MIN_FRAMES = H3.minFrames ?? 22;
+export const H3_MIN_FRAMES = H3.minFrames;
 /**
  * 107 frames = 4.458 s. **Advisory, and not a floor** — the grid-snap of MiniMax's documented
  * 4-second *duration* guideline ("Output duration | 4-15 seconds").
@@ -81,7 +78,7 @@ export const H3_MIN_FRAMES = H3.minFrames ?? 22;
  */
 export const H3_DOCUMENTED_MIN_FRAMES = 107;
 /** 362 frames = 15.083 s = 5 + 17·21. On-grid, and equal to WanGP's own `window_default`. */
-export const H3_MAX_FRAMES = H3.maxFrames ?? 362;
+export const H3_MAX_FRAMES = H3.maxFrames;
 /** The budget, in the unit the timeline is drawn in. */
 export const H3_MAX_SECONDS = H3_MAX_FRAMES / H3_FPS;
 export const H3_MIN_SECONDS = H3_MIN_FRAMES / H3_FPS;
@@ -171,7 +168,7 @@ export interface PackedShot {
    *
    * 🔴 NOT snapped to the frame grid, and deliberately. A cut is a sentence in the prompt, not a
    * VAE boundary — the only rules on it are strictly-increasing, inside the duration, and
-   * `MM:SS.mmm`. Rounding cut times onto 17n+5 (the mistake the LTX arithmetic invites) would move
+   * `MM:SS.mmm`. Rounding cut times onto 17n+5 would move
    * every cut by up to 0.7 s for no reason the model cares about.
    */
   cutAtSeconds: number | null;
@@ -371,7 +368,7 @@ export function h3KeyframeReferences(shots: PackedShot[]): DirectorH3Reference[]
  *
  * ⚠️ On H3 the prompt is the generation's BLOCK, not `clip.prompt` — a shot whose block was written
  * in the composer has an empty `clip.prompt` and renders perfectly well. Callers there pass
- * {@link h3BlockedClipIds} as `written`; the bare form is the LTX test.
+ * {@link h3BlockedClipIds} as `written`; the bare form reads the prose alone.
  */
 export const clipRenders = (c: DirectorClip, written?: ReadonlySet<string>): boolean =>
   c.prompt.trim().length > 0 || !!written?.has(c.id);
@@ -396,7 +393,7 @@ export const h3BlockedClipIds = (stored: readonly DirectorH3Generation[]): Set<s
  *
  * 🔴 The clamp belongs HERE and nowhere else. These bounds are per RENDER, and a render is a
  * generation — a 2.5 s shot is perfectly legal as one cut inside a longer generation. Applying
- * them per shot (which is what a naive port of the LTX arithmetic does) rejects exactly the
+ * them per shot (which is what naive per-shot arithmetic does) rejects exactly the
  * multi-shot packing that makes this engine worth using.
  *
  * 🔴 The low bound is 22 frames (the VAE's decodable minimum), not 107. While it was 107 this
@@ -405,7 +402,7 @@ export const h3BlockedClipIds = (stored: readonly DirectorH3Generation[]): Set<s
 export function generationFrames(seconds: number, maxFrames: number = H3_MAX_FRAMES): number {
   // `snapFrames` carries the clamp itself, matching koblibs' `h3_snap_frames` — one definition of
   // "what will this render at", shared by the editor and the server.
-  const snapped = snapFrames('h3', Math.round(Math.max(0, seconds) * H3_FPS));
+  const snapped = snapFrames(Math.round(Math.max(0, seconds) * H3_FPS));
   // 🔴 The second clamp is the SOUNDTRACK cap, and it can only ever be tighter than the spec one
   // `snapFrames` already applied — so it narrows and never widens. A project carrying a song packs
   // to 345 frames rather than 362 so a generation is never longer than the audio slice it is
@@ -817,7 +814,7 @@ export function mergeBlockedReason(
  * Nothing is lost, because almost nothing on a beat-clip ever reached the wire: `compileH3Timeline`
  * reads the block, the references, the frames, and exactly two images — the FIRST clip's
  * `image_b64` and the LAST clip's `h3_end_image`, which are the generation's `first_frame` and
- * `last_frame`. Both are preserved below. Every other per-clip field it consumes is LTX-only.
+ * `last_frame`. Both are preserved below. Every other per-clip field it consumes is a leftover of an LTX project.
  *
  * 🔴 **Grouped by `stored[].clip_ids`, not by re-running the packer.** The packer now emits one
  * group per clip by construction, so it can no longer describe the old shape at all — but each

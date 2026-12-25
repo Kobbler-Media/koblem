@@ -29,13 +29,10 @@
     vocab = DEFAULT_VOCAB,
     proxyW,
     proxyH,
-    previewFullRes,
     renderTier,
     snapBusy,
     imageEngineReady,
-    canRetake = true,
     retakeNote = '',
-    retakeUnavailableNote = '',
     onretake,
     onsnapshot,
     onpreview,
@@ -45,9 +42,7 @@
     /**
      * What this engine calls its units.
      *
-     * ⚠️ Almost every "shot" in this component is ALREADY right on both engines, and that is the
-     * point of the vocabulary rather than an oversight: Retake, Preview and Render all act on the
-     * RENDER UNIT, which is a shot on LTX and a shot on H3. What is not the render unit is the
+     * ⚠️ Retake, Preview and Render all act on the RENDER UNIT, which the screen calls a shot. What is not the render unit is the
      * storyboard still, which belongs to the one clip — a cut, where a render has cuts.
      */
     vocab?: EngineVocab;
@@ -82,9 +77,7 @@
     /**
      * The engine's own live telemetry for the generation THIS shot is in, or `null`.
      *
-     * 🔴 Only MiniMax-H3 reports any of this — an LTX job carries none of these keys and the
-     * caller passes `null`, so every readout below is additive and the LTX path is byte-identical
-     * to what it was. `null` also covers "H3, but the shim said nothing yet": absence is UNKNOWN,
+     * `null` until the shim says something: absence is UNKNOWN,
      * and the elapsed/estimate line underneath is what a render with no telemetry still shows.
      *
      * The single most valuable member is `swapping` (`phase: "loading"`). It is a full ~20 GB
@@ -100,32 +93,18 @@
      * ask for previews simply has none. The caller owns and revokes the URL.
      */
     livePreview: string | null;
-    /** The canvas a PREVIEW renders at — equal to the output canvas when `previewFullRes`. */
+    /**
+     * The canvas a PREVIEW renders at: the output canvas, at fewer steps. That makes it PREDICTIVE of
+     * the final render (same latent shape ⇒ byte-identical initial noise ⇒ same framing and same audio
+     * bed) rather than merely cheap.
+     */
     proxyW: number;
     proxyH: number;
-    /**
-     * The preview tier is the full canvas at fewer steps, so it is PREDICTIVE of the final render
-     * (same latent shape ⇒ byte-identical initial noise ⇒ same framing and same audio bed) rather
-     * than merely cheap. Changes what the preview controls promise: "same shot, sooner", not
-     * "a rough small version".
-     */
-    previewFullRes: boolean;
     renderTier: RenderTier;
     snapBusy: boolean;
     imageEngineReady: boolean;
-    /**
-     * This DEPLOYMENT can re-roll one unit — the capability and the engine's live bank together.
-     *
-     * 🔴 Not a property of the model. LTX-2.5 implements a single-shot retake and answers 501 to it
-     * when the box has no bank directory configured, so a button drawn off the capability alone
-     * dispatches, waits out the queue, and lands as an error on the job. Defaults `true` so the
-     * engines that always could are unchanged.
-     */
-    canRetake?: boolean;
-    /** What a retake does to the units after it. See `retakeTailNote`. */
+    /** What a retake does to the units after it. See `RETAKE_NOTE`. */
     retakeNote?: string;
-    /** Why there is no retake, when there is none — the deployment's reason, not the model's. */
-    retakeUnavailableNote?: string;
     onretake: () => void;
     onsnapshot: () => void;
     onpreview: () => void;
@@ -213,7 +192,7 @@
         ></video>
         {#if stageSource.proxy}
           <span class="live-tag muted">
-            {previewFullRes ? 'Preview · fewer steps' : 'Proxy preview'} · {proxyW}×{proxyH}
+            Preview · fewer steps · {proxyW}×{proxyH}
           </span>
         {:else}
           <span class="live-tag">Live · shot just rendered</span>
@@ -222,24 +201,12 @@
         {#if notRenderedStill}
           <img class="stage-vid" src={assetSrc(notRenderedStill.src)} alt="shot preview" />
           <span class="live-tag muted">Not rendered · {notRenderedStill.label}</span>
-          {#if clip.keyframes.length}
-            <div class="kf-row kf-float">
-              {#each clip.keyframes as kf, i (i)}
-                <div
-                  class="kf"
-                  style="background-image:url('{assetSrc(kf.image_b64)}');background-size:cover"
-                >
-                  <span>{kf.seconds.toFixed(1)}s</span>
-                </div>
-              {/each}
-            </div>
-          {/if}
         {:else}
           <div class="prestate">
             <div class="ps-title">Not rendered yet</div>
             <div class="ps-sub">
-              Add an i2v start frame, storyboard this {vocab.subUnit ?? vocab.renderUnit}, or pin a
-              keyframe to preview it here — or render to see footage.
+              Add a start frame or storyboard this {vocab.subUnit} to preview it here — or render to see
+              footage.
             </div>
           </div>
         {/if}
@@ -306,12 +273,10 @@
     <button
       class="btn sm"
       onclick={onretake}
-      disabled={!canRetake || (renderTier === 'proxy' ? proxyStatus : status) === 'none'}
-      title={!canRetake
-        ? retakeUnavailableNote
-        : (renderTier === 'proxy' ? proxyStatus : status) === 'none'
-          ? 'Render this shot first, then you can reroll it'
-          : `A new seed for this shot. It ${retakeNote}`}
+      disabled={(renderTier === 'proxy' ? proxyStatus : status) === 'none'}
+      title={(renderTier === 'proxy' ? proxyStatus : status) === 'none'
+        ? 'Render this shot first, then you can reroll it'
+        : `A new seed for this shot. It ${retakeNote}`}
     >
       Retake this {renderTier === 'proxy' ? 'preview' : 'shot'}
     </button>
@@ -327,9 +292,7 @@
         class="btn sm"
         onclick={onpreview}
         disabled={!clip?.prompt?.trim()}
-        title={previewFullRes
-          ? `Preview at ${proxyW}×${proxyH} — the SAME canvas and the same seed as the final render, just fewer steps, so the framing, the subject placement and the audio bed are the ones you will get. Under-converged, not smaller.`
-          : `Cheap ${proxyW}×${proxyH} proxy preview (with audio) up to and including this shot — check the prompt / music reactivity / lipsync before the full render`}
+        title={`Preview at ${proxyW}×${proxyH} — the SAME canvas and the same seed as the final render, just fewer steps, so the framing, the subject placement and the audio bed are the ones you will get. Under-converged, not smaller.`}
       >
         Preview this shot
       </button>
@@ -339,17 +302,10 @@
       onclick={onrender}
       disabled={!clip?.prompt?.trim()}
       title={renderTier === 'proxy'
-        ? previewFullRes
-          ? `Preview at ${proxyW}×${proxyH} — same canvas and seed as the final, fewer steps`
-          : `Cheap ${proxyW}×${proxyH} preview (with audio) up to and including this shot`
-        : !canRetake
-          ? // Without a bank to reach into there is only ONE move here, whether or not the shot has
-            // rendered: its whole span again. Saying "reroll" would name a cheaper thing than what
-            // the button does, and the difference is every earlier shot's GPU time.
-            `Renders this shot's whole span again — ${retakeUnavailableNote}`
-          : status === 'none'
-            ? 'Render up to and including this shot (resumes the banked prefix)'
-            : 'Reroll this shot with a new seed'}
+        ? `Preview at ${proxyW}×${proxyH} — same canvas and seed as the final, fewer steps`
+        : status === 'none'
+          ? 'Render this shot'
+          : 'Reroll this shot with a new seed'}
     >
       {renderTier === 'proxy'
         ? proxyStatus === 'none'

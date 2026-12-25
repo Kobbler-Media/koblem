@@ -11,7 +11,6 @@ import { layoutClips } from './timeline-layout';
 import {
   aspectPhrase,
   bareAssetHash,
-  beatWordsFor,
   clipHasContent,
   editorShots,
   shotContext,
@@ -19,7 +18,6 @@ import {
   shotHeading,
   shotOneLiner,
   shotWantsText,
-  promptLayout,
   storyIsEmpty,
   vocalLanes,
   type PromptContext
@@ -42,8 +40,6 @@ function ctx(over: Partial<PromptContext> = {}): PromptContext {
     characters: [],
     story: emptyStory(),
     lyrics: [],
-    fps: 24,
-    audioKind: 'none',
     ...over
   };
 }
@@ -115,16 +111,13 @@ describe('shot summaries', () => {
   });
 });
 
-describe('speech and beat words', () => {
+describe('shotHasSpeech', () => {
   const lyrics: LyricWord[] = [
     { text: 'one', start: 1, end: 1.4 },
     { text: 'two', start: 5, end: 5.4 },
     { text: 'three', start: 9, end: 9.4 }
   ];
   const clips = [clip('a'), clip('b'), clip('c')];
-  // An UNSNAPPED layout, so these cases test the window rules on round numbers. No LTX shot length
-  // is ever integral — `8k+1` is odd and 24 is even, so 4 s renders as 97 frames (4.0417 s) and
-  // there is no length for which it does not. The grid gets its own cases below.
   const flat = layoutClips(clips, [], null);
 
   it('answers whether anyone speaks inside a shot span', () => {
@@ -145,79 +138,13 @@ describe('speech and beat words', () => {
     expect(shotHasSpeech(flat, spanning, 'b')).toBe(true);
   });
 
-  /** Half-open, matching beatWordsFor: a word that lands exactly ON the cut belongs to one side. */
+  /** Half-open: a word that lands exactly ON the cut belongs to one side. */
   it.each([
     ['ends on the cut', { text: 'edge', start: 3.6, end: 4 }, true, false],
     ['starts on the cut', { text: 'go', start: 4, end: 4.5 }, false, true]
   ])('does not double-count a word that %s', (_name, word, first, second) => {
     expect(shotHasSpeech(flat, [word as LyricWord], 'a')).toBe(first);
     expect(shotHasSpeech(flat, [word as LyricWord], 'b')).toBe(second);
-  });
-
-  it('re-bases the words inside a shot onto that shot own clock', () => {
-    expect(beatWordsFor(flat, lyrics, 'b').map((w) => [w.text, w.offset])).toEqual([['two', 1]]);
-  });
-
-  it('has nothing to snap to without a transcript', () => {
-    expect(beatWordsFor(flat, [], 'a')).toEqual([]);
-    expect(beatWordsFor(flat, lyrics, 'nope')).toEqual([]);
-  });
-
-  /**
-   * 🔴 The window has to be the DELIVERED one. Both of these used to sum `clip.seconds`, which is
-   * the authored clock, and compare it against a transcript that is on the SONG clock — so late in
-   * a cut the writer was told the wrong shot was singing and "snap a beat to the word" offered the
-   * wrong words. Same two-clocks defect as the timeline's, in the data rather than the picture.
-   *
-   * Ten 5 s shots at 24 fps: LTX snaps each to 121 frames (5.0417 s), so shot 11 really starts at
-   * 50.417 s while the authored sum says 50.0. A word at 50.2 s is in shot 10, not shot 11.
-   */
-  it('windows a shot on delivered time, not on the authored sum', () => {
-    const many = Array.from({ length: 12 }, (_, i) => clip(`s${i}`, { seconds: 5 }));
-    const layout = promptLayout({ clips: many, fps: 24 });
-    // Wholly inside shot 10 and clear of the real cut — `shotHasSpeech` is overlap-based, so a word
-    // straddling the boundary would legitimately be speech in both and prove nothing.
-    const word: LyricWord[] = [{ text: 'late', start: 50.2, end: 50.35 }];
-    expect(shotHasSpeech(layout, word, 's9')).toBe(true);
-    expect(shotHasSpeech(layout, word, 's10')).toBe(false);
-    expect(beatWordsFor(layout, word, 's9').map((w) => w.text)).toEqual(['late']);
-    expect(beatWordsFor(layout, word, 's10')).toEqual([]);
-  });
-
-  /**
-   * 🔴 The offset is UNSCALED — the raw distance from where the block is DRAWN, not a fraction of
-   * `clip.seconds`. A generation's round-up lands on the tail of its shot, so every moment before
-   * that tail maps 1:1 between the drawn axis and the clock the render (and therefore a
-   * `[Shot N] At …` mark) runs on. Rescaling would move every beat in the shot to buy nothing.
-   *
-   * 🔴 …and the RUN-UP is added, which is a SHIFT rather than a scale. b carries an anchored
-   * continuation, so its render opens 22 frames before its block and delivery trims them: the word
-   * is 1.5 s into the picture and 2.417 s into the render, and 2.417 is the number that has to go
-   * into the prompt for it. Before 2026-08-14 the trim was one frame and this read 1.542; the shape
-   * of the answer has not changed, only how much it now matters.
-   */
-  it('measures the offset from the render start, unscaled, run-up included', () => {
-    const two = [clip('a', { seconds: 6 }), clip('b', { seconds: 4 })];
-    const packed = packGenerations({ clips: two, references: [] });
-    const layout = promptLayout({ clips: two, fps: 24, h3Packing: packed });
-    // Each shot is its own render: 6 s = 144 frames → 158, so b is DRAWN at 6.583 rather than at
-    // the 6.0 the authored sum claims. The ratio of b's own snap-up (107/96) never enters into it.
-    const bStart = 158 / 24;
-    expect(layout.byId.get('b')?.start).toBeCloseTo(bStart, 9);
-    const runUp = layout.byId.get('b')!.runUp;
-    expect(runUp).toBeCloseTo(H3_TRIM_JOIN / 24, 9);
-    const w: LyricWord[] = [{ text: 'x', start: bStart + 1.5, end: bStart + 1.7 }];
-    expect(beatWordsFor(layout, w, 'b')[0].offset).toBeCloseTo(1.5 + runUp, 9);
-  });
-
-  /** The opening shot has no run-up, so its words are still measured straight off its block. */
-  it('leaves the opening shot’s offsets as plain distances into the block', () => {
-    const two = [clip('a', { seconds: 6 }), clip('b', { seconds: 4 })];
-    const packed = packGenerations({ clips: two, references: [] });
-    const layout = promptLayout({ clips: two, fps: 24, h3Packing: packed });
-    expect(layout.byId.get('a')!.runUp).toBe(0);
-    const w: LyricWord[] = [{ text: 'x', start: 2.25, end: 2.4 }];
-    expect(beatWordsFor(layout, w, 'a')[0].offset).toBeCloseTo(2.25, 9);
   });
 });
 
@@ -228,19 +155,6 @@ describe('shotContext', () => {
     expect(out.prior_shots).toEqual(['prompt a']);
     expect(out.prev_prompt).toBe('prompt a');
     expect(out.next_prompt).toBe('prompt c');
-  });
-
-  /** A continuation shot renders from the previous shot's final frame, so it must be described as a
-   *  change to a standing scene rather than as a fresh one. */
-  it('marks a plain shot past the first as a continuation', () => {
-    const c = ctx();
-    expect(shotContext(c, c.clips[0], 0).continuation).toBe(false);
-    expect(shotContext(c, c.clips[1], 1).continuation).toBe(true);
-  });
-
-  it('a hard cut is not a continuation', () => {
-    const clips = [clip('a'), clip('b', { new_scene: true })];
-    expect(shotContext(ctx({ clips }), clips[1], 1).continuation).toBe(false);
   });
 
   it('says nothing about speech when there is no transcript at all', () => {
@@ -256,14 +170,6 @@ describe('shotContext', () => {
     const c = ctx({ lyrics: [{ text: 'heeeld', start: 3.6, end: 4.4 }] });
     expect(shotContext(c, c.clips[1], 1).speech_in_shot).toBe(true);
     expect(shotContext(c, c.clips[2], 2).speech_in_shot).toBe(false);
-  });
-
-  /** A shot with its own clip has audio even when the project track is empty. */
-  it('reports audio from either the project track or the shot own clip', () => {
-    const c = ctx();
-    expect(shotContext(c, c.clips[0], 0).audio_supplied).toBe(false);
-    expect(shotContext(ctx({ audioKind: 'voice' }), c.clips[0], 0).audio_supplied).toBe(true);
-    expect(shotContext(c, clip('a', { audio_b64: 'ref' }), 0).audio_supplied).toBe(true);
   });
 
   it('labels the opening image differently from a later scene image', () => {
@@ -284,19 +190,6 @@ describe('shotContext', () => {
     const out = shotContext(c, rich, 0, false);
     expect(out.images).toBeUndefined();
     expect(out.references).toBeUndefined();
-  });
-
-  /** The beats are conditioned separately, so the writer is told about them to keep them OUT of the
-   *  prompt. `label` is editor-only. */
-  it('passes beats with their text trimmed and no editor label', () => {
-    const c = ctx();
-    const beaty = clip('a', {
-      beats: [
-        { seconds: 1, text: ' lands ', label: 'chorus' },
-        { seconds: 2, text: '  ' }
-      ]
-    });
-    expect(shotContext(c, beaty, 0).beats).toEqual([{ seconds: 1, text: 'lands' }]);
   });
 
   it('omits an empty story rather than sending blank canon', () => {
@@ -337,19 +230,6 @@ describe('shotWantsText', () => {
 });
 
 describe('shotContext on H3', () => {
-  /** LTX's chain grounding is not merely irrelevant here, it is wrong: there is no carried frame
-   *  for `continuation`/`closes_scene` to describe, and no supplied track for `audio_supplied`. */
-  it('drops the chain fields LTX sends', () => {
-    const c = ctx({ engine: 'h3', width: 1344, height: 768 });
-    const out = shotContext(c, c.clips[1], 1);
-    expect(out.engine).toBe('h3');
-    expect('continuation' in out).toBe(false);
-    expect('closes_scene' in out).toBe(false);
-    expect('audio_supplied' in out).toBe(false);
-    expect('beats' in out).toBe(false);
-    expect(out.aspect).toBe('16:9 landscape');
-  });
-
   /**
    * 🔴 A SHOT is not a render on H3. Several shots pack into one ~15 s generation and only the
    * GENERATION snaps onto the 17n+5 grid, absorbing the rounding into its last shot. This used to
@@ -357,7 +237,7 @@ describe('shotContext on H3', () => {
    * place its cues accordingly.
    */
   it('reports the shot length it was authored at, unsnapped', () => {
-    const c = ctx({ engine: 'h3' });
+    const c = ctx();
     expect(shotContext(c, c.clips[0], 0).seconds).toBe(4);
   });
 
@@ -384,14 +264,14 @@ describe('shotContext on H3', () => {
       references,
       stored: [{ id: 'gen:a', clip_ids: ['a', 'b'], reference_ids: ['2'] }]
     });
-    const c = ctx({ engine: 'h3', clips, h3References: references, h3Packing });
+    const c = ctx({ clips, h3References: references, h3Packing });
     expect(shotContext(c, clips[0], 0).h3_references).toEqual([
       { kind: 'image', has_audio: false, label: 'hero' }
     ]);
     // Without the packing the same document reads as unscoped — the behaviour a caller that has no
     // packing still gets, rather than an empty roster, which would be a different wrong answer.
     expect(
-      shotContext(ctx({ engine: 'h3', clips, h3References: references }), clips[0], 0).h3_references
+      shotContext(ctx({ clips, h3References: references }), clips[0], 0).h3_references
     ).toHaveLength(2);
   });
 
@@ -401,11 +281,7 @@ describe('shotContext on H3', () => {
     const clips = [clip('a', { mode: 'i2v', image_b64: 'img', h3_frame_mode: 'keyframe' })];
     const references: DirectorH3Reference[] = [{ id: '1', kind: 'image', label: 'mood' }];
     const h3Packing = packGenerations({ clips, references });
-    const out = shotContext(
-      ctx({ engine: 'h3', clips, h3References: references, h3Packing }),
-      clips[0],
-      0
-    );
+    const out = shotContext(ctx({ clips, h3References: references, h3Packing }), clips[0], 0);
     expect(out.h3_references).toHaveLength(2);
     expect(out.h3_references?.[1].role).toBe('frame_anchor');
   });
@@ -414,7 +290,6 @@ describe('shotContext on H3', () => {
    *  the prompt addresses the wrong reference. */
   it('scopes the references to this shot, in order', () => {
     const c = ctx({
-      engine: 'h3',
       h3References: [
         { id: '1', kind: 'image', segments: [0], label: 'mood' },
         { id: '2', kind: 'image', label: 'hero' },
@@ -437,7 +312,6 @@ describe('shotContext on H3', () => {
    */
   it('sends an image reference its picture, and nothing else gets one', () => {
     const c = ctx({
-      engine: 'h3',
       h3References: [
         { id: '1', kind: 'image', label: 'hero', image: 'asset:abc' },
         { id: '2', kind: 'audio', audio: 'asset:def' }
@@ -456,17 +330,16 @@ describe('shotContext on H3', () => {
    */
   it('hides every reference from a frame-pinned shot and keeps its anchor', () => {
     const withRef = ctx({
-      engine: 'h3',
       h3References: [{ id: '1', kind: 'image' }]
     });
     const pinned = clip('a', { h3_end_image: 'asset:abc' });
     expect('h3_references' in shotContext(withRef, pinned, 0)).toBe(false);
     expect(shotContext(withRef, pinned, 0).h3_end_image).toBe(true);
-    expect(shotContext(ctx({ engine: 'h3' }), pinned, 0).h3_end_image).toBe(true);
+    expect(shotContext(ctx(), pinned, 0).h3_end_image).toBe(true);
   });
 
   it('carries the planner audio intent through', () => {
-    const c = ctx({ engine: 'h3' });
+    const c = ctx();
     const noisy = clip('a', { h3_audio: '  rain on the awning, no music ' });
     expect(shotContext(c, noisy, 0).h3_audio).toBe('rain on the awning, no music');
   });
@@ -526,7 +399,6 @@ describe('vocalLaneFor / vocalLanes', () => {
     const lanes = vocalLanes({
       lyrics,
       h3Packing: packed,
-      engine: 'h3',
       songSeconds: SONG_SECONDS
     });
     expect(lanes).toHaveLength(15);
@@ -558,7 +430,6 @@ describe('vocalLaneFor / vocalLanes', () => {
     const lanes = vocalLanes({
       lyrics: words(['hey', 22.8, 23.2]),
       h3Packing: packed,
-      engine: 'h3',
       songSeconds: SONG_SECONDS
     });
     // Present, numbered, and sized — a lane that says "nothing here", not an absence. The run-up
@@ -582,7 +453,6 @@ describe('vocalLaneFor / vocalLanes', () => {
     const lanes = vocalLanes({
       lyrics: words(['heeeeey', 13.0, 15.5]),
       h3Packing: packed,
-      engine: 'h3',
       songSeconds: SONG_SECONDS
     });
     expect(lanes[0].spans[0].start).toBeCloseTo(13.0, 6);
@@ -597,7 +467,6 @@ describe('vocalLaneFor / vocalLanes', () => {
     const lanes = vocalLanes({
       lyrics: words(['one', 1.0, 1.3], ['two', 1.6, 1.9], ['three', 3.0, 3.4]),
       h3Packing: packed,
-      engine: 'h3',
       songSeconds: SONG_SECONDS
     });
     // 1.3 → 1.6 is 0.30 s and joins; 1.9 → 3.0 is 1.10 s and splits.
@@ -618,31 +487,19 @@ describe('vocalLaneFor / vocalLanes', () => {
     const lanes = vocalLanes({
       lyrics: words(['sung', 1.0, 2.0], ['later', 20.0, 21.0]),
       h3Packing: packed,
-      engine: 'h3',
       songSeconds: SONG_SECONDS
     });
     expect(lanes.every((l) => l.spans.length === 0)).toBe(true);
   });
 
-  /** ⚠️ No transcript, no packing or not H3 ⇒ nothing sent ⇒ the server keeps the prompt it had. */
+  /** ⚠️ No transcript or no packing ⇒ nothing sent ⇒ the server keeps the prompt it had. */
   it('sends nothing when there is nothing measured', () => {
     const { packed } = sealedByFate(2);
-    expect(vocalLanes({ lyrics: [], h3Packing: packed, engine: 'h3', songSeconds: 100 })).toEqual(
-      []
-    );
+    expect(vocalLanes({ lyrics: [], h3Packing: packed, songSeconds: 100 })).toEqual([]);
     expect(
       vocalLanes({
         lyrics: words(['x', 1, 2]),
         h3Packing: [],
-        engine: 'h3',
-        songSeconds: 100
-      })
-    ).toEqual([]);
-    expect(
-      vocalLanes({
-        lyrics: words(['x', 1, 2]),
-        h3Packing: packed,
-        engine: 'ltx25',
         songSeconds: 100
       })
     ).toEqual([]);
@@ -655,7 +512,6 @@ describe('shotContext vocal lane', () => {
     return {
       clips,
       c: ctx({
-        engine: 'h3',
         clips,
         h3Packing: packed,
         h3References: [SOUNDTRACK_REF],

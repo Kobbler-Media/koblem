@@ -4,10 +4,10 @@
   import H3PlanEcho from './H3PlanEcho.svelte';
   import type { HeldClip } from '#lib/director/renders.ts';
   import type { RenderTier, TierPreference } from '#lib/director/tier.ts';
-  import type { DirectorClip, JobKind, LtxBankListing } from '#lib/api/client.ts';
+  import type { JobKind } from '#lib/api/client.ts';
   import QueueChip from '#lib/components/queue/QueueChip.svelte';
   import type { EnqueueLike, QueueSubmitOptions } from '#lib/queue/options.ts';
-  import { DEFAULT_VOCAB, UNAVAILABLE, type EngineVocab } from '#lib/director/engine.ts';
+  import { DEFAULT_VOCAB, H3_HISTORY_SERVICE, type EngineVocab } from '#lib/director/engine.ts';
   import { formatDuration, type H3Telemetry } from '#lib/director/h3-telemetry.ts';
   import type { H3Plan } from '#lib/director/h3-plan.ts';
   import type { Generation } from '#lib/types.ts';
@@ -16,7 +16,6 @@
   // per-shot clips that landed before it, the live progress of anything in flight, and the
   // dispatch buttons that are only reachable once you are looking at the output.
   let {
-    continueFromLast = $bindable(),
     previewShots = $bindable(),
     cutSource,
     resultUrl,
@@ -25,7 +24,6 @@
     proxyShots,
     proxyW,
     proxyH,
-    previewFullRes,
     outW,
     outH,
     running,
@@ -39,16 +37,13 @@
     telemetry = null,
     h3Plan = null,
     vocab = DEFAULT_VOCAB,
-    historyService = 'ltx-video',
     reachableNote = null,
     promptedCount,
     queueKind,
     queueOptions = $bindable(),
     queueAccepted,
     nothingToRender,
-    continueMisaligned,
-    v2vMissingSource,
-    priorRenders,
+    hasPriorRender,
     summary,
     summaryStale,
     summarizing,
@@ -58,14 +53,7 @@
     tierPref,
     renderTier,
     narrow,
-    resume = true,
-    resumeNote,
-    canRetake = true,
     retakeNote = '',
-    bank = null,
-    bankBusy = false,
-    bankError = null,
-    onloadbank = null,
     expectedShots,
     partialShotNo,
     onrenderunit,
@@ -79,7 +67,6 @@
     ontier,
     onrestore
   }: {
-    continueFromLast: boolean;
     previewShots: number;
     /** The cut this client plays — proxy substitutes only on the proxy tier. */
     cutSource: { url: string; proxy: boolean } | null;
@@ -87,7 +74,7 @@
     proxyResultUrl: string | null;
     partialShots: HeldClip[];
     proxyShots: HeldClip[];
-    /** The canvas a PREVIEW renders at — equal to the output canvas when `previewFullRes`. */
+    /** The canvas a PREVIEW renders at — equal to the output canvas. */
     proxyW: number;
     proxyH: number;
     /**
@@ -95,7 +82,6 @@
      * PREDICTIVE of the final render (same latent shape ⇒ byte-identical initial noise ⇒ the same
      * framing and the same audio bed) and it is not smaller to stream. "Sooner", not "rougher".
      */
-    previewFullRes: boolean;
     outW: number;
     outH: number;
     running: boolean;
@@ -109,10 +95,8 @@
     /**
      * The engine's own live job telemetry, or `null` on an engine that reports none.
      *
-     * 🔴 It does not replace `progressPct` — that is the editor's own elapsed-vs-last-render
-     * estimate and is the ONLY progress an LTX render has. This is added beside it, and every
-     * member is independently nullable: absence means unknown, never zero. Only MiniMax-H3 fills
-     * it in, so the LTX drawer is unchanged.
+     * 🔴 It does not replace `progressPct`, the editor's own elapsed-vs-last-render estimate. Every
+     * member is independently nullable: absence means unknown, never zero.
      */
     telemetry: H3Telemetry | null;
     /**
@@ -122,15 +106,6 @@
     h3Plan: H3Plan | null;
     /** What this engine calls its units — forwarded to `H3PlanEcho`. See `EngineVocab`. */
     vocab?: EngineVocab;
-    /**
-     * Which `generations` service the History list reads. See `historyServiceFor`.
-     *
-     * 🔴 A prop rather than a constant because the two engines file renders under DIFFERENT
-     * services, and asking for the wrong one returns an empty list rather than an error: this was
-     * hardcoded to `ltx-video`, so H3 projects showed no history at all while their rows accumulated
-     * under `minimax-h3`. The default keeps every LTX caller unchanged.
-     */
-    historyService?: string;
     /**
      * The engine says this box currently tops out below the spec cap and some generation in this
      * timeline is over it. A WARNING string, or `null` — including when the engine reports no
@@ -143,9 +118,8 @@
     queueOptions: QueueSubmitOptions;
     queueAccepted: EnqueueLike | null;
     nothingToRender: boolean;
-    continueMisaligned: boolean;
-    v2vMissingSource: DirectorClip[];
-    priorRenders: { job_id: string; serverJobId: string | null; label: string; segments: number }[];
+    /** This tier has a render on disk, so there is something to retake. */
+    hasPriorRender: boolean;
     summary: string | null;
     summaryStale: boolean;
     summarizing: boolean;
@@ -155,56 +129,10 @@
     tierPref: TierPreference;
     renderTier: RenderTier;
     narrow: boolean;
-    /**
-     * Whether this DEPLOYMENT can continue a render from a banked prefix at all.
-     *
-     * False on MiniMax-H3, which keeps no latent bank, and false on an LTX-2.5 box whose bank
-     * directory is unset — the capability alone was not enough, because the same 2.5 build answers
-     * 501 to `resume_job_id` without one. `resumeAvailable` is what the caller reads. Undrawn, the
-     * tick-box is a live control setting a flag that is then dropped or refused: the user asks for
-     * an incremental render and silently gets a full one, at full cost, with no way to tell.
-     */
-    resume?: boolean;
-    /**
-     * WHY there is no continue tick-box, when there is none.
-     *
-     * Passed in rather than looked up from a map here: the two engines that lack a bank lack it
-     * for different reasons, and printing H3's explanation on an LTX-2.5 project would answer the
-     * question by naming a model the project is not rendering on. Defaults to H3's, which is the
-     * only engine that had this before.
-     */
-    resumeNote?: string;
-    /**
-     * This deployment can re-roll ONE unit. Not the same question as {@link resume}: H3 renders a
-     * generation on its own with no bank at all, while an LTX chain reaches its retake through one.
-     */
-    canRetake?: boolean;
-    /**
-     * What a retake does to the units AFTER the one it re-renders. See `retakeTailNote`.
-     *
-     * 🔴 It is not the same answer on every engine and the difference is worth a render: LTX-2.3
-     * end-pins the banked tail to the retaken shot's new final frame, LTX-2.5 restores the tail as
-     * it was. Saying "splices it back in" on the second is a promise the engine does not make, and
-     * the drift it hides only shows up when somebody watches the join.
-     */
+    /** What a retake does to the units AFTER the one it re-renders. See `RETAKE_NOTE`. */
     retakeNote?: string;
     /**
-     * The engine's latent bank as it is on disk, once it has been asked for. `null` until then.
-     *
-     * 🔴 Not derivable from `priorRenders`. A resume id lives in the saved document forever; the
-     * latents it names are dropped by a byte-bounded, newest-first-keep sweep, so a render old
-     * enough to have been swept is no longer resumable however recently it was watched — and the
-     * tick-box above cannot tell. The resume still "works": it re-renders the whole prefix at full
-     * cost and reports itself as a continue.
-     */
-    bank?: LtxBankListing | null;
-    bankBusy?: boolean;
-    bankError?: string | null;
-    /** Read the bank. `null` where this deployment has none to read — the section is then absent. */
-    onloadbank?: (() => void) | null;
-    /**
-     * How many RENDER UNITS this tier is supposed to end up with — prompted shots on LTX,
-     * packed generations on H3. `0` = unknown, and the gap readout stays quiet.
+     * How many RENDER UNITS this tier is supposed to end up with — packed generations. `0` = unknown, and the gap readout stays quiet.
      *
      * 🔴 Without it "12 rendered" has no denominator, and a run that died at generation 12 of 16
      * is indistinguishable from a complete one. On a ~16-generation cut that is the difference
@@ -214,10 +142,9 @@
     /** Engine-space index → the RAW editor shot number, so labels match the stage slate. */
     partialShotNo: (filteredIdx: number) => number;
     /**
-     * Render the one missing unit at `filteredIdx`, on the FINAL tier. Null when this engine
-     * cannot render a single unit on its own (LTX renders a prefix, not a hole).
+     * Render the one missing unit at `filteredIdx`, on the FINAL tier.
      */
-    onrenderunit: ((filteredIdx: number) => void) | null;
+    onrenderunit: (filteredIdx: number) => void;
     onclose: () => void;
     /** Open one of the per-shot clips in the stage. */
     onshot: (filteredIdx: number) => void;
@@ -245,11 +172,6 @@
   const PARTIAL_CAP = 6;
   let showAllFinal = $state(false);
   let showAllProxy = $state(false);
-
-  /** Enough keys to recognise the last render or two; the listing is engine-wide and can be long. */
-  const BANK_KEYS_SHOWN = 12;
-  const gb = (bytes: number): string =>
-    bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 
   /** The visible tail of a strip. */
   function capStrip(shots: HeldClip[], all: boolean): HeldClip[] {
@@ -323,13 +245,10 @@
       {#each missing as idx (idx)}
         <button
           class="btn sm"
-          onclick={() => onrenderunit?.(idx)}
-          disabled={!onrenderunit}
-          title={onrenderunit
-            ? 'Render only this one — everything else is already on disk'
-            : 'This engine renders a prefix, not a single unit — use “render through” this shot'}
+          onclick={() => onrenderunit(idx)}
+          title="Render only this one — everything else is already on disk"
         >
-          {onrenderunit ? 'Render' : 'Shot'}
+          Render
           {partialShotNo(idx)}
         </button>
       {/each}
@@ -345,24 +264,6 @@
     </div>
     <div class="render-grid">
       <div>
-        {#if v2vMissingSource.length > 0 || (continueFromLast && continueMisaligned)}
-          <div class="warns">
-            {#if v2vMissingSource.length > 0}<div class="wrow">
-                ⚠ <span>
-                  {v2vMissingSource.length} v2v shot{v2vMissingSource.length > 1
-                    ? 's have'
-                    : ' has'} no source — render{v2vMissingSource.length > 1 ? '' : 's'} as plain text-to-video
-                  until you attach one.
-                </span>
-              </div>{/if}
-            {#if continueFromLast && continueMisaligned}<div class="wrow">
-                ⚠ <span>
-                  Continue-from-last can't line up (shots were reordered/edited), so this run
-                  renders the whole cut fresh.
-                </span>
-              </div>{/if}
-          </div>
-        {/if}
         {#if cutSource}
           <!-- svelte-ignore a11y_media_has_caption -->
           <video
@@ -374,9 +275,8 @@
           ></video>
           {#if cutSource.proxy}
             <p class="hint" style="margin-top:6px">
-              Playing the <b>{previewFullRes ? 'preview' : 'proxy'}</b> cut ({proxyW}×{proxyH}){previewFullRes
-                ? ' — same canvas and seed as the final, fewer steps'
-                : ''}{resultUrl ? ' — the full-resolution cut is below' : ''}.
+              Playing the <b>preview</b> cut ({proxyW}×{proxyH}) — same canvas and seed as the
+              final, fewer steps{resultUrl ? ' — the full-resolution cut is below' : ''}.
             </p>
           {/if}
         {:else}
@@ -387,9 +287,7 @@
         {#if partialShots.length > 0 && !resultUrl}
           <!-- Progressive delivery: each shot appears here the instant the engine finishes it,
                while the rest of the chain renders. Replaced by the stitched result when it lands.
-               `shot.index` is the engine's PROMPT-FILTERED segment index (the API drops
-               empty-prompt segments — see shotStatus), so resolve it against the PROMPTED
-               clips by the editor. The label uses the RAW editor number (partialShotNo)
+               `shot.index` is the engine's generation index, resolved to a clip by the editor. The label uses the RAW editor number (partialShotNo)
                so it matches the stage slate and the timeline you clicked. -->
           <div class="partials-strip">
             <div class="partials-head">
@@ -409,9 +307,7 @@
                tier's clips are not downloaded on spec. -->
           <div class="partials-strip">
             <div class="partials-head">
-              {previewFullRes
-                ? `Preview · ${proxyW}×${proxyH} · same seed, fewer steps · with audio`
-                : `Proxy preview · ${proxyW}×${proxyH} · with audio`}
+              {`Preview · ${proxyW}×${proxyH} · same seed, fewer steps · with audio`}
             </div>
             {#if proxyResultUrl && !cutSource?.proxy}
               <!-- svelte-ignore a11y_media_has_caption -->
@@ -500,11 +396,7 @@
         {/if}
         <div class="inline-row" style="flex-wrap:wrap;gap:7px">
           <button class="btn sm primary" onclick={onrender} disabled={nothingToRender}>
-            {renderTier === 'proxy'
-              ? 'Preview all'
-              : continueFromLast && !continueMisaligned
-                ? 'Render new shots'
-                : 'Render all'}
+            {renderTier === 'proxy' ? 'Preview all' : 'Render all'}
           </button>
           <QueueChip kind={queueKind} bind:options={queueOptions} response={queueAccepted} />
           <span
@@ -520,13 +412,11 @@
             shots
             <button class="miniai" onclick={onquickpreview} disabled={nothingToRender}>Go</button>
           </span>
-          {#if priorRenders.length > 0}<button
+          {#if hasPriorRender}<button
               class="btn sm"
               onclick={onretakelast}
-              disabled={!canRetake}
-              title={canRetake
-                ? `A new seed for the last shot. It ${retakeNote}`
-                : (resumeNote ?? UNAVAILABLE.resume)}
+              disabled={false}
+              title={`A new seed for the last shot. It ${retakeNote}`}
             >
               Retake last shot
             </button>{/if}
@@ -537,76 +427,6 @@
               Download
             </a>{/if}
         </div>
-        {#if priorRenders.length > 0 && resume}
-          <label
-            class="field"
-            style="margin-top:11px;display:flex;flex-direction:row;align-items:center;gap:8px"
-          >
-            <input
-              type="checkbox"
-              bind:checked={continueFromLast}
-              disabled={running}
-              style="accent-color:var(--accent)"
-            /><span>Continue from last render — reuse rendered shots, only render new ones</span>
-          </label>
-        {:else if priorRenders.length > 0}
-          <!-- Explained where the control was, rather than left as an unexplained absence: "why
-               does it re-render everything" is the question this answers. -->
-          <p class="hint" style="margin-top:11px">{resumeNote ?? UNAVAILABLE.resume}</p>
-        {/if}
-        <!--
-          What the resume is actually resuming FROM, read off the engine's own disk.
-
-          🔴 The tick-box above is drawn from the saved document's resume id, which never expires.
-          The latents it names do: an entry is written when a segment completes and dropped by a
-          byte-bounded, newest-first-keep sweep, so a render old enough to have been swept resumes
-          into nothing — and "resuming" it re-renders the whole prefix at full cost while reporting
-          itself as a continue. Nothing koblem holds can answer that; only the engine can, so this
-          asks it. On demand, because it is a live round trip and no other readout needs one.
-        -->
-        {#if onloadbank}
-          <div style="margin-top:11px">
-            <div class="inline-row">
-              <button class="btn sm" onclick={onloadbank} disabled={bankBusy}>
-                {bankBusy ? 'Reading…' : bank ? 'Re-read the bank' : 'Check the latent bank'}
-              </button>
-              {#if bank}
-                <span class="hint">
-                  {bank.count}
-                  {bank.count === 1 ? 'segment' : 'segments'} · {gb(bank.bytes)} of {gb(
-                    bank.cap_bytes
-                  )}
-                </span>
-              {/if}
-            </div>
-            {#if bankError}
-              <p class="hint" style="color:var(--danger);margin-top:6px">{bankError}</p>
-            {:else if bank && bank.count === 0}
-              <p class="hint" style="margin-top:6px">
-                The bank is empty — every render here starts from the first shot, whatever the
-                continue tick-box says.
-              </p>
-            {:else if bank}
-              <p class="hint" style="margin-top:6px">
-                Newest first. A render whose keys are gone has been swept out and can no longer be
-                continued or retaken — it re-renders in full.
-              </p>
-              <div class="partials-row" style="flex-wrap:wrap">
-                {#each bank.entries.slice(0, BANK_KEYS_SHOWN) as e (e.key)}
-                  <span
-                    class="bank-key"
-                    title="{e.width}×{e.height} · {e.frames} frames · {gb(e.size_bytes)}"
-                  >
-                    {e.key}
-                  </span>
-                {/each}
-                {#if bank.entries.length > BANK_KEYS_SHOWN}
-                  <span class="hint">+{bank.entries.length - BANK_KEYS_SHOWN} more</span>
-                {/if}
-              </div>
-            {/if}
-          </div>
-        {/if}
         {#if summary}
           <div class="callout" style="margin-top:6px">
             {summary}
@@ -655,7 +475,7 @@
         {/if}
         <div class="eye" style="margin-bottom:10px">History</div>
         <GenerationHistory
-          service={historyService}
+          service={H3_HISTORY_SERVICE}
           refreshKey={historyKey}
           title=""
           onRestore={onrestore}
@@ -693,17 +513,5 @@
   }
   .h3-job.swap .h3-job-line b {
     color: var(--warning);
-  }
-  /* A bank key is a wire string an operator retypes when the engine 400s on one — monospaced and
-     selectable, never truncated into something that looks like a key and is not. */
-  .bank-key {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--muted);
-    padding: 2px 6px;
-    border: 1px solid var(--ring);
-    border-radius: 5px;
-    background: var(--bg-2);
-    user-select: all;
   }
 </style>

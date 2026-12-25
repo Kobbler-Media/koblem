@@ -95,8 +95,8 @@
     {
       group: 'Video prompt writers',
       key: 'sampling_ltx_video',
-      label: 'LTX / H3 prompt writer',
-      desc: 'Turns a short idea (plus reference stills) into the long video prompts LTX and H3 want.'
+      label: 'H3 prompt writer',
+      desc: 'Turns a short idea (plus reference stills) into the long video prompts H3 wants.'
     },
     {
       group: 'Video prompt writers',
@@ -192,12 +192,11 @@
   let aceServerUrl = $state('');
   let sa3ServerUrl = $state('');
   // MiniMax Music 3 — the `music3` plugin on comfy-api, so this is normally the SAME host as
-  // minimax_h3 (and ltx25). It is its own setting so it can be split onto another box later.
+  // minimax_h3. It is its own setting so it can be split onto another box later.
   let music3ServerUrl = $state('');
   let songgenServerUrl = $state('');
   let flux2ServerUrl = $state('');
   let krea2ServerUrl = $state('');
-  let ltx25ServerUrl = $state('');
   let minimaxH3ServerUrl = $state('');
   let flitoServiceUrl = $state('');
   let pixal3dServerUrl = $state('');
@@ -217,7 +216,6 @@
     | 'songgen'
     | 'flux2'
     | 'krea2'
-    | 'ltx'
     | 'minimax_h3'
     | 'flito'
     | 'pixal3d'
@@ -240,7 +238,6 @@
     songgen: initialTest(),
     flux2: initialTest(),
     krea2: initialTest(),
-    ltx: initialTest(),
     minimax_h3: initialTest(),
     flito: initialTest(),
     pixal3d: initialTest()
@@ -259,7 +256,6 @@
     songgen: '',
     flux2: '',
     krea2: '',
-    ltx: '',
     minimax_h3: '',
     flito: '',
     pixal3d: ''
@@ -329,7 +325,6 @@
       songgenServerUrl = (settings.songgen_server_url as string) || '';
       flux2ServerUrl = (settings.flux2_server_url as string) || '';
       krea2ServerUrl = (settings.krea2_server_url as string) || '';
-      ltx25ServerUrl = (settings.ltx25_server_url as string) || '';
       minimaxH3ServerUrl = (settings.minimax_h3_server_url as string) || '';
       flitoServiceUrl = (settings.flito_service_url as string) || '';
       pixal3dServerUrl = (settings.pixal3d_server_url as string) || '';
@@ -484,7 +479,6 @@
         songgen_server_url: songgenServerUrl,
         flux2_server_url: flux2ServerUrl,
         krea2_server_url: krea2ServerUrl,
-        ltx25_server_url: ltx25ServerUrl,
         minimax_h3_server_url: minimaxH3ServerUrl,
         flito_service_url: flitoServiceUrl,
         pixal3d_server_url: pixal3dServerUrl,
@@ -663,13 +657,6 @@
       placeholder: 'http://krea2:8080'
     },
     {
-      key: 'ltx',
-      label: 'Video (LTX-2.5)',
-      // The comfy-api shim, normally the SAME host as MiniMax-H3 and Music 3 — three plugins in
-      // one container. Its own setting so it can be split onto another box later.
-      placeholder: 'http://comfy-api:8190'
-    },
-    {
       key: 'minimax_h3',
       label: 'Video + audio (MiniMax-H3)',
       placeholder: 'http://minimax-h3:8080'
@@ -712,8 +699,6 @@
         return flux2ServerUrl;
       case 'krea2':
         return krea2ServerUrl;
-      case 'ltx':
-        return ltx25ServerUrl;
       case 'minimax_h3':
         return minimaxH3ServerUrl;
       case 'flito':
@@ -756,9 +741,6 @@
         break;
       case 'krea2':
         krea2ServerUrl = v;
-        break;
-      case 'ltx':
-        ltx25ServerUrl = v;
         break;
       case 'minimax_h3':
         minimaxH3ServerUrl = v;

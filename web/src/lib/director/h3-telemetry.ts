@@ -3,8 +3,7 @@
  *
  * 🔴 **The one rule this module exists to enforce: absence is UNKNOWN, never zero.**
  *
- * Every field here is optional on the wire and simply not present on an LTX job — that engine has
- * no numeric progress at all, and never will (see `LtxJobStatus`). A reader that defaults them to 0
+ * Every field here is optional on the wire and absent until the shim reports it (see `LtxJobStatus`). A reader that defaults them to 0
  * renders "step 0 of 0" and a progress bar at 0%, which on a bar is indistinguishable from a render
  * that has not started and, at the far end, from one that has finished. So every number below is
  * `number | null` and every label is `string | null`; a caller draws nothing rather than drawing a
@@ -20,14 +19,11 @@
  * step counter does not move and nothing is emitted. Undrawn, that is minutes of silence that looks
  * exactly like a hang — and a user who reads it as one cancels an hour-old render. Named, it is a
  * checkpoint swap with an end.
- *
- * LTX is unaffected by everything here: its jobs carry none of these keys, `hasH3Telemetry` is
- * false, and the LTX path keeps its own elapsed/estimate progress notion untouched.
  */
 
 import type { H3Phase, LtxJobStatus } from '#lib/api/client.ts';
 import { planReloads, type H3GenerationPlan, type H3Plan } from './h3-plan';
-import { vocabFor } from './engine';
+import { DEFAULT_VOCAB } from './engine';
 
 /**
  * What one render is CALLED in the sentences below — `"shot"`.
@@ -37,7 +33,7 @@ import { vocabFor } from './engine';
  * `generation_plans` and `DirectorH3Generation` all keep their names, because they are the wire and
  * the document rather than the label. See `EngineVocab`.
  */
-const UNIT = vocabFor('h3').renderUnit;
+const UNIT = DEFAULT_VOCAB.renderUnit;
 
 /** A finite, non-negative number off the wire, or null. Absence, nulls and NaN all mean unknown. */
 function num(v: number | null | undefined): number | null {
@@ -105,13 +101,11 @@ export interface H3Telemetry {
 }
 
 /**
- * Read an H3 job's telemetry. Safe on an LTX job and on a null one — both give `known: false` and
+ * Read an H3 job's telemetry. Safe on a job that has reported nothing and on a null one — both give `known: false` and
  * nothing but nulls, so a component can call it unconditionally and gate on `known`.
  *
  * `generationCount` comes from `segments`, which on H3 counts GENERATIONS (the render unit), not
- * shots. It is only reported when the job also carried a `generation_index`: an LTX job has a
- * `segments` too, and reading it here would invent a generation count for an engine with no
- * generations.
+ * shots. It is only reported when the job also carried a `generation_index`.
  */
 export function readH3Telemetry(job: LtxJobStatus | null | undefined): H3Telemetry {
   // An empty/whitespace phase is normalised to null: it is a shim that sent the key with nothing in

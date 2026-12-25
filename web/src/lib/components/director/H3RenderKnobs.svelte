@@ -197,7 +197,7 @@
   }
 
   /** The ×32 grid is model law here — reported, never snapped. See `checkCanvas` in `./engine`. */
-  const canvasProblem = $derived(width && height ? checkCanvas('h3', width, height).error : null);
+  const canvasProblem = $derived(width && height ? checkCanvas(width, height).error : null);
   function setCanvas(w: number, h: number) {
     const ww = Number.isFinite(w) && w > 0 ? Math.round(w) : 0;
     const hh = Number.isFinite(h) && h > 0 ? Math.round(h) : 0;

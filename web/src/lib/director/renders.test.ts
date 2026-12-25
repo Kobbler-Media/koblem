@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  adoptCompletedBank,
-  bankedResumeTarget,
   clipKey,
-  dispatchIsProjectEngine,
   harvestSettled,
   jobClipKey,
   mediaIsFragment,
@@ -126,157 +123,6 @@ describe('planCutHydration', () => {
   });
 });
 
-describe('bankedResumeTarget', () => {
-  const banked = (
-    tier: string,
-    shot_index: number,
-    latent_job_id: string | null,
-    engine: string | null = 'ltx'
-  ) => ({
-    tier,
-    shot_index,
-    latent_job_id,
-    engine
-  });
-
-  /** 🔴 THE BLOCKER: a second continue used to be a hard 400. The engine resolves `resume_job_id`
-   *  by walking `"<job>:<segment>"` from segment 0, and a continue banks only the shots it rendered
-   *  under a fresh id — so job B's bank holds 5-6 and no segment 0 at all. LTX-2.3 masked it by
-   *  aliasing the fresh id back onto the bank it continued; LTX-2.5 has no alias. */
-  it('names the chain that banked shot 0, not the newest chain in the tier', () => {
-    const rows = [
-      banked('final', -1, 'srv-b'),
-      banked('final', 0, 'srv-a'),
-      banked('final', 4, 'srv-a'),
-      banked('final', 5, 'srv-b'),
-      banked('final', 6, 'srv-b')
-    ];
-    expect(bankedResumeTarget(rows, 'final', 'ltx')).toBe('srv-a');
-  });
-
-  /** Three continues deep the tier spans three banks, and the answer must not drift with the last
-   *  one — that is the chain length the fix has to survive. */
-  it('holds still across a chain of continues', () => {
-    const rows = [banked('final', 0, 'srv-a')];
-    for (const [shot, job] of [
-      [5, 'srv-b'],
-      [7, 'srv-c'],
-      [9, 'srv-d']
-    ] as const) {
-      rows.push(banked('final', shot, job));
-      expect(bankedResumeTarget(rows, 'final', 'ltx')).toBe('srv-a');
-    }
-  });
-
-  /** The two tiers are independent chains with independent banks. */
-  it('answers per tier', () => {
-    const rows = [banked('final', 0, 'srv-final'), banked('proxy', 0, 'srv-proxy')];
-    expect(bankedResumeTarget(rows, 'proxy', 'ltx')).toBe('srv-proxy');
-    expect(bankedResumeTarget(rows, 'final', 'ltx')).toBe('srv-final');
-  });
-
-  /** A row from before the column existed says nothing — the caller keeps the id it holds rather
-   *  than downgrading a working resume to a full re-render of the prefix. */
-  it('is null when shot 0 names no chain', () => {
-    expect(bankedResumeTarget([banked('final', 0, null)], 'final', 'ltx')).toBeNull();
-    expect(bankedResumeTarget([banked('final', 3, 'srv-a')], 'final', 'ltx')).toBeNull();
-    expect(bankedResumeTarget([], 'final', 'ltx')).toBeNull();
-  });
-
-  /** 🔴 The engine picker sits above a project that has already rendered, and the two LTX
-   *  deployments keep separate job stores — so after a switch every id in these rows is a 404 at
-   *  the far end. A row that cannot say which store it belongs to is in the same position. */
-  it('never names a chain another engine banked', () => {
-    const rows = [banked('final', 0, 'srv-23', 'ltx')];
-    expect(bankedResumeTarget(rows, 'final', 'ltx25')).toBeNull();
-    expect(bankedResumeTarget(rows, 'final', 'h3')).toBeNull();
-    expect(bankedResumeTarget([banked('final', 0, 'srv-x', null)], 'final', 'ltx')).toBeNull();
-    // Switching back reaches it again: the rows keep their own engine, so nothing was lost.
-    expect(bankedResumeTarget(rows, 'final', 'ltx')).toBe('srv-23');
-  });
-
-  /** Both engines' rows coexist once a project has rendered on each, and each engine takes its own. */
-  it('picks this engine`s chain out of a tier that holds two', () => {
-    const rows = [banked('final', 0, 'srv-23', 'ltx'), banked('final', 0, 'srv-25', 'ltx25')];
-    expect(bankedResumeTarget(rows, 'final', 'ltx')).toBe('srv-23');
-    expect(bankedResumeTarget(rows, 'final', 'ltx25')).toBe('srv-25');
-  });
-});
-
-describe('adoptCompletedBank', () => {
-  const completion = (over: Partial<Parameters<typeof adoptCompletedBank>[0]> = {}) =>
-    adoptCompletedBank({
-      dispatchEngine: 'ltx',
-      projectEngine: 'ltx',
-      pending: null,
-      banked: 'srv-23',
-      held: null,
-      ...over
-    });
-
-  /** The ordinary render: a fresh chain adopts the dir the engine banked into. */
-  it('adopts the fresh chain a render banked', () => {
-    expect(completion()).toEqual({ resumeJobId: 'srv-23', adopt: true });
-  });
-
-  /** A resume keeps the id it resumed FROM — the fresh one a continue mints holds no segment 0. */
-  it('keeps the resumed target over the id the continue minted', () => {
-    expect(completion({ pending: 'srv-a', banked: 'srv-b' })).toEqual({
-      resumeJobId: 'srv-a',
-      adopt: true
-    });
-  });
-
-  /** An engine that reports no dir of its own leaves the editor holding what it had. */
-  it('falls back to the held id when the job names no bank', () => {
-    expect(completion({ banked: null, held: 'srv-old' })).toEqual({
-      resumeJobId: 'srv-old',
-      adopt: true
-    });
-  });
-
-  /**
-   * 🔴 THE BLOCKER, and it is one click: render on `ltx`, open Settings mid-render, switch to
-   * `ltx25`. `changeEngine` correctly clears the persisted targets, and then the 2.3 render finishes
-   * and puts its 2.3 dir id back — onto a project now on 2.5, made durable by the autosave beside
-   * it. Nothing downstream rescues that: `bankedResumeTarget` rightly answers `null` against
-   * `ltx`-stamped rows, and `null` never clears a held id.
-   */
-  it('banks nothing when the project left the engine the render was dispatched to', () => {
-    expect(completion({ projectEngine: 'ltx25', pending: 'srv-a' })).toEqual({
-      resumeJobId: null,
-      adopt: false
-    });
-    expect(completion({ projectEngine: 'h3', held: 'srv-old' })).toEqual({
-      resumeJobId: 'srv-old',
-      adopt: false
-    });
-  });
-
-  /** A render adopted from a session that recorded no engine cannot claim one: unknown is not a
-   *  match, exactly as a row with no `engine` names no chain. The next read of the durable rows
-   *  supplies the id when it really is this engine's. */
-  it('treats an unknown dispatch engine as foreign', () => {
-    expect(completion({ dispatchEngine: null, held: 'srv-old' })).toEqual({
-      resumeJobId: 'srv-old',
-      adopt: false
-    });
-  });
-});
-
-describe('dispatchIsProjectEngine', () => {
-  /** The failure branch of a render reads this too: a render that no longer speaks for the project
-   *  may not clear the tier's resume target any more than it may install one. Table-driven because
-   *  the point is that all three answers are the SAME rule the completion takes. */
-  it.each([
-    ['ltx', 'ltx', true],
-    ['ltx', 'ltx25', false],
-    [null, 'ltx', false]
-  ] as const)('dispatch %s against project %s → %s', (dispatch, project, expected) => {
-    expect(dispatchIsProjectEngine(dispatch, project)).toBe(expected);
-  });
-});
-
 describe('harvestSettled', () => {
   /** `/active` holds a finished render until its harvest lands — that signal is what replaces the
    *  client's blind 2s sleep. */
@@ -308,8 +154,7 @@ describe('mediaIsFragment', () => {
     expect(mediaIsFragment(false, true)).toBe(true);
   });
 
-  /** Not all engines publish the flag — the C++ `ltx-video` engine publishes neither it nor a
-   *  render window — so a false/absent one must read as "nothing to add", never as a correction.
+  /** A false/absent flag must read as "nothing to add", never as a correction.
    *  ⚠️ An H3 single-generation retake is NOT an example any more: koblem ORs the job's shot offset
    *  into the status body (`LtxJob::delivers_fragment`), so a client that only watched it is told. */
   it('never lets a silent engine unset the dispatcher', () => {

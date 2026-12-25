@@ -9,7 +9,6 @@
   import { cachedFrame, clearFrameCache } from '#lib/director/frame-grab.ts';
   import { onMount, onDestroy } from 'svelte';
   import { blobToMonoSamples, uid } from '@koblibs/ui';
-  import { framesFromSeconds } from '#lib/ltx/frames.ts';
   import { adoptedElapsedSec } from '#lib/ltx/elapsed.ts';
   import { downscaleImageToBlob } from '#lib/ltx/downscaleImage.ts';
   import ChatModal from '#lib/components/director/ChatModal.svelte';
@@ -19,11 +18,9 @@
   import RendersDrawer from '#lib/components/director/RendersDrawer.svelte';
   import RenderScopeDialog from '#lib/components/director/RenderScopeDialog.svelte';
   import StoryPanel from '#lib/components/director/StoryPanel.svelte';
-  import CastPanel from '#lib/components/director/CastPanel.svelte';
   import ReferencesPanel from '#lib/components/director/ReferencesPanel.svelte';
   import AutoDirectPanel from '#lib/components/director/AutoDirectPanel.svelte';
   import RevisePanel from '#lib/components/director/RevisePanel.svelte';
-  import ShotPromptPane from '#lib/components/director/ShotPromptPane.svelte';
   import AppBar from '#lib/components/director/AppBar.svelte';
   import StageViewer from '#lib/components/director/StageViewer.svelte';
   import RailDock from '#lib/components/director/RailDock.svelte';
@@ -41,10 +38,7 @@
     type TierPreference
   } from '#lib/director/tier.ts';
   import {
-    adoptCompletedBank,
-    bankedResumeTarget,
     clipKey,
-    dispatchIsProjectEngine,
     harvestSettled,
     jobClipKey,
     mediaIsFragment,
@@ -60,24 +54,16 @@
     splitClipAt,
     type ClipSelection
   } from '#lib/director/clip-ops.ts';
+  import { compileTimeline } from '#lib/director/compile.ts';
   import {
-    compileForDelivery,
-    compileTimeline,
-    type CompiledTimeline
-  } from '#lib/director/compile.ts';
-  import {
+    H3,
+    H3_DEFAULT_CANVAS,
     H3_FPS,
-    capabilities,
-    capitalise,
+    RETAKE_NOTE,
     h3MaxFrames,
-    historyServiceFor,
     reachableCeilingNote,
-    reframeForEngine,
-    beatsAvailable,
-    resumeAvailable,
-    retakeTailNote,
-    unavailableFor,
-    type DirectorEngine
+    snapFrames,
+    type EngineVocab
   } from '#lib/director/engine.ts';
   import { ltxReceipt } from '#lib/queue/ltx-receipt.ts';
   import { watchLiveJobs, type LiveWatch } from '#lib/queue/live.ts';
@@ -115,14 +101,9 @@
   } from '#lib/director/h3-soundtrack.ts';
   import { applyH3Reply, h3DraftFrom } from '#lib/director/h3-llm.ts';
   import { defaultRoleFor } from '#lib/director/h3-roles.ts';
-  import { isV2v, v2vSourceOf } from '#lib/director/continuity.ts';
   import { moveShot, shotStateLabel } from '#lib/director/shot-list.ts';
   import { emptyStory, readTimelineDoc } from '#lib/director/timeline-doc.ts';
-  import {
-    layoutClips,
-    ltxDeliveredSeconds,
-    toAuthoredSeconds
-  } from '#lib/director/timeline-layout.ts';
+  import { layoutClips, toAuthoredSeconds } from '#lib/director/timeline-layout.ts';
   import {
     applyChatActions,
     applyH3ChatActions,
@@ -137,7 +118,6 @@
     type H3ChatTarget
   } from '#lib/director/chat.ts';
   import {
-    beatWordsFor,
     editorShots,
     shotContext,
     shotHeading,
@@ -146,20 +126,8 @@
     vocalLanes,
     type PromptContext
   } from '#lib/director/prompt-context.ts';
-  import {
-    SCRIPT_PASS_MAX_UNITS,
-    scriptPassBrief,
-    scriptPassOutcome,
-    scriptPassSeconds,
-    type ScriptPassUnit
-  } from '#lib/director/script-pass.ts';
-  import {
-    clipAtPromptedIndex,
-    promptedClips,
-    promptedIndexOf,
-    shotNumberAtPromptedIndex,
-    shotStatusIn
-  } from '#lib/director/shot-status.ts';
+  import { SCRIPT_PASS_MAX_UNITS, type ScriptPassUnit } from '#lib/director/script-pass.ts';
+  import { shotStatusIn } from '#lib/director/shot-status.ts';
   import ContinuityPanel from '#lib/components/director/ContinuityPanel.svelte';
   import {
     continuityOf,
@@ -167,26 +135,7 @@
     type UnitContinuity,
     type UnitTakes
   } from '#lib/director/take-continuity.ts';
-  import { startsFresh } from '#lib/director/continuity.ts';
-  import {
-    DEFAULT_BASE_SAMPLER,
-    DEFAULT_BASE_SIGMAS,
-    DETAIL_STRENGTH_DEFAULT,
-    PREVIEW_TIERS,
-    RATIO_MULT,
-    RES_PRESETS,
-    baseStepsFromSigmas,
-    newStage,
-    planResolution,
-    profileFactors,
-    sizeKeyFor,
-    sizeTiersFor,
-    snap32,
-    snapDivisorFor,
-    snapTargetFor,
-    type CustomStage,
-    type ResPreset
-  } from '#lib/director/resolution.ts';
+  import { SIZE_TIERS, snap32 } from '#lib/director/resolution.ts';
   import '#lib/director/workspace.css';
   // ⚠️ AFTER workspace.css, always. `.dwm` mounts inside `.dw` to inherit its token layer, so the
   // two sheets share a namespace and a dozen class names; equal specificity means source order is
@@ -210,12 +159,7 @@
   } from '#lib/director/mobile.ts';
   import { tickLabel } from '#lib/director/timeline-ticks.ts';
   import {
-    getLtxVideoProps,
-    getLtxBank,
     getH3Props,
-    isH3Request,
-    ltxRequestOf,
-    submitLtxVideo,
     getLtxJob,
     fetchLtxClip,
     fetchH3Preview,
@@ -237,7 +181,6 @@
     type DirectorRenderItem,
     listDirectorTakes,
     selectDirectorTake,
-    promoteRenderStill,
     rebuildDirectorCut,
     critiqueDirectorProject,
     type DirectorTake,
@@ -256,7 +199,6 @@
     imageProps,
     fetchMediaBlob,
     ltxPromptFromLlm,
-    ltxVideoScriptFromLlm,
     type DirectorEditorShot,
     type ImageProps,
     type DirectorClip,
@@ -264,6 +206,7 @@
     type DirectorCharacter,
     type DirectorH3Generation,
     type DirectorH3Reference,
+    type H3GenerateRequest,
     type H3PromptDraft,
     type H3Props,
     type H3ReferenceKind,
@@ -273,45 +216,18 @@
     type DirectorPlanRequest,
     type StoryContext,
     type LyricWord,
-    type LtxBankListing,
     type LtxJobStatus,
-    type LtxVideoProps,
-    type LtxVideoGenerateRequest,
-    type LtxFrameDrop,
-    type LtxRuntimeLora,
-    type LtxUpscalerRatio,
-    type LtxQualityProfile,
-    type JobKind,
-    ltxIdentityRegime,
-    prepareDirectorReference
+    type JobKind
   } from '#lib/api/client.ts';
-  import { effectiveClipLoras, loraSummary, loraTriggers } from '#lib/director/loras.ts';
   import {
     pushSnapshot,
     restore as restoreSnapshot,
     snapshotOf,
     type Snapshot
   } from '#lib/director/history.ts';
-  import {
-    addCharacterToAllClips,
-    castForPrompting,
-    clipCharacters,
-    carriedCharacterIds,
-    clipRefCount,
-    frameDropAdvice,
-    identityAdvisory,
-    REF_SHARE_WARN,
-    refTokenShare,
-    newCharacter,
-    pruneClipCharacters,
-    resetClipCast,
-    resolveClipVariants,
-    roleAdvisory,
-    toggleClipCharacter,
-    worstClipRefCount
-  } from '#lib/director/characters.ts';
+  import { castForPrompting } from '#lib/director/characters.ts';
   import type { Generation } from '#lib/types.ts';
-  import { str, num, bool, arr, reattachNote } from '#lib/restore.ts';
+  import { num, arr, reattachNote } from '#lib/restore.ts';
 
   const ACTIVE_JOB_KEY = 'director-active-job';
   // Per-DEVICE, not per-project: which tier this client renders and streams is a property of the
@@ -369,196 +285,40 @@
               : ''
   );
 
-  let fps = $state(24);
-  // Global shot length → uniform segment_frames (see note). 7s = 169 frames (8*21+1) at 24fps:
-  // sized off the engine's measured 241-frame VRAM envelope minus the seam overlap, references
-  // and the rest of the per-request budget. LTX holds coherence to ~20s, so this is a memory
-  // ceiling, not a drift one.
+  // The model is defined at one rate, so this is not a setting.
+  const fps = H3_FPS;
+  /** Length a newly added shot starts at. */
   let shotSeconds = $state(7);
   // Unattended dailies review after a full render. Persisted on the timeline so the server can read
   // it with no editor open — that is what lets a render finishing at 3am review itself. Off by
   // default, so an existing project renders exactly as it always did.
-  // Whether the LLM may propose Prompt Relay beats — for the planner and for per-shot drafts.
-  // On by default; turn it off for a project that wants plain single-prompt shots, or when the
-  // planner is being beat-happy. Hand-placed beats are unaffected either way: this only governs
-  // what the model is allowed to SUGGEST, never what the editor already put on the timeline.
-  let beatsEnabled = $state(true);
-  // Project default for dropping the reference-contaminated opening frame of a t2v shot. "auto"
-  // lets the ENGINE decide how many frames — and, more importantly, WHETHER: it self-gates the trim
-  // off i2v / keyframe-at-0 / continuation shots and off shots with no references, so leaving this
-  // on costs nothing on a project that isn't affected. Off is for checkpoints that don't leak.
-  let frameDrop = $state<LtxFrameDrop>('auto');
-  // Project-level runtime LoRAs (the set every shot inherits unless it names its own). Orthogonal
-  // to `model`: a folded variant already CONTAINS its adapter, so sending the same one here would
-  // apply it twice. Round-tripped through the compiled `request.loras`, like steps/cfg/seed —
-  // there is no second copy on the timeline doc to drift out of sync with it.
-  let loras = $state<LtxRuntimeLora[]>([]);
   let critiqueEnabled = $state(false);
   let critiqueAutoRetake = $state(false);
   let critiqueMaxRetakes = $state(2);
   let critiqueThreshold = $state(0.6);
 
-  // width/height are the desired OUTPUT (target) resolution — the profile picks a smaller,
-  // cheaper base pass that upscales to this target (backend `dims_are_target`; see resolve_quality_plan
-  // in koblem/api ltx_video.rs). RES_PRESETS survives only to migrate OLD saved projects whose
-  // editor blob stored a named preset (see adoptTimeline); the live UI uses the profile-driven
-  // size tiers. `ratio` is the Standard profile's single upscale factor.
-  //
-  // resPreset persists only so OLD saved projects keep restoring their named preset (adoptTimeline).
-  // The live UI drives width/height directly via the size-tier dropdown and always saves "custom",
-  // so a reloaded project round-trips through its raw output dims.
-  let resPreset = $state<ResPreset>('custom');
-  let width = $state(RES_PRESETS['1080p'].w);
-  let height = $state(RES_PRESETS['1080p'].h);
-  let upscalerRatio = $state<LtxUpscalerRatio>(RES_PRESETS['1080p'].ratio);
-  // Human-readable note when snapping coerced the output — the fix for the "why did 1088 become
-  // 1152?" confusion. Null when nothing changed.
-  let snapNote = $state<string | null>(null);
-  // Snap the OUTPUT target to a multiple of the selected profile's `32 × upscale-factor`, so the
-  // base pass (target ÷ factor) is a clean ×32 and every intermediate ×2 stage stays on-grid.
-  // e.g. a 4× target must be ÷128 (1920×1088 → 1920×1152 for 4×; 1088 is fine for Standard/High ÷64).
-  function snapTargetToProfile() {
-    // 🔴 THE LTX UPSCALE LADDER ONLY. `snapDivisor` is `32 × the selected quality profile's total
-    // upscale factor` — 48 for ×1.5, 64 for ×2, 128 for 4× — and it exists so the base pass
-    // (target ÷ factor) lands back on ×32. H3 has no upscale chain and no quality profile, so
-    // applying it there enforces a divisor derived from a ladder the project does not have, and
-    // silently rewrites the canvas while doing it.
-    //
-    // H3's rule is the plain ×32 grid, and it is REPORTED rather than snapped: `checkCanvas` in
-    // `director/engine.ts` names the offending side and offers the legal neighbours, because 720
-    // and 1080 are the numbers people type and neither divides by 32.
-    if (!capabilities(engine).upscaleChain) {
-      snapNote = null;
-      return;
-    }
-    const snapped = snapTargetFor(width, height, snapDivisor, resPlan.factors.length);
-    width = snapped.width;
-    height = snapped.height;
-    snapNote = snapped.note;
-    markDirty();
-  }
-  // Switch quality profile while keeping the same named output tier where possible (re-sized for
-  // the new profile's factor) — so standard→4× stays on "1080p" instead of snapping into Custom.
-  // A Custom size falls back to snapping the raw dims (with the explanatory note).
-  function changeProfile(next: LtxQualityProfile) {
-    const keepTier = sizeSel; // read against the OLD profile before mutating
-    qualityProfile = next;
-    if (keepTier !== 'custom') {
-      const tier = sizeTiers.find((t) => t.key === keepTier); // now recomputed for the new profile
-      if (tier) {
-        width = tier.w;
-        height = tier.h;
-        snapNote = null;
-        markDirty();
-        return;
-      }
-    }
-    snapTargetToProfile();
-  }
+  /** The canvas every generation renders at. */
+  let width = $state(H3_DEFAULT_CANVAS.w);
+  let height = $state(H3_DEFAULT_CANVAS.h);
   // Pick a canonical output tier (already snapped for the current profile — so nothing snaps
   // silently) or reveal Custom size inputs.
   function selectSize(key: string) {
-    resPreset = 'custom';
     if (key === 'custom') {
       sizeCustom = true; // latch into custom so the W/H inputs show even if dims match a tier
-      snapNote = null;
       markDirty();
       return;
     }
-    const tier = sizeTiers.find((t) => t.key === key);
+    const tier = SIZE_TIERS.find((t) => t.key === key);
     if (tier) {
       sizeCustom = false;
       width = tier.w;
       height = tier.h;
-      snapNote = null;
       markDirty();
     }
   }
-  /**
-   * `engine` has moved — drop everything the editor holds that names the one it moved AWAY from.
-   *
-   * 🔴 A resume target is an opaque id in another service's job store, and the two LTX deployments
-   * share none of them: "a job id from one is a 404 on the other". These two are persisted in the
-   * saved document and rehydrated on load, so without this the tick-box and "Render this shot" kept
-   * quoting a 2.3 chain at LTX-2.5 — every shot of the render a 404, and `restore_selected_takes`
-   * stamping the same foreign ids onto every segment beside it. The rows keep their own engine
-   * (`0039`), so switching BACK finds the chain again; nothing is deleted here.
-   *
-   * 🔴 Called by EVERY mover of `engine` that leaves the editor's own state standing — the picker
-   * below and `applySnapshot`. That is the whole invariant: what this holds always belongs to the
-   * engine it is on. (`adoptTimeline` and `newProject` are not movers in that sense: they install a
-   * whole document, ids included.) Five rounds of "clear it at the site that moved it" each left the
-   * next path uncovered, so the rule is stated once and every mover takes it.
-   */
-  function dropEngineBankState() {
-    finalResumeJobId = null;
-    proxyResumeJobId = null;
-    // 🔴 And the targets of the render that is STILL GOING, which is the half that made clearing the
-    // two above insufficient: the completion re-installs a resume target from the job it watched,
-    // and the id it installs is the dir of the engine that ran it. `adoptCompletedBank` refuses that
-    // write outright (the picker is disabled mid-render, so this is the belt to its braces), and
-    // these two are what it would otherwise be handed.
-    pendingFinalResumeTarget = null;
-    pendingProxyResumeTarget = null;
-    // The banked prefixes those ids addressed. Left behind they would report a continue as aligned
-    // against shots the new engine has not rendered.
-    lastRenderPrompts = [];
-    proxyLastPrompts = [];
-    // Prior renders offered as v2v sources are named by the same engine dir id, and a shot pointed
-    // at one compiles it into `v2v_source` — so they are foreign the moment the engine moves,
-    // whether or not the new engine even has a v2v node. The shot keeps its mode and reports itself
-    // as needing a source (`v2vMissingSource`) rather than shipping an id nothing can resolve.
-    priorRenders = [];
-  }
-  /**
-   * The picker moved the engine: take the drop above, and take the clips' own prior-render sources
-   * with it — they are the same foreign dir id, and here the clips STAY (an undo step instead
-   * replaces them wholesale with a list the restored engine minted, which is why the loop is here
-   * rather than in `dropEngineBankState`).
-   *
-   * On the change event rather than in an `$effect`, exactly like the canvas reframe beside it in
-   * `SettingsSheet`: loading a project also moves `engine`, and an effect could not tell that apart
-   * from a switch — it would clear the ids `adoptTimeline` had just restored.
-   */
-  function changeEngine() {
-    dropEngineBankState();
-    for (const c of clips) c.v2v_prior_job_id = null;
-    // 🔴 Switching INTO H3 is a third door into the generation store: a document loaded as LTX keeps
-    // whatever `h3_generations` it carries, and `canonicaliseGenerationStore` is engine-gated (the
-    // canonical id is minted from an H3 packing, which only exists on H3). Without this line a store
-    // written by an older build would go straight from an LTX load to being written to — and a write
-    // to a generation whose id the packer no longer mints appends a second entry that adoption never
-    // picks, i.e. the edit comes back missing.
-    canonicaliseGenerationStore();
-    markDirty();
-  }
-  let model = $state<string | undefined>(undefined);
-  /**
-   * Which engine this PROJECT renders on. Next to `model` because it is the same category of
-   * thing — a property of the saved document that decides what the compiled request may contain,
-   * not a UI preference. Every control that only one engine has is gated on `caps` below.
-   */
-  let engine = $state<DirectorEngine>('ltx25');
-  const caps = $derived(capabilities(engine));
-  /**
-   * Hold the document's `fps` to what a fixed-rate engine actually renders at.
-   *
-   * 🔴 Nothing else did. An LTX project at 30 fps switched to H3 kept the 30 — while the packer
-   * computed every generation on `H3_FPS`, so the frame grid the length stepper walked and the one
-   * the packer snapped to were different grids, and every "N frames at M fps" line on screen named
-   * a rate the render would not use. Corrected in place rather than only on the picker, so a
-   * document that arrives inconsistent is right the moment it opens.
-   */
-  $effect(() => {
-    if (caps.fixedFps !== null && fps !== caps.fixedFps) fps = caps.fixedFps;
-  });
-  /**
-   * What this engine's units are CALLED on screen — `shot` on both, plus `cut` where a render holds
-   * several. Passed DOWN to every child that draws a label rather than each of them comparing
-   * engines: see `EngineVocab` in `lib/director/engine.ts` for why the render unit is a "shot" on
-   * H3 even though the type is `DirectorH3Generation`.
-   */
-  const vocab = $derived(caps.vocab);
+  /** What the engine's units are CALLED on screen — see `EngineVocab` in `lib/director/engine.ts`. */
+  const vocab: EngineVocab = H3.vocab;
+  const retakeNote = RETAKE_NOTE;
   /**
    * Show the {@link EngineVocab.renderUnit} the selected beat sits in.
    *
@@ -583,78 +343,22 @@
   let audioB64 = $state<string | null>(null);
   let waveDuration = $state(0);
 
-  // Advanced render controls (chain-global). undefined/empty ⇒ engine defaults
-  // (steps 8, cfg 1.0, seed random, no negative prompt).
-  let steps = $state<number | undefined>(undefined);
-  let cfgScale = $state<number | undefined>(undefined);
-  let negativePrompt = $state('');
-  let seed = $state<number | undefined>(undefined);
-
-  // Quality profile: Standard (default, byte-identical ver3), High, 4× Upscale, or Custom.
-  // Custom reveals the base-pass overrides + a repeatable upscale-stage editor below.
-  let qualityProfile = $state<LtxQualityProfile>('standard');
-  // Custom base pass overrides (only sent when profile === "custom"; else backend bakes them).
-  let customBaseSampler = $state(DEFAULT_BASE_SAMPLER);
-  let customBaseSigmasText = $state(DEFAULT_BASE_SIGMAS);
-  let customStages = $state<CustomStage[]>([newStage()]);
-  // "Detail / upscale strength": the final refine stage's renoise sigma0 for the baked High / 4×
-  // recipes (default 0.85 = the baked schedule). Only sent when moved off 0.85, so an untouched
-  // render stays byte-identical. Not applied to Standard (no upscale refine) or Custom (its
-  // per-stage sigmas are edited directly below).
-  let detailStrength = $state(DETAIL_STRENGTH_DEFAULT);
-  const customBaseSteps = $derived(baseStepsFromSigmas(customBaseSigmasText));
-  function addStage() {
-    customStages = [...customStages, newStage()];
-    snapTargetToProfile(); // stage count changed → re-snap the target for the new base factor
-  }
-  function removeStage(i: number) {
-    customStages = customStages.filter((_, j) => j !== i);
-    snapTargetToProfile();
-  }
-  // The resolution ladder for the selected profile: base pass → each ×N upscale → target output.
-  //
-  // 🔴 No factors at all where the engine has no ladder, which is the same gate `snapTargetToProfile`
-  // and every `SettingsSheet` row already take. Without it a fresh LTX-2.5 project — which starts on
-  // the LTX default `upscalerRatio: 'x2'` with the picker hidden — drew the ×2 ladder in the size
-  // dropdown ("1080p — 1920×1088 (base 960×544)") for a base pass that engine never renders, and
-  // snapped every offered tier to the ladder's ÷64 instead of the engine's own ×32 grid. It
-  // corrected itself only after a save and a reload, which is not a way to be right.
-  const resPlan = $derived(
-    planResolution(
-      width,
-      height,
-      caps.upscaleChain ? profileFactors(qualityProfile, upscalerRatio, customStages) : []
-    )
-  );
-  const snapDivisor = $derived(snapDivisorFor(resPlan.mult));
-  // Output = the target the ladder resolves to (what actually hits VRAM at decode). Surfaced for
-  // the OOM guard + readout.
-  const outW = $derived(resPlan.targetW);
-  const outH = $derived(resPlan.targetH);
-  const sizeTiers = $derived(sizeTiersFor(snapDivisor, resPlan.mult));
+  const outW = $derived(snap32(width));
+  const outH = $derived(snap32(height));
   // Explicit "Custom size…" latch. Without it, picking Custom while the dims still match a tier
   // (the usual case — you start on a tier) would instantly re-derive back to that tier and the
   // manual W/H inputs would never show. Set by selectSize("custom"), cleared when a tier is picked.
   let sizeCustom = $state(false);
   // The tier the current output matches, or "custom" (shows the manual W/H inputs). The latch wins
   // so an explicit Custom choice sticks even when the current dims happen to equal a tier.
-  const sizeSel = $derived(sizeCustom ? 'custom' : sizeKeyFor(sizeTiers, width, height));
-  // Continue an earlier render: the engine reuses its banked shots and renders only the
-  // newly-added tail shots (motion-continuous). Existing shots are NOT re-rendered — edits to
-  // them are ignored on a continue pass. Source = most recent completed render (priorRenders[0]).
-  let continueFromLast = $state(false);
-  // The non-empty prompts that were banked by the last render, in order. Continue is only valid
-  // when the current timeline still begins with this exact prefix (the engine lines new shots up
-  // after the banked ones — reorder/delete/edit within the prefix would misalign).
+  const sizeSel = $derived(
+    sizeCustom ? 'custom' : (SIZE_TIERS.find((t) => t.w === outW && t.h === outH)?.key ?? 'custom')
+  );
+  // The non-empty prompts of the last render, in order: what each shot's status is compared against.
   let lastRenderPrompts = $state<string[]>([]);
   let pendingRenderPrompts: string[] = [];
-  // The ENGINE server_job_id whose bank holds SEGMENT 0 of the FINAL prefix — what `resume_job_id`
-  // must be (the engine knows nothing of koblem's job ids; it resolves its own bank by this one,
-  // starting at segment 0). Persisted in the doc so "Render new shots" / "Render this shot" stay
-  // incremental across a reload. Mirrors proxyResumeJobId — see the resume-id note there. `null` →
-  // next render is a full prefix.
-  let finalResumeJobId = $state<string | null>(null);
-  let pendingFinalResumeTarget = $state<string | null>(null);
+  /** A finished render exists to retake the last shot of. */
+  let hasPriorRender = $state(false);
   /**
    * The in-flight render's `/media` is a FRAGMENT of the cut, not the cut.
    *
@@ -747,12 +451,6 @@
     clips: string;
     story: string;
     h3?: string;
-    /**
-     * The engine those clips were captured ON. Recorded for the same reason an undo step records it
-     * (`history.ts`): the restored clips carry `v2v_prior_job_id`s that only one engine can resolve,
-     * and this restore point outlives a reload, so the two have to travel together.
-     */
-    engine?: DirectorEngine;
     label: string;
   };
   let aiRestore = $state<AiRestore | null>(null);
@@ -763,7 +461,6 @@
     aiRestore = {
       clips: JSON.stringify($state.snapshot(clips)),
       story: JSON.stringify($state.snapshot(story)),
-      engine,
       // Only the authored sections are stored — the packing itself is re-derived, so restoring the
       // clips restores the generations they pack into and this puts back what was WRITTEN for them.
       h3: JSON.stringify($state.snapshot(h3Generations)),
@@ -813,14 +510,6 @@
       renderError = "couldn't revert — the restore point was unreadable";
       return;
     }
-    // The clips came back holding the ids they were captured with, so the engine comes back with
-    // them — the same pairing an undo step keeps, on the other path that replaces the clip list
-    // wholesale. ⚠️ Absent on a restore point written before the field existed: it names no engine,
-    // so it moves none.
-    if (aiRestore.engine && aiRestore.engine !== engine) {
-      engine = aiRestore.engine;
-      dropEngineBankState();
-    }
     // 🔴 AFTER the engine swap above, not inside the parse: the helper is engine-gated and a restore
     // point is allowed to be the thing that brings the project back to H3. The clips are in place by
     // now, so the packing — and therefore the canonical id of every generation — is knowable. Without
@@ -848,7 +537,7 @@
    * confusion the whole reframe exists to remove, and it left the prompt (the deliverable) buried on
    * the third tab. Now both tabs are about the {@link EngineVocab.renderUnit}: `prompt` is
    * references → LLM entry → the prompt itself → the exploded fields, and `details` is how it
-   * renders. On LTX a shot IS a render, so the strip reads exactly as it always did.
+   * renders.
    */
   let activeTab = $state<'prompt' | 'details'>('prompt');
   let settingsOpen = $state(false);
@@ -952,17 +641,7 @@
 
   const MODE_META: { value: DirectorClipMode; label: string; hint: string }[] = [
     { value: 't2v', label: 'Text to video', hint: 'Prompt only' },
-    { value: 'i2v', label: 'Image to video', hint: 'Start from a still' },
-    {
-      value: 'v2v_edit',
-      label: 'Edit a clip',
-      hint: 'Keep the scene, add a change'
-    },
-    {
-      value: 'v2v_restyle',
-      label: 'Restyle a clip',
-      hint: 'Re-render under a new prompt'
-    }
+    { value: 'i2v', label: 'Image to video', hint: 'Start from a still' }
   ];
   const modeLabel = (m: DirectorClipMode) => MODE_META.find((x) => x.value === m)?.label ?? m;
 
@@ -985,54 +664,43 @@
    * A clip's index in ENGINE space — the one every `partials[]` entry, every persisted render row
    * and every take is keyed by. THE single place that mapping is decided.
    *
-   * 🔴 The two engines do not share a space. On LTX it is the PROMPT-FILTERED shot index (the API
-   * drops empty-prompt segments before the engine sees them). On H3 the render unit is the
-   * GENERATION: `retake_segment_h3` tags its job `shot_offset = generation_index`, the harvest
+   * 🔴 It is the GENERATION, not the prompt-filtered shot index:
+   * `retake_segment_h3` tags its job `shot_offset = generation_index`, the harvest
    * files that job's `seg_0` there, and the bank key is `"<engine job id>:<generation index>"`. A
    * prompt-filtered SHOT index therefore addresses a different generation's footage on any project
    * whose generations hold more than one shot — which is the packer's normal case, since its whole
    * job is to fit as many shots into a generation as the 15.083 s budget allows.
    *
-   * -1 for "not in engine space at all" on both arms: `findIndex` already returns it for a clip
+   * -1 for "not in engine space at all": `findIndex` already returns it for a clip
    * that packed into no generation (it has no prompt, so it never renders).
    */
   const engineIndexOf = (c: DirectorClip): number =>
-    caps.generationIsRetakeUnit
-      ? packedGenerations.findIndex((g) => g.shots.some((s) => s.clip.id === c.id))
-      : promptedIndexOf(clips, c.id);
+    packedGenerations.findIndex((g) => g.shots.some((s) => s.clip.id === c.id));
 
   // Per-shot render state, one tier each. A proxy render in flight must NOT flip the final dots to
   // busy, so only the tier the live render belongs to is given its partials.
   const shotStatus = (c: DirectorClip) =>
     shotStatusIn(
-      clips,
       c,
       {
-        banked: lastRenderPrompts,
-        live: renderIsMine && activeRenderTier === 'final' ? partialShots : null,
-        bankedIsUnitScoped: caps.generationIsRetakeUnit
+        delivered: lastRenderPrompts,
+        live: renderIsMine && activeRenderTier === 'final' ? partialShots : null
       },
       engineIndexOf(c)
     );
   const proxyStatus = (c: DirectorClip) =>
     shotStatusIn(
-      clips,
       c,
       {
-        banked: proxyLastPrompts,
-        live: renderIsMine && activeRenderTier === 'proxy' ? proxyShots : null,
-        bankedIsUnitScoped: caps.generationIsRetakeUnit
+        delivered: proxyLastPrompts,
+        live: renderIsMine && activeRenderTier === 'proxy' ? proxyShots : null
       },
       engineIndexOf(c)
     );
   /** The clip an engine-space index belongs to — a generation's FIRST shot on H3. */
-  const partialClip = (engineIdx: number) =>
-    caps.generationIsRetakeUnit
-      ? (packedGenerations[engineIdx]?.shots[0]?.clip ?? null)
-      : clipAtPromptedIndex(clips, engineIdx);
+  const partialClip = (engineIdx: number) => packedGenerations[engineIdx]?.shots[0]?.clip ?? null;
   /** …and its RAW editor shot number, so a label matches the stage slate and the timeline. */
   const partialShotNo = (engineIdx: number) => {
-    if (!caps.generationIsRetakeUnit) return shotNumberAtPromptedIndex(clips, engineIdx);
     const c = packedGenerations[engineIdx]?.shots[0]?.clip;
     return c ? clips.findIndex((x) => x.id === c.id) + 1 : engineIdx + 1;
   };
@@ -1081,7 +749,7 @@
    * choice the author made in the shot's own frame picker.
    */
   function defaultH3FrameMode(c: DirectorClip) {
-    if (engine !== 'h3' || c.h3_frame_mode !== undefined) return;
+    if (c.h3_frame_mode !== undefined) return;
     c.h3_frame_mode = hasProjectSong ? 'keyframe' : 'pin';
   }
   /**
@@ -1103,27 +771,11 @@
     if (!selectedClip || !files?.[0]) return;
     setOpeningFrame(selectedClip, await putAsset(files[0]));
   }
-  async function onV2vSourceFiles(files: FileList | null) {
-    if (!selectedClip || !files?.[0]) return;
-    selectedClip.v2v_source_b64 = await putAsset(files[0]);
-    // Dropping a file IS choosing the upload kind. Without this, a shot saved against a prior
-    // render on an engine that cannot read one stays pointed at it, so the clip just attached would
-    // be ignored by the resolver and the shot would still report itself as source-less.
-    selectedClip.v2v_source_kind = 'upload';
-    markDirty();
-  }
-  async function onPinFiles(files: FileList | null) {
-    if (!selectedClip || !files?.[0]) return;
-    const image_b64 = await putAsset(files[0]);
-    selectedClip.keyframes = [...selectedClip.keyframes, { image_b64, seconds: 0 }];
-    markDirty();
-  }
   /**
    * H3 only: attach this shot's CLOSING anchor (`fl2va`'s last frame).
    *
-   * Stored on the clip rather than as a keyframe at `seconds = duration`: a keyframe is a mid-shot
-   * pin the LTX engine interpolates through, and H3 has no such thing — it anchors exactly the
-   * first and last frame, and expresses them as two distinct request fields.
+   * Stored on the clip rather than as a keyframe at `seconds = duration`: H3 anchors
+   * exactly the first and last frame, and expresses them as two distinct request fields.
    */
   async function onEndFrameFiles(files: FileList | null) {
     if (!selectedClip || !files?.[0]) return;
@@ -1131,49 +783,7 @@
     defaultH3FrameMode(selectedClip);
     markDirty();
   }
-  function removePin(i: number) {
-    if (!selectedClip) return;
-    selectedClip.keyframes = selectedClip.keyframes.filter((_, k) => k !== i);
-    markDirty();
-  }
 
-  // ---- Prompt Relay beats -------------------------------------------------
-  // Timed sub-prompts inside ONE continuous shot. The clip prompt stays the setting and conditions
-  // every frame with no penalty; each beat gets cross-attention priority around its own moment.
-  // Zero beats keeps the engine on its null-mask fast path, so ordinary shots cost nothing.
-  function addBeat() {
-    if (!selectedClip) return;
-    const beats = selectedClip.beats ?? [];
-    if (beats.length >= 3) return;
-    const last = beats.length ? Math.max(...beats.map((b) => b.seconds)) : -1;
-    selectedClip.beats = [
-      ...beats,
-      {
-        seconds: Math.min(
-          Math.max(0, last + selectedClip.seconds / (beats.length + 2)),
-          Math.max(0, selectedClip.seconds - 0.1)
-        ),
-        text: ''
-      }
-    ];
-    markDirty();
-  }
-  function removeBeat(i: number) {
-    if (!selectedClip) return;
-    selectedClip.beats = (selectedClip.beats ?? []).filter((_, k) => k !== i);
-    markDirty();
-  }
-  /** Snap a beat onto the nearest lyric word inside this shot, and label it with that word. */
-  function snapBeat(i: number) {
-    const beat = selectedClip?.beats?.[i];
-    if (!beat || selectedBeatWords.length === 0) return;
-    const nearest = selectedBeatWords.reduce((best, w) =>
-      Math.abs(w.offset - beat.seconds) < Math.abs(best.offset - beat.seconds) ? w : best
-    );
-    beat.seconds = nearest.offset;
-    beat.label = nearest.text.trim();
-    markDirty();
-  }
   async function onClipRefFiles(files: FileList | null) {
     if (!selectedClip || !files?.[0]) return;
     const image_b64 = await putAsset(await downscaleImageToBlob(files[0]));
@@ -1343,14 +953,13 @@
         shots: editorShots(clips),
         ...storyArg(),
         ...castArg(),
-        ...engineArg(),
         ...h3RefsArg(),
         // 🔴 The same spread `/review` sends. Without it the server's H3 chat grounding has nothing
         // to ground on: it would be answering about a flat list of beat bodies while the prompt that
         // actually renders — the block, with its soundscape, its retention lines and its cut times —
         // was never in the conversation. Every brief carries an `id`, which is what moves the turn
         // onto the generation id space — see `h3ReviewGenerations`, and `target` below.
-        ...(engine === 'h3' && packedGenerations.length
+        ...(packedGenerations.length
           ? { h3_generations: h3ReviewGenerations(packedGenerations) }
           : {}),
         ...(refs.length ? { reference_images: refs } : {})
@@ -1456,63 +1065,12 @@
   let story = $state<StoryContext>(emptyStory());
 
   // ── Cast (character sheets → stable identity tags) ───────────────────────────
-  // Project-level, NOT per shot: LTX keys identity off `source_id`, so a character has to present
-  // the same tag in every shot it appears in. See lib/director/characters.ts.
+  // Project-level, NOT per shot. See lib/director/characters.ts.
   let characters = $state<DirectorCharacter[]>([]);
 
-  function addCharacter() {
-    const added = newCharacter(characters);
-    characters = [...characters, added];
-    // A new cast member is enabled on every shot, matching the all-on default a new SHOT gets.
-    // Shots still on the implicit default pick them up for free; explicit lists are extended.
-    addCharacterToAllClips(clips, added.id);
-    markDirty();
-  }
-  function removeCharacter(id: string) {
-    characters = characters.filter((c) => c.id !== id);
-    // A deleted cast member must not linger on shots. Its tag is NOT recycled — nextSourceId always
-    // climbs — so a later character can never inherit this one's identity.
-    for (const c of clips) pruneClipCharacters(c, characters);
-    markDirty();
-  }
-  async function onCharacterSheet(id: string, files: FileList | null) {
-    if (!files || !files[0]) return;
-    const c = characters.find((x) => x.id === id);
-    if (!c) return;
-    // NOT downscaled, in either regime: a sheet is fed at native 1536×1024 and the per-panel face
-    // detail is the whole payload, and an Echo still must keep the framing it was captured at.
-    // (Story references ARE downscaled — they only steer the LLM.)
-    //
-    // In the MEMORY regime the upload also goes through preparation: matted, flattened on white and
-    // letterboxed to the render aspect, and REFUSED outright if the subject is cut off at a frame
-    // edge. That is not tidying — each of the three is a measured failure that a successful render
-    // hides (a severed subject gets its missing part reinvented per shot; an unmatted photo leaks
-    // its own background over the location; unsourced lighting travels with the subject). The sheet
-    // regime is left alone: a 4-panel sheet is supposed to fill its frame, so edge contact is
-    // correct there and matting it would destroy the layout.
-    const file = files[0];
-    const ref = await preparedReferenceRef(
-      id,
-      async () => file,
-      () => putAsset(file)
-    );
-    if (ref === null) return;
-    c.sheet_b64 = ref;
-    // Uploaded, not promoted: clear any introduction shot so that shot stops being skipped.
-    c.introduced_by = null;
-    markDirty();
-  }
-
-  /** Character id whose reference is being prepared, so the row can say so. */
-  let referencePreparing = $state<string | null>(null);
-  /** Why the last reference upload was refused, or degraded. Cleared on the next attempt. */
-  let referencePrepError = $state<string | null>(null);
-
   // ── H3 omni references ───────────────────────────────────────────────────────
-  // The H3 counterpart of the cast above, and NOT a translation of it: an LTX character sheet is a
-  // rotary-tagged latent identity the prompt cannot name, an H3 reference is text-encoder
-  // conditioning it addresses by ordinal. A project carries both lists and renders whichever its
-  // engine understands, so switching engine and back loses neither.
+  // NOT a translation of the cast above: a reference is text-encoder conditioning the prompt
+  // addresses by ordinal, a cast member only a name and description the prompt writer reads.
 
   /**
    * The OS file picker as a promise. Resolves to the chosen file, or `null` if the dialog was
@@ -1541,7 +1099,6 @@
   ): Promise<void> {
     const r = h3References.find((x) => x.id === id);
     if (!r) return;
-    referencePrepError = null;
     const ref = await putAsset(file);
     // A video reference is stored WHOLE. The engine opens the container and does its own 2 fps
     // conditioner sampling and block timestamping, so the browser never needed to decode it.
@@ -1672,10 +1229,7 @@
   /**
    * Attach a file to a reference.
    *
-   * NOT put through the LTX reference-preparation pipeline (matte, flatten on white, letterbox,
-   * refuse a cut-off subject). Every one of those steps exists because Echo reads a reference as
-   * LATENT overlap at the render's own aspect, where a stray background leaks into the location
-   * and a severed subject gets reinvented per shot. H3 encodes a reference at ITS OWN resolution
+   * Uploaded as it is, with no matting and no letterboxing. H3 encodes a reference at ITS OWN resolution
    * through a vision-language model and does not bind the canvas at all, so matting it would throw
    * away context the encoder can use and letterboxing would add borders it would then describe.
    */
@@ -1686,98 +1240,6 @@
   ) {
     if (!files || !files[0]) return;
     await attachToReference(id, slot, files[0]);
-  }
-
-  /**
-   * Run candidate reference bytes through the preparation pipeline and return the ref to store, or
-   * `null` when the image is REFUSED and nothing should be stored.
-   *
-   * Shared by every path that can produce a reference (an uploaded sheet, a shot's own start
-   * frame), because the three failures it catches are properties of the IMAGE, not of where the
-   * image came from — and a second copy of this logic is how one of those paths quietly stops
-   * being checked. `referencePreparing` / `referencePrepError` are the one pair of states the Cast
-   * rows render, so every path reports the same way.
-   *
-   * Regime-gated exactly as the sheet upload is: only `memory` prepares. A 4-panel character sheet
-   * is SUPPOSED to fill its frame, so edge contact is correct there and matting would destroy the
-   * layout.
-   *
-   * `loadSource` is a thunk, not a Blob, so the sheet regime never pays to fetch bytes it is not
-   * going to prepare — and so a failure fetching them lands in the same catch as a failure
-   * preparing them, rather than escaping as an unhandled rejection.
-   *
-   * `fallback` supplies the unprepared ref for the degraded path — the pipeline itself failing
-   * (503, network) is not a reason to refuse the image, only a 422 is.
-   */
-  async function preparedReferenceRef(
-    id: string,
-    loadSource: () => Promise<Blob>,
-    fallback: () => Promise<string>
-  ): Promise<string | null> {
-    referencePrepError = null;
-    if (identityRegime !== 'memory') return fallback();
-    referencePreparing = id;
-    try {
-      const prepared = await prepareDirectorReference(
-        await loadSource(),
-        snap32(width),
-        snap32(height)
-      );
-      return prepared.ref;
-    } catch (e) {
-      const status = (e as Error & { status?: number }).status;
-      // 422 means the image cannot work as a reference; anything else means the pipeline itself
-      // failed, and refusing the upload over that would be worse than taking it unprepared.
-      if (status === 422) {
-        referencePrepError = (e as Error).message;
-        return null;
-      }
-      referencePrepError = `${(e as Error).message} — stored unprepared.`;
-      return fallback();
-    } finally {
-      referencePreparing = null;
-    }
-  }
-
-  /** Point a character at this shot's own i2v start frame — the no-render path to a reference. */
-  async function useStartFrameAsReference(id: string) {
-    const clip = selectedClip;
-    const source = clip?.image_b64;
-    if (!source) return;
-    const c = characters.find((x) => x.id === id);
-    if (!c) return;
-    // NOT cropped: cropping a reference is not free — a 1.2× crop against an i2v opening frame
-    // deformed the body, because both land on the same frame-0 grid at different scales.
-    //
-    // But it IS prepared, on the same terms an upload is, because an i2v scene image is a FULL
-    // FRAME and that is close to the worst input the pipeline exists for. It carries its own
-    // background (the measured location-hijack), and a subject in a full frame very often touches
-    // an edge (the measured severed subject — the legless robot). Taking it verbatim skipped both
-    // checks on the one path most likely to fail them.
-    //
-    // The fallback re-uses the EXISTING ref rather than re-uploading: the start frame is already
-    // in the content-addressed store, so the degraded path costs nothing and stores nothing new.
-    const ref = await preparedReferenceRef(
-      id,
-      () => fetchAssetBlob(source),
-      async () => source
-    );
-    if (ref === null) return;
-    c.sheet_b64 = ref;
-    c.introduced_by = null;
-    markDirty();
-  }
-  /** Enable/disable one character on the selected shot. The shared helper owns the three-state
-   * encoding (absent = all, [] = none) so both Director UIs cannot disagree about it. */
-  function toggleClipCast(clip: DirectorClip, id: string) {
-    toggleClipCharacter(clip, characters, id);
-    markDirty();
-  }
-  /** Put a shot back on the all-on default. */
-  function resetSelectedClipCast() {
-    if (!selectedClip) return;
-    resetClipCast(selectedClip);
-    markDirty();
   }
 
   // ── Timeline state ───────────────────────────────────────────────────────────
@@ -1860,14 +1322,12 @@
    * agree today disagree the first time one of them learns a new rule.
    */
   const packedGenerations = $derived<PackedGeneration[]>(
-    engine === 'h3'
-      ? packGenerations({
-          clips,
-          references: h3References,
-          stored: h3Generations,
-          hasSoundtrack: hasProjectSong
-        })
-      : []
+    packGenerations({
+      clips,
+      references: h3References,
+      stored: h3Generations,
+      hasSoundtrack: hasProjectSong
+    })
   );
 
   /**
@@ -1880,13 +1340,10 @@
    * The worst single request is what the panel has to budget against, because it is what 400s.
    */
   const h3KeyframePictures = $derived(
-    engine === 'h3'
-      ? packedGenerations.reduce(
-          (m, g) =>
-            Math.max(m, h3KeyframeReferences(g.shots).filter((r) => r.kind === 'image').length),
-          0
-        )
-      : 0
+    packedGenerations.reduce(
+      (m, g) => Math.max(m, h3KeyframeReferences(g.shots).filter((r) => r.kind === 'image').length),
+      0
+    )
   );
 
   /**
@@ -1911,9 +1368,7 @@
    * and the seam trims have had their say. The timeline draws on it; the page needs it wherever a
    * time crosses between the drawn axis and `clip.seconds`.
    */
-  const timelineLayout = $derived(
-    layoutClips(clips, packedGenerations, songPlan, ltxDeliveredSeconds(fps))
-  );
+  const timelineLayout = $derived(layoutClips(clips, packedGenerations, songPlan));
 
   /**
    * How long the finished video is — not `sum(clip.seconds)`.
@@ -1925,9 +1380,7 @@
   const totalDuration = $derived(timelineLayout.end);
 
   const soundtrackNote = $derived(
-    engine === 'h3' && hasProjectSong && waveDuration > 0
-      ? soundtrackFitNote(songPlan, waveDuration)
-      : null
+    hasProjectSong && waveDuration > 0 ? soundtrackFitNote(songPlan, waveDuration) : null
   );
 
   // ── The prompt's cursor, on the time axis ───────────────────────────────────
@@ -1989,7 +1442,6 @@
    * which is all the write path needs.
    */
   function canonicaliseGenerationStore() {
-    if (engine !== 'h3') return;
     // Read the derived packing AFTER the assignments above — a `$derived` recomputes on read, so this
     // is the packing of the document that was just installed.
     h3Generations = canonicalH3Store(packedGenerations).map(
@@ -2047,15 +1499,6 @@
   // Plain clips for the pure transforms in lib/director. `$state.snapshot` shares the base64 assets
   // by reference (see the undo/redo note), so this is a walk of the object shells, not of the bytes.
   const snapshotClips = () => $state.snapshot(clips) as DirectorClip[];
-  // Continue-guard: the current banked-eligible prompts, and whether they still match the prefix
-  // that the last render banked (see lastRenderPrompts).
-  const currentPrompts = $derived(clips.map((c) => c.prompt.trim()).filter(Boolean));
-  const continueMisaligned = $derived(
-    lastRenderPrompts.length === 0 ||
-      lastRenderPrompts.length > currentPrompts.length ||
-      lastRenderPrompts.some((p, i) => p !== currentPrompts[i])
-  );
-  let selectedPin = $state<{ clipId: string; index: number } | null>(null);
   let pxPerSec = $state(80);
   /**
    * Where the playhead is, in DELIVERED seconds — the song's clock, not the authored one.
@@ -2178,14 +1621,10 @@
     };
   });
 
-  /** The selected shot's cast, resolved through the project roster (so the tags shown are the ones
-   * that will actually be sent). Empty for a shot with no character sheets. */
-  let selectedClipCast = $derived(selectedClip ? clipCharacters(selectedClip, characters) : []);
-
   // ── Undo / redo (coalesced snapshots of the clip list + the engine) ──────────
   //
   // What one step holds, and what restoring it means, live in `lib/director/history.ts` — both are
-  // correctness questions (see `Restored.dropBank`), and only the timers and the reactive writes
+  // correctness questions, and only the timers and the reactive writes
   // below are the component's.
   let histStack = $state<Snapshot[]>([]);
   let histIndex = $state(-1);
@@ -2193,7 +1632,7 @@
   let commitTimer: ReturnType<typeof setTimeout> | null = null;
 
   function snapNow(): Snapshot {
-    return snapshotOf({ clips: $state.snapshot(clips) as DirectorClip[], engine });
+    return snapshotOf($state.snapshot(clips) as DirectorClip[]);
   }
   /** Debounced: fold rapid edits (e.g. typing) into one undo step. */
   function scheduleCommit() {
@@ -2222,22 +1661,7 @@
   }
   function applySnapshot(snap: Snapshot) {
     applyingHistory = true;
-    const back = restoreSnapshot(snap, engine);
-    clips = back.clips;
-    // The canvas is not in the snapshot, so a step that crosses an engine change lands the OTHER
-    // engine's canvas on this one — the same reframe the picker takes, for the same reason, and
-    // the reason it lives in `engine.ts` rather than in that control's handler.
-    if (back.engine !== engine) {
-      const home = reframeForEngine(back.engine, width, height);
-      if (home) {
-        width = home.w;
-        height = home.h;
-      }
-    }
-    engine = back.engine;
-    // The step moved the engine, so the ids this editor holds that the step does NOT carry name the
-    // engine it moved away from — the same drop the picker takes, for the same reason.
-    if (back.dropBank) dropEngineBankState();
+    clips = restoreSnapshot(snap);
     if (!clips.some((c) => selectedSet.has(c.id))) {
       selectedIds = clips.length ? [clips[0].id] : [];
     }
@@ -2279,104 +1703,6 @@
   let lyrics = $state<LyricWord[]>([]);
   let transcribing = $state(false);
 
-  // ── Render ───────────────────────────────────────────────────────────────────
-  /**
-   * The LTX engine's bootstrap: its health, its defaults and its LoRA picker's contents.
-   *
-   * ⚠️ ONE variable. It was two — one per LTX service — while LTX-2.3 and 2.5 were both deployed,
-   * because the LoRA list is a live scan of the answering engine's own adapter directory and the
-   * two directories held different files, so a shared bootstrap offered names the other engine
-   * rejects at submit. With 2.3 retired there is one directory and one answer. Fetched up front
-   * (it costs no GPU: the supervisor answers while the worker is unloaded) so the picker can say
-   * whether the engine is configured before it is chosen.
-   */
-  let props = $state<LtxVideoProps | null>(null);
-  /**
-   * Can this box resume a render and retake one shot — the capability AND the live bank.
-   *
-   * 🔴 Not `caps.resume`, and the difference is a render that fails after the queue wait. The
-   * capability says the engine implements a bank; `props.bank_enabled` says this deployment gave it
-   * a directory to keep one in, and LTX-2.5 answers 501 to both `resume_job_id` and `retake_from`
-   * without one. Every resume tick-box, every retake button and every compiled `resume_job_id`
-   * reads this, so the controls and the request cannot disagree about what the engine will accept.
-   */
-  const canResume = $derived(resumeAvailable(engine, props?.bank_enabled));
-  /**
-   * Can timed beats be authored here — the capability AND the mounted relay node.
-   *
-   * 🔴 Not `caps.beats`, and the difference is a render that fails after the queue wait. Same split
-   * as `canResume`: the flag says LTX-2.5 implements Prompt Relay, `props.beats_enabled` says this
-   * deployment's comfyui container has actually restarted since the node was mounted.
-   */
-  const canBeats = $derived(beatsAvailable(engine, props?.beats_enabled));
-  /**
-   * Can ONE render unit be re-rolled on its own here?
-   *
-   * Two unrelated routes to the same affordance, and every surface that offers it has to accept
-   * both: a banked engine splices the unit back into the chain, and an engine whose retake IS the
-   * whole render unit needs no bank at all. Written out at five call sites until 2026-08-14, which
-   * is five chances for one shell to offer a re-roll another one hides.
-   */
-  const canRetakeUnit = $derived(canResume || caps.generationIsRetakeUnit);
-  /**
-   * What a retake does to the shots after it, as one sentence shared by both shells.
-   *
-   * The same fact `caps.retakeSplicesTail` gives the Joins panel — LTX-2.3 re-pins the tail, 2.5
-   * and H3 leave it as it was — said where the retake is dispatched instead of only where the
-   * damage is reported afterwards.
-   */
-  const retakeNote = $derived(retakeTailNote(caps));
-  /**
-   * A resumed or retaken render's `/media` is that WINDOW alone, not the project's cut.
-   *
-   * The delivery side of `retakeSplicesTail`: an engine that splices the banked tail back writes
-   * the finished timeline, one that leaves the tail as it was writes only the shots it rendered.
-   *
-   * 🔴 Half the answer, and the earlier half. It is read off the CAPABILITY because it is needed at
-   * DISPATCH, a poll before any job body exists — but a capability can only describe what the
-   * engine does by design, so it says "not a fragment" for a full render whose concatenation blew
-   * up. `watchJob` folds the job's own `job_is_partial` on top for that; see `mediaIsFragment`.
-   */
-  const partialRenderIsFragment = $derived(!caps.retakeSplicesTail);
-  /**
-   * The engine's latent bank as it is on disk right now, once somebody has asked.
-   *
-   * 🔴 A question about the ENGINE's disk, not a projection of what this project rendered. An entry
-   * is written when a segment completes and dropped by a byte-bounded newest-first-keep sweep, so
-   * "continue from last render" can be offered — the resume id is still in the document — while the
-   * latents it names have already been swept. That resume then re-renders the whole prefix at full
-   * cost and reports itself as a resume, which is the failure this readout exists to pre-empt.
-   *
-   * On demand, and only on demand: it is a live round trip to the engine and nothing on the load
-   * path needs it.
-   */
-  let bank = $state<LtxBankListing | null>(null);
-  let bankBusy = $state(false);
-  let bankError = $state<string | null>(null);
-  /**
-   * Is there a swept bank STORE to list, as opposed to latents kept in a job dir?
-   *
-   * 🔴 Deliberately `bank_enabled` rather than `canResume`. The listing and the flag come out of the
-   * same place — the plugin's `bank` block — so an engine that answers one has the other.
-   *
-   * 🔴 And gated on the engine as well, because `props` is the LTX bootstrap on an H3 project too.
-   * Without the first clause an H3 project would draw the button off LTX-2.5's flag and then ask
-   * `/ltx-video/bank` for a store H3 does not keep. `resumeNeedsLiveBank` is the property that means
-   * "has a swept bank store, configured separately" and it is false everywhere else.
-   */
-  const bankListable = $derived(caps.resumeNeedsLiveBank && props?.bank_enabled === true);
-  async function loadBank() {
-    bankBusy = true;
-    bankError = null;
-    try {
-      bank = await getLtxBank(engine);
-    } catch (e) {
-      bank = null;
-      bankError = (e as Error).message;
-    } finally {
-      bankBusy = false;
-    }
-  }
   // 🔴 `running` no longer gates a submit — every render route enqueues, so a render in flight is
   // a reason to queue behind it, not a reason to refuse. It still drives the progress readout, the
   // partial strip and which project owns the poll.
@@ -2385,7 +1711,7 @@
   // dispatch in this workspace: one author, one set of knobs, one statement of what happened.
   let queueOpts = $state<QueueSubmitOptions>({});
   let queueAccepted = $state<EnqueueLike | null>(null);
-  const queueKind = $derived<JobKind>(engine === 'h3' ? 'h3' : 'ltx25');
+  const queueKind: JobKind = 'h3';
   let elapsed = $state(0);
   // How many shots the in-flight render actually computes (a per-shot render is fewer than the
   // full cut), so the live ETA can scale to it instead of always showing the whole-timeline time.
@@ -2405,31 +1731,9 @@
   // status has to stay truthful; only the tier this client renders in has its CLIPS downloaded.
   let renderRows = $state<DirectorRenderItem[]>([]);
 
-  // ── Proxy render tier ────────────────────────────────────────────────────────
-  // A second, independent render stream: tiny + few-steps but WITH audio + LoRAs, so you can eyeball
-  // "is the prompt landing / is it reacting to the music / is the lipsync close" cheaply, shot by
-  // shot, before committing to the full-res `final` render. The two tiers never share latents
-  // (different resolution) — each is its own banked chain, and both persist per project.
-  // Proxy render config (per-project, persisted in the editor doc). Small + few-steps by default;
-  // 512×288 is exact 16:9. Bigger/more-steps = slower but a truer preview (e.g. to judge lipsync,
-  // where tiny faces don't read). Kept independent of the full-render "Output size".
-  let proxyW = $state(512);
-  let proxyH = $state(288);
   let proxySteps = $state(8);
-  let previewSizeSel = $derived(
-    PREVIEW_TIERS.find((t) => t.w === proxyW && t.h === proxyH)?.key ?? 'custom'
-  );
-  function selectPreviewSize(key: string) {
-    const t = PREVIEW_TIERS.find((x) => x.key === key);
-    // `custom` is a readout of dims that match no tier, not a mode with anything to enter — so it
-    // has nothing to apply, and dirtying the project for it would be a save with no change in it.
-    if (!t) return;
-    proxyW = t.w;
-    proxyH = t.h;
-    markDirty();
-  }
   /**
-   * The geometry a PREVIEW actually renders at — which is not `proxyW`×`proxyH` on every engine.
+   * The geometry a PREVIEW actually renders at.
    *
    * 🔴 On MiniMax-H3 the preview tier is the SAME canvas at fewer steps. A smaller canvas there is
    * a different latent shape, and the initial noise is `randn(shape, manual_seed(seed))` — so a
@@ -2442,29 +1746,20 @@
    * The server enforces this (`apply_h3_preview_steps`); this is the readout agreeing with it, so
    * every "Preview · W×H" label states what will actually be rendered.
    */
-  const previewW = $derived(caps.previewIsFullRes ? outW : snap32(proxyW));
-  const previewH = $derived(caps.previewIsFullRes ? outH : snap32(proxyH));
+  const previewW = $derived(outW);
+  const previewH = $derived(outH);
   // Which tier the in-flight render belongs to — routes watchJob's output to the right tier's set.
   let activeRenderTier = $state<'proxy' | 'final'>('final');
   // Which PROJECT dispatched the in-flight render. The engine renders one chain at a time for the
   // whole app, so a render started in project A keeps streaming while you open project B — without
-  // this, B's shots, resume ids and autosave would be overwritten by A's output.
+  // this, B's shots and autosave would be overwritten by A's output.
   let renderProjectId = $state<string | null>(null);
   /**
-   * Which ENGINE the in-flight render was dispatched to.
-   *
-   * 🔴 The project's engine is a picker, and it sits above a render that is still going. Every id a
-   * completed job hands back — its banked dir, the v2v source that dir becomes — addresses the store
-   * of the engine that RAN it, so a switch mid-render turns the completion into a write of foreign
-   * ids onto a project that has moved. Recorded at dispatch and compared at completion
-   * (`adoptCompletedBank`), because nothing on the job says it: koblem's job status carries a
-   * `server_job_id` and no engine at all.
-   *
-   * A plain string, not `DirectorEngine`: the reload path reads it back out of `localStorage`, where
-   * it is whatever is written there. `null` (adopted from an older session) matches nothing, which
-   * is the honest answer for a render whose engine is unknown.
+   * This session dispatched the in-flight render, so its completion may be adopted as the project's
+   * last render. False for one attached from another device: the prompts on hand are not what it
+   * rendered, and the durable rows supply those moments later.
    */
-  let renderEngine = $state<string | null>(null);
+  let renderIsOwn = $state(false);
   // The in-flight render belongs to the project on screen: its partials, dots and ETA are ours.
   let renderIsMine = $derived(running && renderProjectId === projectId);
   // Something else is rendering. The engine is busy (so we can't start one) but nothing about it
@@ -2477,30 +1772,12 @@
   let proxyResultUrl = $state<string | null>(null);
   let proxyResultKey = $state<string | null>(null);
   let proxyShots = $state<HeldClip[]>([]);
-  // Proxy banked lineage: the prompts the last proxy render banked (for prefix-align on resume) and
-  // the koblem job to resume that banked prefix from. Session-only (the engine prefix can age out).
+  // The prompts the last proxy render was made from.
   let proxyLastPrompts = $state<string[]>([]);
-  // The ENGINE server_job_id whose bank holds SEGMENT 0 of the proxy prefix — what `resume_job_id`
-  // must be, because that is the segment the engine resolves the id against before anything else.
-  //
-  // 🔴 It stays the id we RESUMED FROM, never the fresh one a resume mints. LTX-2.3 tolerated
-  // either (`resolve_ltx_bank_dir` follows an alias the new id writes back to the bank it
-  // continued); LTX-2.5's bank is a flat `"<job>:<segment>"` store with no alias, so the fresh id
-  // addresses only the shots that render banked and a second continue 400s on it. The shots those
-  // later jobs DID bank are reached per-shot instead, server-side (`restore_selected_takes`).
-  //
-  // Persisted in the doc so proxy previewing stays incremental across a reload. `null` → the next
-  // preview renders the whole prefix fresh.
-  let proxyResumeJobId = $state<string | null>(null);
-  // The resume target the in-flight proxy render is using (so completion keeps it stable rather than
-  // adopting the new job's throwaway id). null when the render started a fresh proxy chain.
-  let pendingProxyResumeTarget = $state<string | null>(null);
 
   // ── MiniMax-H3 render telemetry ──────────────────────────────────────────────
   //
-  // 🔴 Everything here is `null`-when-unknown, never zero-when-unknown. An H3 job reports numeric
-  // progress that the LTX stack has never had; an LTX job carries none of these keys at all and
-  // every readout below stays absent for it, so the LTX path is untouched.
+  // 🔴 Everything here is `null`-when-unknown, never zero-when-unknown.
   /**
    * The last poll body of the render THIS project owns, kept only for its H3 telemetry.
    *
@@ -2540,8 +1817,7 @@
    * it once here and expanding it there keeps ONE copy: change the number and every generation that
    * never overrode it follows, instead of drifting apart the moment one was edited.
    *
-   * 🔴 Bare engine FILENAMES, not `LtxRuntimeLora` — H3 has no path, id or hash for an adapter, and
-   * `loras` above is the LTX list. The two are not interchangeable in either direction.
+   * 🔴 Bare engine FILENAMES — H3 has no path, id or hash for an adapter.
    */
   let h3Loras = $state<string[]>([]);
   let h3LoraMultipliers = $state<number[]>([]);
@@ -2592,14 +1868,9 @@
    * How long a full render of this project took last time — the number every progress bar and ETA
    * on screen is scaled from.
    *
-   * 🔴 It used to read `props.last_render_sec` unconditionally, and `props` is the **LTX** engine's
-   * props. On an H3 project that meant the progress bar was pacing a MiniMax render against the
-   * last LTX one — two engines whose per-shot costs differ by an order of magnitude — so the bar
-   * either finished in the first minute and sat at 99%, or crawled while the render was already
-   * done. H3's own figure comes back on its `/health` document, which `getH3Props` already carries.
+   * H3's own figure comes back on its `/health` document, which `getH3Props` already carries.
    */
   let expectedSec = $derived.by(() => {
-    if (engine !== 'h3') return props?.last_render_sec ?? 0;
     const health = h3Props?.health as Record<string, unknown> | null | undefined;
     const last = health?.last_render_sec;
     return typeof last === 'number' && last > 0 ? last : 0;
@@ -2608,19 +1879,10 @@
   onMount(async () => {
     tierPref = parseTierPreference(localStorage.getItem(TIER_PREF_KEY));
     try {
-      // Unconditional, like h3Props below and for the same reason: the picker must be able to warn
-      // that the service is unset before the user selects it.
-      props = await getLtxVideoProps('ltx25');
-    } catch {
-      /* props are best-effort — the picker just cannot pre-warn about an unset URL */
-    }
-    try {
-      // Cheap and CUDA-free: answered by the engine's supervisor, so asking costs no GPU even when
-      // the project is on LTX. Fetched unconditionally so the engine picker can say whether H3 is
-      // configured before the user selects it.
+      // Cheap and CUDA-free: answered by the engine's supervisor, so asking costs no GPU.
       h3Props = await getH3Props();
     } catch {
-      /* h3 props are best-effort — the picker just cannot pre-warn about an unset URL */
+      /* best-effort — the editor just cannot pre-warn about an unset URL */
     }
     try {
       imgProps = await imageProps();
@@ -2638,16 +1900,13 @@
           jobId?: string;
           tier?: 'proxy' | 'final';
           projectId?: string | null;
-          engine?: string | null;
+          own?: boolean;
         };
         if (rec.jobId) {
           running = true;
           activeRenderTier = rec.tier === 'proxy' ? 'proxy' : 'final';
           renderProjectId = rec.projectId ?? null;
-          // Absent on a record written before this was tracked. It reads as "unknown engine", so
-          // the completion banks nothing and the durable rows are the only source of the resume id
-          // — which is where `bankedResumeTarget` reads it from anyway.
-          renderEngine = rec.engine ?? null;
+          renderIsOwn = rec.own === true;
           // Nothing here says when the render began — no project is open yet, so the per-project
           // `/active` endpoint has nothing to be asked. The first poll carries `created_at`.
           rebaseElapsedOnPoll = true;
@@ -2697,23 +1956,12 @@
   }
 
   // Attach to a render started elsewhere: its partials stream into this tab, and on completion the
-  // normal finish path banks its resume id + re-reads the durable rows.
+  // normal finish path re-reads the durable rows.
   function adoptActiveJob(job: DirectorActiveJob) {
     running = true;
     activeRenderTier = job.tier === 'proxy' ? 'proxy' : 'final';
     renderProjectId = job.project_id;
-    // 🔴 UNKNOWN, and specifically not this tab's `engine`. This only ever attaches to a render
-    // THIS tab did not dispatch, so the local value is not an account of what dispatched it — it is
-    // an account of what this tab last read. Nothing re-reads the timeline while a project sits
-    // open, so a client that has had the project open since before another device switched engine
-    // and rendered holds a stale value that MATCHES its equally stale `engine`, and the completion
-    // would then bank the other engine's chain id and save it.
-    //
-    // Withholding costs almost nothing, which is `adoptCompletedBank`'s own argument: the completion
-    // runs `hydrateAfterHarvest`, and `hydratePersistedRenders` re-derives both resume ids
-    // (`bankedResumeTarget`, engine-filtered) and the banked prompts from the durable rows moments
-    // later, while the prior-render offer is rebuilt on the next project load.
-    renderEngine = null;
+    renderIsOwn = false;
     renderError = null;
     renderShots = job.segments;
     clearPartials(activeRenderTier);
@@ -2722,11 +1970,9 @@
     // (`delivers_fragment`), so an H3 generation retake adopted after a reload is known to be a
     // fragment before its first poll instead of one poll later.
     pendingPartialRender = mediaIsFragment(false, job.job_is_partial);
-    // The render's own prompt list, so completion baselines the banked prefix against what is
+    // The render's own prompt list, so completion baselines staleness against what is
     // ACTUALLY being rendered rather than against this tab's (empty) dispatch state.
     pendingRenderPrompts = [...job.scripts];
-    pendingProxyResumeTarget = null;
-    pendingFinalResumeTarget = null;
     startProgress(adoptedElapsedSec(job.created_at, Date.now()));
     rememberActiveJob(job.job_id, activeRenderTier);
     watchJob(job.job_id, activeRenderTier);
@@ -2736,7 +1982,7 @@
     liveWatch?.stop();
     liveWatch = watchLiveJobs({
       // The Director drives two engines and a render dispatched from the phone is the same render.
-      kinds: ['ltx25', 'h3'],
+      kinds: ['h3'],
       downMs: ACTIVE_POLL_MS,
       check: () => {
         if (!projectId || running) return;
@@ -2957,24 +2203,6 @@
     markDirty();
   }
 
-  // Per-shot audio: the selected shot's own clip, which the engine composites over the project
-  // track for exactly that shot's span. Stored base64 on the clip, so it persists with the project
-  // and re-renders without a re-upload — same trade-off as the project track's own `audioB64`.
-  async function pickShotAudio(e: Event) {
-    const file = (e.currentTarget as HTMLInputElement).files?.[0];
-    if (!file || !selectedClip) return;
-    selectedClip.audio_b64 = await putAsset(file);
-    selectedClip.audio_kind ??= 'voice';
-    markDirty();
-  }
-
-  function clearShotAudio() {
-    if (!selectedClip) return;
-    selectedClip.audio_b64 = null;
-    selectedClip.audio_kind = undefined;
-    markDirty();
-  }
-
   function clearAudio() {
     audioFile = null;
     audioB64 = null;
@@ -3002,85 +2230,38 @@
   }
 
   // ── Compile → render ─────────────────────────────────────────────────────────
-  /** Compile the timeline into the shared LtxVideoGenerateRequest + per-shot asset refs. */
-  const compile = (): CompiledTimeline =>
+  /** Compile the timeline into the request the engine renders. */
+  const compile = (): H3GenerateRequest =>
     compileTimeline({
-      engine,
       clips: snapshotClips(),
-      characters: $state.snapshot(characters) as DirectorCharacter[],
       h3References: $state.snapshot(h3References) as DirectorH3Reference[],
       h3Generations: $state.snapshot(h3Generations) as DirectorH3Generation[],
-      // Emits `preview: true` on the H3 request and nothing at all on LTX. Off unless asked for —
+      // Emits `preview: true`. Off unless asked for —
       // the per-emission decode cost is unmeasured (see the state declaration).
       h3Preview,
-      // Project DEFAULTS: `compileH3Timeline` writes them into any generation that named none of
-      // its own. Ignored entirely on LTX, which has its own `loras` below and its own `steps`.
+      // Project DEFAULTS: `compileTimeline` writes them into any generation that named none of its own.
       h3Loras: $state.snapshot(h3Loras) as string[],
       h3LoraMultipliers: $state.snapshot(h3LoraMultipliers) as number[],
       h3Steps,
-      model,
-      loras: $state.snapshot(loras) as LtxRuntimeLora[],
       width,
       height,
-      fps,
-      shotSeconds,
-      upscalerRatio,
-      qualityProfile,
       audioKind,
       audioB64,
-      h3SoundtrackMode,
-      steps,
-      cfgScale,
-      negativePrompt,
-      seed,
-      frameDrop,
-      detailStrength,
-      customBaseSampler,
-      customBaseSigmasText,
-      customStages: $state.snapshot(customStages) as CustomStage[],
-      // Continue: reuse the prior render's banked shots and render only the newly-added tail. Only
-      // when the timeline still starts with the banked prefix — otherwise a full fresh render.
-      //
-      // 🔴 `canResume` as well as the tick-box, because the tick-box is STATE and the engine can
-      // change under it. Hiding the control on an engine with no reachable bank (H3, or LTX-2.5 on
-      // a deployment with no bank directory) leaves a `true` set on LTX-2.3 still set — and a
-      // `resume_job_id` the engine 501s is a render the user asked for that never starts.
-      resumeJobId: continueFromLast && !continueMisaligned && canResume ? finalResumeJobId : null
+      h3SoundtrackMode
     });
-
-  /**
-   * `compile()` plus the per-shot bytes the multipart render path needs, fetched from the asset
-   * store. `compile()` itself stays synchronous and byte-free — it runs on every save to build the
-   * timeline doc, which must keep the references rather than the payloads.
-   */
-  async function compileForRender() {
-    const { request, segImageRefs, segV2vRefs } = compile();
-    const toFile = async (ref: string | null, name: string) =>
-      ref ? new File([await fetchAssetBlob(ref)], name) : null;
-    const [segImageFiles, segV2vFiles] = await Promise.all([
-      Promise.all(segImageRefs.map((r) => toFile(r, 'seg.png'))),
-      Promise.all(segV2vRefs.map((r) => toFile(r, 'seg_v2v.webm')))
-    ]);
-    // The ONE place the engine's own limits are imposed on a request. `buildTimelineDoc` shares
-    // `compile()` and must not — see `compileForDelivery`.
-    return { request: compileForDelivery(engine, request), segImageFiles, segV2vFiles };
-  }
 
   /** The full persisted doc (editor state + compiled render spec + inline assets). */
   function buildTimelineDoc(): DirectorTimeline {
-    const { request } = compile();
     return {
       // v2: width/height are the OUTPUT target (v1 stored the engine base pass). adoptTimeline
       // migrates v1 docs by scaling their base up by the saved upscaler ratio.
       version: 2,
       fps,
-      // The LTX field. On H3 there is no per-shot frame count at the document level — a shot is
-      // not a render there — so this falls back to the authored shot length, which is what a
-      // reader that only understands the LTX shape would have inferred anyway.
-      segment_frames: ltxRequestOf(request)?.segment_frames ?? framesFromSeconds(shotSeconds, fps),
+      // What a reader falls back to when `editor.shotSeconds` is absent.
+      segment_frames: Math.round(shotSeconds * fps),
       width,
       height,
-      engine,
+      engine: 'h3',
       // Top-level, like `characters` and for the same reason: order is part of the request, so
       // this is render state and not editor state.
       h3_references: $state.snapshot(h3References) as DirectorH3Reference[],
@@ -3095,17 +2276,12 @@
       h3_generations: canonicalH3Store(packedGenerations).map(
         (g) => $state.snapshot(g) as DirectorH3Generation
       ),
-      model,
       audio_kind: audioKind,
       h3_soundtrack_mode: h3SoundtrackMode,
       h3_soundtrack_diegetic: h3SoundtrackDiegetic,
       clips: $state.snapshot(clips) as DirectorClip[],
-      // Top-level (not in `editor`): the cast owns the identity tags the compiled request already
-      // references, so it is render state, not UI state. A doc that lost it would still carry
-      // `source_id`s in `request.segments[].character_refs` with nothing to explain them.
+      // Top-level (not in `editor`): what the prompt writers are told about who is in the film.
       characters: $state.snapshot(characters) as DirectorCharacter[],
-      beats_enabled: beatsEnabled,
-      frame_drop: frameDrop,
       critique: {
         enabled: critiqueEnabled,
         auto_retake: critiqueAutoRetake,
@@ -3113,26 +2289,15 @@
         threshold: critiqueThreshold
       },
       lyrics: $state.snapshot(lyrics) as LyricWord[],
-      request,
+      request: compile(),
       assets: {
         seg_images_b64: clips.map((c) => (c.mode === 'i2v' ? (c.image_b64 ?? null) : null)),
-        // Uploaded v2v source clips inline (for the /run path); prior_render sources need none.
-        // Same resolver as `compileTimeline`'s `segV2vRefs`, so the persisted document cannot carry
-        // bytes for a shot the compiled request has no source for.
-        seg_v2v_b64: clips.map((c) =>
-          v2vSourceOf(c, caps.v2vPriorRenderSource)?.kind === 'upload'
-            ? (c.v2v_source_b64 ?? null)
-            : null
-        ),
         audio_b64: (audioKind === 'voice' || audioKind === 'mixed') && audioB64 ? audioB64 : null,
         bgm_b64: audioKind === 'bgm' && audioB64 ? audioB64 : null
       },
       editor: {
         pxPerSec,
         shotSeconds,
-        resPreset,
-        proxyW,
-        proxyH,
         proxySteps,
         // Editor state, not render state: it changes what the engine EMITS during a render, not
         // what it renders, so it rides the editor bag beside the other per-project preferences.
@@ -3143,8 +2308,6 @@
         h3Loras: $state.snapshot(h3Loras) as string[],
         h3LoraMultipliers: $state.snapshot(h3LoraMultipliers) as number[],
         h3Steps,
-        proxyResumeJobId,
-        finalResumeJobId,
         story: $state.snapshot(story) as StoryContext,
         autoBrief,
         summary,
@@ -3155,26 +2318,16 @@
   }
 
   // Adopt a full DirectorTimeline as the working state (auto-direct plan or a loaded project).
-  // Resolution ignores the timeline's raw width/height when it's the un-upscaled 720p base — a
-  // reskinned LTX-2.3 timeline always renders through the staged ×2 path (960×544 → 1920×1088).
   async function adoptTimeline(t: DirectorTimeline) {
     const d = readTimelineDoc(t);
-    fps = d.fps;
     shotSeconds = d.shotSeconds;
-    upscalerRatio = d.upscalerRatio;
-    resPreset = d.resPreset;
     width = d.width;
     height = d.height;
-    proxyW = d.proxyW;
-    proxyH = d.proxyH;
     proxySteps = d.proxySteps;
     h3Preview = d.h3Preview;
     h3Loras = d.h3Loras;
     h3LoraMultipliers = d.h3LoraMultipliers;
     h3Steps = d.h3Steps;
-    proxyResumeJobId = d.proxyResumeJobId;
-    finalResumeJobId = d.finalResumeJobId;
-    engine = d.engine;
     h3References = d.h3References;
     // 🔴 Two entries under one id are repaired ON THE WAY IN, before anything can key on them —
     // `updateGeneration` resolves an id by `findIndex`, so until this runs one shot's edits are
@@ -3182,22 +2335,6 @@
     // `dedupeH3GenerationIds` for how a store gets there. A no-op (and not dirtying) for a healthy
     // one; the repair rides out on the next save the author makes.
     h3Generations = dedupeH3GenerationIds(d.h3Generations) ?? d.h3Generations;
-    model = d.model;
-    loras = d.loras;
-    steps = d.steps;
-    cfgScale = d.cfgScale;
-    negativePrompt = d.negativePrompt;
-    seed = d.seed;
-    detailStrength = d.detailStrength;
-    qualityProfile = d.qualityProfile;
-    if (d.customBaseSampler !== undefined) customBaseSampler = d.customBaseSampler;
-    if (d.customBaseSigmasText !== undefined) customBaseSigmasText = d.customBaseSigmasText;
-    if (d.customStages !== undefined) customStages = d.customStages;
-    // Ensure the (migrated / preset) target divides cleanly for the adopted profile. Must run after
-    // the profile and its stages land, since both feed the divisor.
-    snapTargetToProfile();
-    // A loaded project starts fresh — continue is opt-in per render session.
-    continueFromLast = false;
     audioKind = d.audioKind;
     // 🔴 SET HERE, in the same synchronous run as `h3References` above, and that ordering IS the
     // fix. `hasProjectSong` is `audioB64 && audioKind !== 'none'`, and the effect that keeps the
@@ -3224,7 +2361,7 @@
     // of both now, so a project written under the old shape is folded as it opens. No-op (and so
     // not dirtying) for anything already collapsed; see `collapseH3Beats` for what it preserves.
     clips =
-      (d.engine === 'h3' &&
+      (d.savedOnH3 &&
         collapseH3Beats({
           clips: d.clips,
           references: d.h3References,
@@ -3235,8 +2372,6 @@
       d.clips;
     characters = d.characters;
     lyrics = d.lyrics;
-    beatsEnabled = d.beatsEnabled;
-    frameDrop = d.frameDrop;
     critiqueEnabled = d.critique.enabled;
     critiqueAutoRetake = d.critique.autoRetake;
     critiqueMaxRetakes = d.critique.maxRetakes;
@@ -3256,45 +2391,19 @@
     canonicaliseGenerationStore();
   }
 
-  // Repopulate the director timeline from a saved "generate" render's request_meta; the per-shot
-  // prompts live under `scripts` — a dub/relip row has none, so it's not restorable here.
+  // Repopulate the timeline from a saved render's request_meta; the per-generation prompts live
+  // under `scripts`.
   function restore(g: Generation) {
     const m = g.request_meta;
     const scripts = arr(m, 'scripts');
     if (scripts === undefined) {
-      restoreNote = 'This entry was a dub/relip render — nothing to restore here.';
+      restoreNote = 'This entry holds no shot prompts — nothing to restore here.';
       return;
     }
-    const md = str(m, 'model');
-    if (md !== undefined) model = md;
-    const pr = str(m, 'profile');
-    if (pr !== undefined) qualityProfile = pr as LtxQualityProfile;
-    const np = str(m, 'negative_prompt');
-    if (np !== undefined) negativePrompt = np;
-    const ur = str(m, 'upscaler_ratio');
-    if (ur !== undefined) upscalerRatio = ur as LtxUpscalerRatio;
-    // Legacy renders stored width/height as the engine BASE pass and carry no `dims_are_target`
-    // flag; migrate them to the OUTPUT target by scaling up by the upscaler ratio (the output the
-    // old single-upscale pipeline produced). Target-native renders (flag set) restore verbatim.
-    const migM = bool(m, 'dims_are_target') ? 1 : RATIO_MULT[upscalerRatio];
     const w = num(m, 'width');
-    if (w !== undefined) width = snap32(w * migM);
+    if (w !== undefined) width = snap32(w);
     const h = num(m, 'height');
-    if (h !== undefined) height = snap32(h * migM);
-    const f = num(m, 'fps');
-    if (f !== undefined) fps = f;
-    const sf = num(m, 'segment_frames');
-    if (sf !== undefined) shotSeconds = Math.max(1, Math.round(sf / (fps || 24)));
-    const st = num(m, 'steps');
-    if (st !== undefined) steps = st;
-    const cf = num(m, 'cfg_scale');
-    if (cf !== undefined) cfgScale = cf;
-    const sd = num(m, 'seed');
-    if (sd !== undefined) seed = sd;
-    const ds = num(m, 'upscale_detail_strength');
-    detailStrength = ds ?? DETAIL_STRENGTH_DEFAULT;
-    if (w !== undefined || h !== undefined || ur !== undefined) resPreset = 'custom';
-    snapTargetToProfile(); // keep the (migrated) target divisible for the restored profile
+    if (h !== undefined) height = snap32(h);
 
     clips = scripts.map((s): DirectorClip => ({
       id: uid(),
@@ -3304,7 +2413,6 @@
       keyframes: []
     }));
     selectedIds = clips[0] ? [clips[0].id] : [];
-    continueFromLast = false;
     lastRenderPrompts = [];
     resetHistory();
     summary = null;
@@ -3329,28 +2437,13 @@
       const body: DirectorPlanRequest = {
         brief: autoBrief.trim(),
         max_shots: autoMaxShots,
-        // Off ⇒ the planner is told to split a two-moment shot into two shots instead of
-        // beating it. Only sent when off, so an untouched project plans exactly as before.
-        //
-        // 🔴 `canBeats`, not the tick-box alone. With the relay node unmounted a planned beat is a
-        // shot that 501s at graph build, and the planner splitting the moment into two shots is
-        // exactly the right fallback — so the deployment fact has to reach the PLANNER too, not
-        // only the editor that hides the array.
-        ...(canBeats && beatsEnabled ? {} : { beats: false }),
-        fps,
         width,
         height,
-        model,
-        // Carried across for the same reason `characters` is re-attached in commitPlan:
-        // adoptTimeline rebuilds state from the returned doc, so anything not sent comes back
-        // empty and auto-directing would quietly clear the project's LoRA set.
-        ...(loras.length ? { loras: $state.snapshot(loras) as LtxRuntimeLora[] } : {}),
         audio_kind: audioKind === 'none' && audioB64 ? 'voice' : audioKind,
         ...(audioB64 ? { audio_b64: audioB64 } : {}),
         ...(lyrics.length ? { lyrics: $state.snapshot(lyrics) as LyricWord[] } : {}),
         ...(storyIsEmpty(story) ? {} : { story: $state.snapshot(story) as StoryContext }),
         ...castArg(),
-        ...engineArg(),
         // Project-wide, unscoped: the planner is deciding which shots a reference belongs to, so
         // narrowing the list to a shot's scope would be circular.
         ...h3RefsArg()
@@ -3475,16 +2568,6 @@
     return cast.length ? { cast } : {};
   };
   /**
-   * Which engine's PROMPT CONVENTIONS every LLM path writes in.
-   *
-   * Sent only for H3, so an LTX project's requests stay byte-identical to what they were before H3
-   * existed and the server default (`ltx`) keeps answering for them. The two are not variants of
-   * one style: an H3 prompt is block-structured, states its negatives inline because there is no
-   * negative-prompt field, directs a soundtrack the model generates, and addresses references by
-   * ordinal. `api/src/routes/h3_prompting.rs` is the one place those conventions live.
-   */
-  const engineArg = () => (engine === 'h3' ? { engine } : {});
-  /**
    * The project's H3 references as writer BRIEFS — kind, whether it carries sound, and the user's
    * label. Never the pixels: the writer is being told which ordinal to address and what the user
    * meant by it, not asked to look at the reference.
@@ -3511,7 +2594,7 @@
    * its comments, and a hand-rolled duplicate a few thousand lines away inherits none of it.
    */
   const h3RefsArg = () => {
-    if (engine !== 'h3' || h3References.length === 0) return {};
+    if (h3References.length === 0) return {};
     return {
       h3_references: h3RefBriefs(h3References, {
         mode: h3SoundtrackMode,
@@ -3536,7 +2619,6 @@
     const lanes = vocalLanes({
       lyrics: $state.snapshot(lyrics) as LyricWord[],
       h3Packing: $state.snapshot(packedGenerations) as PackedGeneration[],
-      engine,
       songSeconds: waveDuration
     });
     return lanes.length ? { h3_vocal_lanes: lanes } : {};
@@ -3544,11 +2626,8 @@
 
   // ── One pass over the whole project ─────────────────────────────────────────
   //
-  // Owner, 2026-08-08: *"yes whole project in one pass should exist like it used to for ltx, i
-  // probably won't use it for any reasonable length thing but should work"*. The standalone LTX
-  // pages have always had it (`ltxVideoScriptFromLlm`); the Director never did — its batch was
-  // `draftAllShots`, which is N single-unit calls in a loop, and auto-direct, which lays a timeline
-  // OUT rather than writing into one. See `lib/director/script-pass.ts` for the shape of the brief.
+  // `draftAllShots` is N single-unit calls in a loop, and auto-direct lays a timeline OUT rather than
+  // writing into one. This writes into the timeline that is there.
   let scriptingAll = $state(false);
 
   /**
@@ -3560,23 +2639,18 @@
    * request is SIZED FROM THE CURRENT PACKING: `n_segments` is `units.length`, the brief states each
    * unit's exact duration and beat count, and block `i` is applied to unit `i`. The pass re-prompts
    * the timeline it was given; it never lays one out.
-   *
-   * On LTX a render IS a clip, so the unit list is the clip list and each unit has one part.
    */
   function scriptPassUnits(): ScriptPassUnit[] {
-    if (engine === 'h3') {
-      return packedGenerations.map((g) => ({
-        id: g.id,
-        // The SNAPPED duration, not the authored sum — it is the clock every `MM:SS.mmm` in that
-        // generation's block is measured against. Same number `h3GenerationScope` sends.
-        seconds: g.seconds,
-        // `shotOneLiner` is gist → idea → the first 16 words of the clip's own seed body. Intent,
-        // not prose: the writer is being told what the beat is for, and is about to write the prose
-        // itself.
-        parts: g.shots.map((s) => shotOneLiner(s.clip))
-      }));
-    }
-    return clips.map((c) => ({ id: c.id, seconds: c.seconds, parts: [shotOneLiner(c)] }));
+    return packedGenerations.map((g) => ({
+      id: g.id,
+      // The SNAPPED duration, not the authored sum — it is the clock every `MM:SS.mmm` in that
+      // generation's block is measured against. Same number `h3GenerationScope` sends.
+      seconds: g.seconds,
+      // `shotOneLiner` is gist → idea → the first 16 words of the clip's own seed body. Intent,
+      // not prose: the writer is being told what the beat is for, and is about to write the prose
+      // itself.
+      parts: g.shots.map((s) => shotOneLiner(s.clip))
+    }));
   }
 
   /**
@@ -3614,86 +2688,21 @@
     // and a reply big enough for N blocks of up to 7,000 characters each — plus the thinking it
     // takes to write them well — is not one a local model returns whole. Each render gets the
     // brief, its neighbours and its own call instead (`draftClipCore`, as Draft all does).
-    if (engine === 'h3') {
-      if (
-        !confirm(
-          `Write all ${units.length} ${vocab.renderUnitPlural}, one at a time?\n\n` +
-            `This REPLACES every ${vocab.renderUnit}'s prompt — hand-written text included. ` +
-            `The timeline itself is untouched.\n\nRevert undoes it.`
-        )
-      ) {
-        return;
-      }
-      const firsts = units
-        .map((u) => packedGenerations.find((g) => g.id === u.id)?.shots[0]?.clip.id)
-        .filter((id): id is string => !!id);
-      await draftAllShots(firsts);
-      return;
-    }
-    if (units.length > SCRIPT_PASS_MAX_UNITS) {
-      // Refused rather than truncated: the endpoint clamps `n_segments` to 24 and would answer with
-      // 24 blocks for a longer timeline, which lands on the first 24 units and leaves the rest
-      // silently untouched. Saying the number is cheaper than explaining the silence afterwards.
-      renderError =
-        `One pass writes at most ${SCRIPT_PASS_MAX_UNITS} ${vocab.renderUnitPlural} and this project has ` +
-        `${units.length}. Use Draft all, which writes them one at a time.`;
-      return;
-    }
-    const brief = autoBrief.trim() || summary?.trim() || '';
+
     if (
       !confirm(
-        `Write all ${units.length} ${vocab.renderUnitPlural} in one pass?\n\n` +
+        `Write all ${units.length} ${vocab.renderUnitPlural}, one at a time?\n\n` +
           `This REPLACES every ${vocab.renderUnit}'s prompt — hand-written text included. ` +
-          `The timeline itself is untouched: same ${vocab.renderUnitPlural}, same order, same lengths.\n\n` +
-          `Revert undoes it.`
+          `The timeline itself is untouched.\n\nRevert undoes it.`
       )
     ) {
       return;
     }
-    captureRestore('Write every prompt');
-    scriptingAll = true;
-    renderError = null;
-    try {
-      // The SHORTEST unit — the endpoint takes one scalar for the whole batch and cannot be told to
-      // omit it. `scriptPassSeconds` carries the reasoning for why short is the safe direction and
-      // why the per-unit lengths in the brief are what actually bind.
-      const perUnitSeconds = scriptPassSeconds(units);
-      const res = await ltxVideoScriptFromLlm({
-        // 🔴 The author's brief AND the timeline listing. Without the listing this endpoint writes
-        // N units from one line and every idea already on the timeline is thrown away — which is
-        // auto-direct wearing this button. `script-pass.ts` explains the wording.
-        brief: scriptPassBrief(brief, units, { unit: 'shot', part: null }),
-        n_segments: units.length,
-        ...(perUnitSeconds ? { seconds_per_segment: perUnitSeconds } : {}),
-        ...storyArg(),
-        ...castArg(),
-        ...engineArg(),
-        // Only when the project brings its own track: it tells the writer not to describe sound.
-        ...(audioKind === 'voice' || audioKind === 'mixed' ? { audio_supplied: true } : {})
-      });
-      // 🔴 NOT filtered. A blank entry is skipped BY INDEX below — compacting the array would slide
-      // every later block one unit earlier, which is the silent mis-application this whole design
-      // is built to avoid.
-      const blocks = res.segments ?? [];
-      const outcome = scriptPassOutcome(units.length, blocks.length, vocab.renderUnitPlural);
-      noteWarnings(outcome.warnings);
-      let wrote = 0;
-      for (let i = 0; i < outcome.applied; i++) {
-        const text = blocks[i]?.trim();
-        // Nothing written rather than a unit blanked: an empty reply for one entry must not delete
-        // the prompt that entry already had.
-        if (!text) continue;
-        // A render IS a clip on LTX (H3 returned above), so the unit id is the clip id.
-        patchClip(units[i].id, { prompt: text });
-        wrote++;
-      }
-      if (wrote) markDirty();
-      else renderError = 'The one-pass writer returned nothing usable.';
-    } catch (e) {
-      renderError = `one-pass write failed: ${(e as Error).message}`;
-    } finally {
-      scriptingAll = false;
-    }
+    const firsts = units
+      .map((u) => packedGenerations.find((g) => g.id === u.id)?.shots[0]?.clip.id)
+      .filter((id): id is string => !!id);
+    await draftAllShots(firsts);
+    return;
   }
 
   // Send the whole shot list to the LLM for a prose synopsis of the video the timeline describes.
@@ -3706,10 +2715,7 @@
     summarizing = true;
     renderError = null;
     try {
-      // `engineArg()` matters here and is not cosmetic: without it the backend numbers every
-      // shot under LTX's tags, and the one that misleads is `carried` — it tells the reader the
-      // shot continues out of the previous shot's final frame, which is never true on H3.
-      const res = await summarizeDirectorShots({ shots, ...engineArg(), ...storyArg() });
+      const res = await summarizeDirectorShots({ shots, ...storyArg() });
       summary = res.summary;
       summaryStale = false;
     } catch (e) {
@@ -3742,7 +2748,6 @@
         instruction,
         ...storyArg(),
         ...castArg(),
-        ...engineArg(),
         ...h3RefsArg(),
         // A rework touches every block at once, so it is the single fastest way to reintroduce a
         // mimed vocal into a generation somebody had already corrected by hand.
@@ -3791,8 +2796,7 @@
       const { findings, warnings } = await reviewDirectorShots({
         shots,
         ...storyArg(),
-        ...engineArg(),
-        ...(engine === 'h3' && packedGenerations.length
+        ...(packedGenerations.length
           ? { h3_generations: h3ReviewGenerations(packedGenerations) }
           : {})
       });
@@ -3838,7 +2842,6 @@
     try {
       const { gists, warnings } = await gistDirectorShots({
         shots,
-        ...engineArg(),
         ...storyArg()
       });
       noteWarnings(warnings);
@@ -3931,7 +2934,6 @@
         ...(extendDirection.trim() ? { direction: extendDirection.trim() } : {}),
         ...storyArg(),
         ...castArg(),
-        ...engineArg(),
         ...h3RefsArg()
       });
       const newClips: DirectorClip[] = added.map((s) => ({
@@ -3974,7 +2976,6 @@
     try {
       const { title } = await titleDirectorProject({
         shots,
-        ...engineArg(),
         ...(autoBrief.trim() ? { brief: autoBrief.trim() } : {}),
         ...storyArg()
       });
@@ -4070,13 +3071,6 @@
     characters: $state.snapshot(characters) as DirectorCharacter[],
     story: $state.snapshot(story) as StoryContext,
     lyrics: $state.snapshot(lyrics) as LyricWord[],
-    fps,
-    audioKind,
-    // Which conventions every draft / reroll / rework in this project is written in. Read from the
-    // project rather than a UI toggle: it is the same fact `caps` above is derived from, and a
-    // prompt written for the wrong engine is not a preference, it is a prompt the render ignores
-    // half of.
-    engine,
     h3References: $state.snapshot(h3References) as DirectorH3Reference[],
     // The song's diegetic status and delivery mode, for the reference roster. Without
     // them the writer falls back to the guide, which files a reused score under
@@ -4127,7 +3121,6 @@
     project_brief?: string;
   }
   function h3GenerationScope(clip: DirectorClip): H3GenerationScope {
-    if (engine !== 'h3') return {};
     const gen = packedGenerations.find((g) => g.shots.some((s) => s.clip.id === clip.id));
     if (!gen) return {};
     const focus = gen.shots.findIndex((s) => s.clip.id === clip.id);
@@ -4143,7 +3136,7 @@
     };
   }
 
-  // Per-shot "Draft with LLM": expand the `idea` seed into a full LTX prompt, grounded in this
+  // Per-shot "Draft with LLM": expand the `idea` seed into a full prompt, grounded in this
   // shot's frames/references, the earlier shots (story-so-far), neighbours + Story canon. Only the
   // full `prompt` (and a plain-language `gist`) is written, so the user's one-liner idea survives.
   // `keepSummary`: drafting a shot only expands the idea the summary already described, so the
@@ -4167,7 +3160,6 @@
     typed: H3PromptDraft | undefined,
     text: string | undefined
   ): boolean {
-    if (engine !== 'h3') return false;
     const gen = packedGenerations.find((g) => g.shots.some((s) => s.clip.id === clip.id));
     if (!gen) return false;
     return absorbH3ReplyInto(gen.id, typed, text);
@@ -4187,7 +3179,6 @@
     typed: H3PromptDraft | undefined,
     text: string | undefined
   ): boolean {
-    if (engine !== 'h3') return false;
     const reply = h3DraftFrom(typed, text);
     if (!reply) return false;
     const gen = packedGenerations.find((g) => g.id === genId);
@@ -4232,14 +3223,6 @@
     const res = await ltxPromptFromLlm({
       idea: clip.idea?.trim() || clip.prompt.trim(),
       want_gist: true,
-      // Let the writer propose beats when the idea holds a moment rather than one continuous
-      // action. The server ignores this for a shot that already has beats, so a hand-placed
-      // timing is never overwritten by a redraft.
-      //
-      // 🔴 ANDed with `canBeats` for the same reason as the planner above: a drafted beat on a box
-      // with no relay node is a shot that cannot render, written by the machine into a field the
-      // author never touched.
-      want_beats: canBeats && beatsEnabled,
       ...shotContextFor(clip, idx),
       ...h3GenerationScope(clip)
     });
@@ -4248,9 +3231,6 @@
     const structured = absorbH3Reply(clip, res.h3_draft, res.prompt);
     if (!structured && res.prompt) clip.prompt = res.prompt;
     if (res.gist) clip.gist = res.gist;
-    if (res.beats?.length && !(clip.beats ?? []).length) {
-      clip.beats = res.beats.map((b) => ({ seconds: b.seconds, text: b.text }));
-    }
     if (res.prompt || res.gist) {
       const wasStale = summaryStale;
       markDirty();
@@ -4290,12 +3270,9 @@
     // 🔴 On H3 the render's BLOCK is the document, and the clip's own prompt is only the seed of
     // its first shot. Reworking the seed revised a fragment and threw the block's soundscape,
     // score and other shots away — so the block goes in when there is one.
-    const block =
-      engine === 'h3'
-        ? packedGenerations
-            .find((g) => g.shots.some((s) => s.clip.id === clip.id))
-            ?.doc.prompt?.trim()
-        : undefined;
+    const block = packedGenerations
+      .find((g) => g.shots.some((s) => s.clip.id === clip.id))
+      ?.doc.prompt?.trim();
     const base = block || clip.prompt.trim();
     const res = await ltxPromptFromLlm({
       instruction,
@@ -4316,25 +3293,6 @@
     await reworkClipCore(clip, instruction.trim());
   }
 
-  // Summarise: write a plain-language `gist` of the shot from its current prompt WITHOUT touching
-  // the prompt — so a jargon-heavy or auto-directed shot becomes scannable.
-  async function summariseClipGist() {
-    const clip = selectedClip;
-    if (!clip) return;
-    const src = clip.prompt.trim() || clip.idea?.trim();
-    if (!src) return;
-    const idx = clips.findIndex((c) => c.id === clip.id);
-    const res = await ltxPromptFromLlm({
-      rewrite: src,
-      gist_only: true,
-      ...shotContextFor(clip, idx, false)
-    });
-    if (res.gist) {
-      clip.gist = res.gist;
-      markDirty();
-    }
-  }
-
   /**
    * Summarise a whole H3 GENERATION — its entire block — into `DirectorH3Generation.gist`.
    *
@@ -4344,7 +3302,7 @@
    * prompt is one generation is one render, and *"gist is the gist of the ENTIRE PROMPT"*. The
    * source here is therefore the block, and the destination is the generation.
    *
-   * 🔴 `gist_only: true` and NOTHING ELSE on the body. `ltx_video.rs:1379` short-circuits that flag
+   * 🔴 `gist_only: true` and NOTHING ELSE on the body. `ltx_video.rs` short-circuits that flag
    * to an engine-neutral summariser before any H3 branch runs, so the call takes arbitrary prompt
    * text and needs no `engine`, no references and no shot scope — adding them would only route the
    * request through a writer that is not being asked to write.
@@ -4368,8 +3326,7 @@
   function confirmLargeOutput(): boolean {
     if (outW * outH <= 1920 * 1088) return true;
     return confirm(
-      `Output is ${outW}×${outH} (base ${resPlan.baseW}×${resPlan.baseH} → ${resPlan.factors.length} upscale stage(s)). ` +
-        `That's well past 1080p and may OOM the GPU. Lower the output resolution to be safe.\n\nRender anyway?`
+      `Output is ${outW}×${outH}. That's well past 1080p and may OOM the GPU. Lower the output resolution to be safe.\n\nRender anyway?`
     );
   }
 
@@ -4432,8 +3389,7 @@
   /**
    * Which scope this Render all should use — asking only when the answer can matter.
    *
-   * 🔴 Returns `'all'` without a dialog when there is nothing to lose: no takes yet, an engine that
-   * cannot answer (LTX resumes a different way), or a plan the server refused. A prompt shown when
+   * 🔴 Returns `'all'` without a dialog when there is nothing to lose: no takes yet, or a plan the server refused. A prompt shown when
    * both options do the same thing is one the user learns to click through, which is exactly how
    * the destructive default got dangerous in the first place.
    *
@@ -4444,7 +3400,7 @@
   async function askRenderScope(
     tier: 'proxy' | 'final'
   ): Promise<'stale' | 'all' | 'rebuild' | null> {
-    if (!caps.scopedFullRender || !projectId) return 'all';
+    if (!projectId) return 'all';
     let plan: DirectorRenderPlan;
     try {
       plan = await getDirectorRenderPlan(projectId, tier);
@@ -4479,24 +3435,23 @@
     // left exactly where they were, not looking at an emptied editor.
     let h3Scope: 'all' | 'stale' = 'all';
     let alreadySaved = false;
-    if (caps.scopedFullRender) {
-      try {
-        await saveProject();
-        alreadySaved = true;
-      } catch (e) {
-        renderError = (e as Error).message;
-        return;
-      }
-      const chosen = await askRenderScope('final');
-      if (!chosen) return;
-      // "Combine, don't render" — the whole point of offering it here. Nothing is dispatched and
-      // the editor never enters the rendering state.
-      if (chosen === 'rebuild') {
-        await rebuildCutOnly('final');
-        return;
-      }
-      h3Scope = chosen;
+
+    try {
+      await saveProject();
+      alreadySaved = true;
+    } catch (e) {
+      renderError = (e as Error).message;
+      return;
     }
+    const chosen = await askRenderScope('final');
+    if (!chosen) return;
+    // "Combine, don't render" — the whole point of offering it here. Nothing is dispatched and
+    // the editor never enters the rendering state.
+    if (chosen === 'rebuild') {
+      await rebuildCutOnly('final');
+      return;
+    }
+    h3Scope = chosen;
 
     renderShots = Math.max(1, renderUnits);
     renderError = null;
@@ -4521,74 +3476,23 @@
       // The harvest skips the stitched `shot_index = -1` row for a partial render, so a rebuild is
       // the only thing that produces one, and nothing else would call it.
       pendingPartialRender = true;
-    } else if (caps.structuredPrompt) {
+    } else {
       // Dispatched from the saved document below, and this engine never resumes — so whether the
       // tier is replaced is already settled here.
       wipeFinalTier();
     }
     running = true;
     renderProjectId = projectId;
-    renderEngine = engine;
+    renderIsOwn = true;
     startProgress();
     try {
       // Persist the render into the project's `final` tier — save first so a project id exists to tag
       // it with (a full render replaces the tier's set: wipe = true).
       if (!alreadySaved) await saveProject();
-      // 🔴 H3 dispatches from the SAVED document through `/run`, never through the compiled-body
-      // transport below — see `runH3Project`. Branch BEFORE compiling: there is nothing to upload
-      // (keyframes ride inline on the generation) and the server owns the packing.
-      if (engine === 'h3') {
-        await runH3Project('final', h3Scope);
-        pendingRenderPrompts = [...prompts];
-        return;
-      }
-      const { request, segImageFiles, segV2vFiles } = await compileForRender();
-      // compile() sets resume_job_id when "continue from last" is on (append new tail shots). Keep
-      // that as the stable resume target, and don't wipe the persisted set on a continue — only a
-      // fresh full render replaces it.
-      const resumeUsed = ltxRequestOf(request)?.resume_job_id ?? null;
-      pendingFinalResumeTarget = resumeUsed;
-      // 🔴 The wipe waits for THIS, and it is the only place the answer exists. A continue keeps
-      // the shots it is not re-rendering — they are still on disk and still correct — exactly as a
-      // retake does; blanking the cut before compiling erased them from the screen at the moment
-      // the author chose to preserve them, and a continue produces no stitched cut of its own to
-      // put back.
-      if (resumeUsed) {
-        // A continue on an engine that does not splice delivers the NEW TAIL, not the whole cut —
-        // so the fragment must not be adopted as `resultUrl`, and the cut has to be re-joined from
-        // the takes afterwards. On a splicing engine the job's container really is the timeline.
-        if (partialRenderIsFragment) pendingPartialRender = true;
-      } else {
-        wipeFinalTier();
-      }
-      const audio = audioKind === 'voice' || audioKind === 'mixed' ? audioFile : null;
-      const bgm = audioKind === 'bgm' ? audioFile : null;
-      const { job_id, status } = await submitLtxVideo(
-        request,
-        null,
-        audio,
-        bgm,
-        segImageFiles,
-        segV2vFiles,
-        projectId
-          ? {
-              projectId,
-              tier: 'final',
-              wipe: !resumeUsed,
-              // Full run only. A retake must never carry this, or the critic's own re-rolls would
-              // chain into another review.
-              critique: critiqueEnabled
-            }
-          : null,
-        // Which LTX service. Omitted for 2.3, so its request is unchanged.
-        engine,
-        queueOpts
-      );
-      queueAccepted = ltxReceipt(status);
-      // On success this becomes the new banked prefix (all rendered non-empty prompts).
+      // Dispatched from the SAVED document through `/run`: the server owns the packing.
+      await runH3Project('final', h3Scope);
       pendingRenderPrompts = [...prompts];
-      rememberActiveJob(job_id, 'final');
-      watchJob(job_id, 'final');
+      return;
     } catch (e) {
       renderError = (e as Error).message;
       // Nothing was dispatched, so nothing will clear the flag on completion.
@@ -4611,8 +3515,7 @@
    * what "render up to this shot" collapses to, and it is cheaper than the alternative rather than
    * worse — the earlier generations are already on disk and are not re-rendered.
    *
-   * 🔴 No `resume_job_id`: there is no banked prefix to splice on this engine, and
-   * `retake_segment_h3` rejects a non-empty one with a 400 rather than ignoring it. The server
+   * The server
    * resolves this generation's continuation out of the latent bank itself, from the PREVIOUS
    * generation's selected take.
    *
@@ -4641,11 +3544,8 @@
     activeRenderTier = tier;
     running = true;
     renderProjectId = projectId;
-    renderEngine = engine;
+    renderIsOwn = true;
     startProgress();
-    // No bank on this engine, so nothing is resumed and completion adopts the job's own id.
-    if (tier === 'proxy') pendingProxyResumeTarget = null;
-    else pendingFinalResumeTarget = null;
     try {
       // The server re-compiles from the saved timeline, so persist the overrides first.
       await saveProject();
@@ -4703,9 +3603,6 @@
     if (staleDoc) throw new Error('This project changed elsewhere — reload or overwrite first.');
     // The queue readout counts render units, and on H3 that is generations, not shots.
     renderShots = Math.max(1, packedGenerations.length);
-    // A fresh full pass: nothing is resumed, so completion adopts the new job's own id.
-    if (tier === 'proxy') pendingProxyResumeTarget = null;
-    else pendingFinalResumeTarget = null;
     const { job_id, rendered, status } = await runDirectorProject(
       projectId,
       tier,
@@ -4748,150 +3645,35 @@
    * SELECTED take, so N-1 must be on disk before N is dispatched. Rendering them out of order
    * costs the seam, and the engine runs one job at a time anyway.
    *
-   * `null` on LTX, and passed as null rather than hidden: LTX renders a PREFIX, so a hole there is
-   * filled by "render through" that shot, not by a unit render.
    */
-  const renderMissingUnit = $derived(
-    caps.generationIsRetakeUnit
-      ? (unitIdx: number) => {
-          const raw = packedGenerations[unitIdx]?.shots[0]?.rawIndex ?? -1;
-          if (raw < 0) {
-            renderError = `that ${vocab.renderUnit} is no longer in the timeline — re-open the project.`;
-            return;
-          }
-          // -1 seed = engine-random, the same as any other fresh roll of a generation.
-          void runH3Generation(raw, -1, 'final');
-        }
-      : null
-  );
-
-  // Incremental render: render shots [0..=rawIdx] and bank the result. When the prior render still
-  // holds the shots before this one, resume from it so the engine SKIPS them and renders only this
-  // new tail shot — the write→render→plan-next loop without a full-timeline render. Rerolling an
-  // already-rendered shot goes through retake instead (see renderCurrent).
-  async function renderThrough(rawIdx: number) {
-    // 🔴 "Render through shot K" is an LTX move — it depends on a banked prefix to skip the shots
-    // before K. H3 has no bank and no prefix render: the units are the whole project or ONE
-    // generation. So this collapses to re-rendering the generation that CONTAINS K, which is both
-    // the smallest thing the engine can express and the cheapest. Delegated whole, before any
-    // render state is touched, so the guards and the confirm run exactly once.
-    if (engine === 'h3') {
-      await runH3Generation(rawIdx, -1, 'final');
+  const renderMissingUnit = $derived((unitIdx: number) => {
+    const raw = packedGenerations[unitIdx]?.shots[0]?.rawIndex ?? -1;
+    if (raw < 0) {
+      renderError = `that ${vocab.renderUnit} is no longer in the timeline — re-open the project.`;
       return;
     }
-    if (staleBlocksRender()) return;
-    if (rawIdx < 0 || !clips[rawIdx]?.prompt.trim()) {
-      renderError = 'This shot has no prompt to render.';
-      return;
-    }
-    if (!confirmLargeOutput()) return;
-    renderError = null;
-    queueAccepted = null;
-    resultUrl = null;
-    activeRenderTier = 'final';
-    clearPartials('final');
-    running = true;
-    renderProjectId = projectId;
-    renderEngine = engine;
-    startProgress();
-    try {
-      await saveProject();
-      const { request, segImageFiles, segV2vFiles } = await compileForRender();
-      // Narrows the union for everything below, and is a real assertion: the H3 arm returned at
-      // the top, so an H3 body still here means the engine flag and the compiled document disagree.
-      if (isH3Request(request)) throw new Error('this project compiled for H3 — reload it');
-      const segments = request.segments.slice(0, rawIdx + 1);
-      const prompts = segments.map((s) => s.prompt.trim()).filter(Boolean);
-      if (prompts.length === 0) throw new Error('No prompted shot at or before this one.');
-      // Resume only when the banked prefix still matches the shots before this one (so it's a true
-      // append). Otherwise render [0..=rawIdx] fresh. resume is the ENGINE dir id (finalResumeJobId).
-      //
-      // `canResume` first: with no reachable bank there is no prefix to reload and the whole
-      // [0..=rawIdx] span renders. That is what this button means there — it just is not cheap.
-      const resume =
-        canResume &&
-        finalResumeJobId &&
-        !continueMisaligned &&
-        lastRenderPrompts.length < prompts.length
-          ? finalResumeJobId
-          : undefined;
-      pendingFinalResumeTarget = resume ?? null;
-      // On an engine that does not splice, the job's container is the RESUMED TAIL and nothing
-      // else — adopting it would put those two shots on screen as the whole cut. `hydrateAfterHarvest`
-      // re-joins the takes instead, which is the only thing that produces a cut for such a render.
-      if (resume && partialRenderIsFragment) pendingPartialRender = true;
-      // Only the shots past the banked prefix actually render; the prefix is reloaded fast.
-      renderShots = resume
-        ? Math.max(1, prompts.length - lastRenderPrompts.length)
-        : prompts.length;
-      const req: LtxVideoGenerateRequest = {
-        ...request,
-        segments,
-        resume_job_id: resume
-      };
-      const audio = audioKind === 'voice' || audioKind === 'mixed' ? audioFile : null;
-      const bgm = audioKind === 'bgm' ? audioFile : null;
-      const { job_id, status } = await submitLtxVideo(
-        req,
-        null,
-        audio,
-        bgm,
-        segImageFiles.slice(0, rawIdx + 1),
-        segV2vFiles.slice(0, rawIdx + 1),
-        // Through-K render updates the final tier in place (wipe = false) so earlier locked shots stay.
-        projectId ? { projectId, tier: 'final', wipe: false } : null,
-        engine,
-        queueOpts
-      );
-      queueAccepted = ltxReceipt(status);
-      pendingRenderPrompts = [...prompts];
-      rememberActiveJob(job_id, 'final');
-      watchJob(job_id, 'final');
-    } catch (e) {
-      renderError = (e as Error).message;
-      // Nothing was dispatched, so nothing will clear the flag on completion.
-      pendingPartialRender = false;
-      running = false;
-      stopTimers();
-    }
-  }
+    // -1 seed = engine-random, the same as any other fresh roll of a generation.
+    void runH3Generation(raw, -1, 'final');
+  });
 
-  // "Render this shot": append-render up to the selected shot if it hasn't rendered yet, else reroll
-  // it (retake, using the inspector seed). Powers the incremental write→render→plan-next→render loop.
-  //
-  // On the proxy tier the same two moves apply to the proxy chain — and the re-roll half costs the
-  // client nothing to send, which is why it is tried first on a narrow connection.
+  // "Render this shot": renders the generation that contains it, or re-rolls it with the inspector
+  // seed when it has already rendered.
   async function renderCurrent() {
     const clip = selectedClip;
     if (!clip) return;
     const rawIdx = clips.findIndex((c) => c.id === clip.id);
-    // 🔴 Can this deployment re-roll ONE unit at all? Two different ways to be able to: an LTX
-    // chain splices a re-render back into its banked one, H3 renders the one generation on its own.
-    // With neither — LTX-2.5 whose bank directory is unset — the only move left is the
-    // append-render: this shot's span rendered again, which IS the re-roll there, at the cost the
-    // engine actually charges. Falling through to the retake instead would send a `retake_from` the
-    // engine answers 501 to, leaving this button dead on every shot that has already rendered.
-    if (renderTier === 'proxy') {
-      if (proxyStatus(clip) === 'none' || !canRetakeUnit) await previewThrough(rawIdx);
-      else await retakeSegment(rawIdx, -1, 'proxy');
-      return;
-    }
-    if (shotStatus(clip) === 'none' || !canRetakeUnit) {
-      await renderThrough(rawIdx);
-    } else {
-      await retakeCurrent();
-    }
+    if (renderTier === 'proxy') await runH3Generation(rawIdx, -1, 'proxy');
+    else if (shotStatus(clip) === 'none') await runH3Generation(rawIdx, -1, 'final');
+    else await retakeCurrent();
   }
 
   /**
    * The app bar's primary button. On the final tier this is the full render; on the proxy tier it is
    * a whole-timeline preview dispatched through `/run?tier=proxy`.
    *
-   * `/run` is the tier's mobile path on purpose: the editor's own preview compiles client-side and
-   * ships every scene still, v2v source and the audio track back up as multipart, which is exactly
-   * the upload a phone cannot afford. `/run` renders from the saved document instead, so the request
+   * `/run` is the tier's mobile path on purpose: `/run` renders from the saved document instead, so the request
    * is a few hundred bytes, and it bootstraps 512×288/8-step geometry for a project that has never
-   * previewed. It is always a fresh full pass (no resume, wipes the tier) — which is what "preview
+   * previewed. It is always a fresh full pass (wipes the tier) — which is what "preview
    * the whole thing" means anyway.
    */
   async function renderPrimary() {
@@ -4912,22 +3694,22 @@
     // spent time selecting between.
     let proxyScope: 'all' | 'stale' = 'all';
     let alreadySaved = false;
-    if (caps.scopedFullRender) {
-      try {
-        await saveProject();
-        alreadySaved = true;
-      } catch (e) {
-        renderError = (e as Error).message;
-        return;
-      }
-      const chosen = await askRenderScope('proxy');
-      if (!chosen) return;
-      if (chosen === 'rebuild') {
-        await rebuildCutOnly('proxy');
-        return;
-      }
-      proxyScope = chosen;
+
+    try {
+      await saveProject();
+      alreadySaved = true;
+    } catch (e) {
+      renderError = (e as Error).message;
+      return;
     }
+    const chosen = await askRenderScope('proxy');
+    if (!chosen) return;
+    if (chosen === 'rebuild') {
+      await rebuildCutOnly('proxy');
+      return;
+    }
+    proxyScope = chosen;
+
     // The queue readout counts RENDER UNITS, which is not the prompted-shot count on every engine —
     // see `renderUnits`.
     renderShots = Math.max(1, renderUnits);
@@ -4943,10 +3725,8 @@
     }
     running = true;
     renderProjectId = projectId;
-    renderEngine = engine;
+    renderIsOwn = true;
     startProgress();
-    // A fresh chain: nothing is resumed, so completion adopts the new job's own banked dir.
-    pendingProxyResumeTarget = null;
     try {
       // Already saved above where the scope question needed the persisted document. Keyed on what
       // actually happened rather than on the engine name — `render()` does the same, and the two
@@ -4978,111 +3758,15 @@
     }
   }
 
-  // "Preview this shot" — proxy tier: render [0..=rawIdx] tiny + few-steps but WITH audio + LoRAs so
-  // you can eyeball prompt-fidelity / music reactivity / lipsync cheaply, then commit to the full
-  // `final` render. Resumes the proxy chain's own banked prefix (independent of the final chain), and
-  // persists into the project's `proxy` tier so it survives a reload and increments shot by shot.
-  async function previewThrough(rawIdx: number) {
-    // No proxy CHAIN on H3: there is no latent bank to resume a preview from, and the render unit
-    // is the generation. A preview of "up to this shot" is therefore the same single generation the
-    // final render would do, just at the proxy tier's geometry — which `/run`'s server-side
-    // `apply_h3_proxy_geometry` applies, and which the old client-compiled path silently did NOT.
-    if (engine === 'h3') {
-      await runH3Generation(rawIdx, -1, 'proxy');
-      return;
-    }
-    if (staleBlocksRender()) return;
-    if (rawIdx < 0 || !clips[rawIdx]?.prompt.trim()) {
-      renderError = 'This shot has no prompt to preview.';
-      return;
-    }
-    renderError = null;
-    queueAccepted = null;
-    proxyResultUrl = null;
-    activeRenderTier = 'proxy';
-    clearPartials('proxy');
-    running = true;
-    renderProjectId = projectId;
-    renderEngine = engine;
-    startProgress();
-    try {
-      await saveProject();
-      const { request, segImageFiles, segV2vFiles } = await compileForRender();
-      // Narrows the union for everything below, and is a real assertion: the H3 arm returned at
-      // the top, so an H3 body still here means the engine flag and the compiled document disagree.
-      if (isH3Request(request)) throw new Error('this project compiled for H3 — reload it');
-      const segments = request.segments.slice(0, rawIdx + 1);
-      const prompts = segments.map((s) => s.prompt.trim()).filter(Boolean);
-      if (prompts.length === 0) throw new Error('No prompted shot at or before this one.');
-      // Resume the PROXY banked prefix (not the final one) when it still matches the shots before this.
-      // Require a NON-EMPTY known prefix: an empty proxyLastPrompts makes `.every()` vacuously true, so
-      // without this guard a restored/stale proxyResumeJobId (rehydrated without its per-shot rows) would
-      // be resumed from with no verified matching prefix — appending fresh prompts onto banked latents of
-      // unknown content/resolution/model → a garbled preview. Mirrors the final path's continueMisaligned.
-      const aligned =
-        proxyLastPrompts.length > 0 &&
-        proxyLastPrompts.length < prompts.length &&
-        proxyLastPrompts.every((p, i) => p === prompts[i]);
-      // `canResume` first — with no reachable bank a proxy prefix cannot be reloaded either.
-      const resume = canResume && proxyResumeJobId && aligned ? proxyResumeJobId : undefined;
-      // Keep the resume target stable across the chain: if we're resuming, the banked dir stays the
-      // one we resumed from; only a fresh chain adopts the new job's server id (on completion).
-      pendingProxyResumeTarget = resume ?? null;
-      // Same fragment rule as the final tier: a resumed preview delivers its tail, not the cut.
-      if (resume && partialRenderIsFragment) pendingPartialRender = true;
-      const wipe = !resume; // a fresh proxy prefix replaces the tier's set
-      renderShots = resume ? Math.max(1, prompts.length - proxyLastPrompts.length) : prompts.length;
-      // Proxy config: fixed low res, single pass (no upscale), few steps — but the compiled audio +
-      // LoRAs are inherited from `request` untouched, so reactivity/lipsync are exercised.
-      const req: LtxVideoGenerateRequest = {
-        ...request,
-        segments,
-        width: snap32(proxyW),
-        height: snap32(proxyH),
-        dims_are_target: false,
-        profile: 'standard',
-        upscaler_ratio: 'none',
-        steps: proxySteps,
-        hires_chain: undefined,
-        resume_job_id: resume
-      };
-      const audio = audioKind === 'voice' || audioKind === 'mixed' ? audioFile : null;
-      const bgm = audioKind === 'bgm' ? audioFile : null;
-      const { job_id, status } = await submitLtxVideo(
-        req,
-        null,
-        audio,
-        bgm,
-        segImageFiles.slice(0, rawIdx + 1),
-        segV2vFiles.slice(0, rawIdx + 1),
-        projectId ? { projectId, tier: 'proxy', wipe } : null,
-        engine,
-        queueOpts
-      );
-      queueAccepted = ltxReceipt(status);
-      pendingRenderPrompts = [...prompts];
-      rememberActiveJob(job_id, 'proxy');
-      watchJob(job_id, 'proxy');
-    } catch (e) {
-      renderError = (e as Error).message;
-      // The banked prefix is NOT dropped here. Most of what lands in this catch never reached the
-      // engine — a save conflict, a 500 from the submit — and throwing the chain away turns a
-      // recoverable error into a full re-render of every previewed shot. The one failure that really
-      // does invalidate the target (the engine swept the banked dir) shows up as a failed RENDER,
-      // and is handled where that is known, in watchJob.
-      //
-      // Nothing was dispatched, so nothing will clear the fragment flag on completion.
-      pendingPartialRender = false;
-      running = false;
-      stopTimers();
-    }
-  }
-
-  // "Preview this shot" button: proxy-render up to the selected shot.
+  // "Preview this shot": the generation that contains it, at the proxy tier's geometry.
   async function previewCurrent() {
     const clip = selectedClip;
     if (!clip) return;
-    await previewThrough(clips.findIndex((c) => c.id === clip.id));
+    await runH3Generation(
+      clips.findIndex((c) => c.id === clip.id),
+      -1,
+      'proxy'
+    );
   }
 
   // The old "Quick preview · first N" button — now a proxy pass over the first N prompted shots (with
@@ -5101,116 +3785,10 @@
       renderError = 'Add at least one shot with a prompt to preview.';
       return;
     }
-    await previewThrough(end);
+    await runH3Generation(end, -1, 'proxy');
   }
 
-  // Re-render ONE shot (by its RAW timeline index) with the given seed, reusing the banked prefix.
-  // Shared by "Retake last shot" and the per-clip inspector retake. Requires a saved project + a
-  // completed render OF THAT TIER. `seed = -1` rolls a fresh random seed.
-  //
-  // The two tiers are separate chains with separate banked dirs, so everything here is picked by
-  // tier — the resume target, the stream the partials land in, and the prompt baseline. A proxy
-  // retake is also the one re-roll a phone can start without uploading a byte: the server rebuilds
-  // the request from the saved document and the tier's recorded geometry.
-  async function retakeSegment(rawIdx: number, seed: number, tier: 'proxy' | 'final' = 'final') {
-    // 🔴 H3 takes neither of this function's two LTX assumptions. There is no banked prefix, so
-    // there is no `resume` to require — and `retake_segment_h3` 400s on a non-empty
-    // `resume_job_id` rather than ignoring it, which is what made every H3 retake fail. The server
-    // pins the generation to its predecessor's banked take on its own.
-    if (engine === 'h3') {
-      await runH3Generation(rawIdx, seed, tier);
-      return;
-    }
-    // 🔴 A retake reaches the engine as `retake_from`, which needs a bank to reach INTO — and on
-    // LTX-2.5 that bank is a directory the deployment configures, so the same build answers 501
-    // without one. Unlike H3 there is no single-unit render to fall back to. Said here, before any
-    // render state is touched, so the answer is the reason rather than a 501 arriving on the job
-    // after the UI has already gone into "rendering".
-    if (!canResume) {
-      renderError = `${caps.label} has no latent bank to reach into here, so a single shot cannot be re-rolled into the existing cut — render the ${tier === 'proxy' ? 'preview' : 'timeline'} again instead.`;
-      return;
-    }
-    if (staleBlocksRender()) return;
-    if (rawIdx < 0) {
-      renderError = 'No shot to retake.';
-      return;
-    }
-    const resume = tier === 'proxy' ? proxyResumeJobId : finalResumeJobId;
-    if (!resume) {
-      renderError =
-        tier === 'proxy'
-          ? 'Preview the timeline once before re-rolling a preview shot.'
-          : 'Render the timeline once before retaking a shot.';
-      return;
-    }
-    if (tier === 'final' && !confirmLargeOutput()) return;
-    renderShots = 1;
-    renderError = null;
-    queueAccepted = null;
-    // 🔴 An engine that SPLICES delivers the whole timeline from a retake, so blanking the cut and
-    // the strip costs nothing — the job replaces both. One that does not deliver only the shot it
-    // re-rendered, and every other shot is still on disk and still correct: clearing them would
-    // erase the surviving cut at the moment the user re-rolled one shot of it, and leave nothing
-    // for `hydrateAfterHarvest` to put back but a fifteen-second fragment.
-    if (partialRenderIsFragment) {
-      pendingPartialRender = true;
-    } else {
-      if (tier === 'proxy') proxyResultUrl = null;
-      else resultUrl = null;
-      clearPartials(tier);
-    }
-    activeRenderTier = tier;
-    running = true;
-    renderProjectId = projectId;
-    renderEngine = engine;
-    startProgress();
-    // A retake re-renders into the same banked dir, so the resume target stays put.
-    if (tier === 'proxy') pendingProxyResumeTarget = resume;
-    else pendingFinalResumeTarget = resume;
-    try {
-      // Retake reads the SAVED timeline — persist current edits first so the shot's prompt matches.
-      await saveProject();
-      if (!projectId) throw new Error('save the project before retaking');
-      // The save may have discovered the conflict only now. The server re-rolls from the SAVED
-      // timeline, so going on would retake somebody else's shot.
-      if (staleDoc) throw new Error('This project changed elsewhere — reload or overwrite first.');
-      const { job_id, version, status } = await retakeDirectorSegment(
-        projectId,
-        {
-          segment: rawIdx,
-          seed,
-          // The ENGINE dir id — the backend forwards it as resume_job_id (it knows nothing of koblem ids).
-          resume_job_id: resume,
-          tier
-        },
-        queueOpts
-      );
-      queueAccepted = ltxReceipt(status);
-      // A persisting retake rewrites the saved timeline (it stamps the seed), so it bumps the
-      // version. Adopt it or the very next autosave would conflict with a write we asked for.
-      projectVersion = version;
-      pendingRenderPrompts = [...(tier === 'proxy' ? proxyLastPrompts : lastRenderPrompts)];
-      rememberActiveJob(job_id, tier);
-      watchJob(job_id, tier);
-    } catch (e) {
-      // A retake writes the overrides it is about to render, so it can lose the CAS like any other
-      // write — and when it does, nothing was dispatched. Surface it as the conflict it is rather
-      // than as a render error, or the user is left with a message and no way to resolve it.
-      const serverVersion = conflictVersion(e);
-      if (serverVersion !== null) {
-        markStale(serverVersion, true);
-        renderError = 'This project changed elsewhere — reload it or overwrite that copy first.';
-      } else {
-        renderError = (e as Error).message;
-      }
-      // Nothing was dispatched, so nothing will clear the flag on completion.
-      pendingPartialRender = false;
-      running = false;
-      stopTimers();
-    }
-  }
-
-  // Re-render only the last shot of the last render with a fresh seed, reusing the banked prefix.
+  // Re-render only the last shot of the last render with a fresh seed.
   async function retakeLastShot() {
     // Through `unpromptedClips` rather than `clip.prompt`: on a structured-prompt engine the prose
     // is in the block, and reading the seed field left this answering "nothing to retake" on a
@@ -5221,7 +3799,7 @@
       renderError = `No ${vocab.renderUnit} with a prompt to retake.`;
       return;
     }
-    await retakeSegment(rawIdx, -1, renderTier);
+    await runH3Generation(rawIdx, -1, renderTier);
   }
 
   // Re-render the currently-selected inspector clip by its raw timeline index, with the seed the
@@ -5230,7 +3808,7 @@
     const clip = selectedClip;
     if (!clip) return;
     const rawIdx = clips.findIndex((c) => c.id === clip.id);
-    await retakeSegment(rawIdx, seed, renderTier);
+    await runH3Generation(rawIdx, seed, renderTier);
   }
 
   // Set when a render was adopted without knowing when it started, so the first poll's
@@ -5267,7 +3845,7 @@
   }
 
   // Poll a render job to completion, routing its progressive shots + stitched result into the tier
-  // that dispatched it (proxy → the preview mirrors; final → the main result + banked v2v source).
+  // that dispatched it (proxy → the preview mirrors; final → the main result).
   async function watchJob(id: string, tier: 'proxy' | 'final' = 'final') {
     watchedJobs.add(id);
     let fails = 0;
@@ -5278,7 +3856,7 @@
       if (destroyed) return;
       // The render outlives the project that started it: keep polling to completion (so the engine
       // frees up and the button unblocks) but route NOTHING into the editor while a different
-      // project is open — its shots, resume ids and autosave are not ours to overwrite. The server
+      // project is open — its shots and autosave are not ours to overwrite. The server
       // harvests the render into its own project's director_shot_renders regardless, so switching
       // back and re-hydrating recovers everything.
       const mine = renderProjectId === projectId;
@@ -5293,7 +3871,7 @@
           // and unable to clear it — see `mediaIsFragment`. This is the only thing that catches a
           // FULL render whose concatenation failed: the guess says "not a fragment" there, because
           // that is a runtime failure and not a property of the engine. Latched on EVERY poll
-          // rather than the terminal one, since ltx25 echoes its render window from the first.
+          // rather than the terminal one.
           pendingPartialRender = mediaIsFragment(pendingPartialRender, st.job_is_partial);
           // 🔴 The SEQUENCE is the signal. The preview URL is constant for the life of the job, so
           // the only way to know the bytes changed is that this number moved. Gated on the field
@@ -5350,49 +3928,19 @@
             URL.revokeObjectURL(url);
             return;
           }
-          // 🔴 Whether this render's ids may be adopted AT ALL is decided by the engine it was
-          // DISPATCHED to, not by the one the project is on now — the picker moves during a render.
-          // See `adoptCompletedBank`; the bytes above are still ours either way (they are this
-          // project's cut, and `resultKey` names a koblem job, not an engine store).
-          const bank = adoptCompletedBank({
-            dispatchEngine: renderEngine,
-            projectEngine: engine,
-            pending: tier === 'proxy' ? pendingProxyResumeTarget : pendingFinalResumeTarget,
-            banked: st.server_job_id,
-            held: tier === 'proxy' ? proxyResumeJobId : finalResumeJobId
-          });
           if (tier === 'proxy') {
             proxyResultUrl = url;
             proxyResultKey = jobClipKey(id, -1);
-            // Bank the ENGINE server_job_id (the dir the banked prefix lives in) as the resume
-            // target — keeping the one we resumed from if this was a resume, else adopting the fresh
-            // chain's id. Persist it (+ the aligned prompts) so previewing stays incremental across a
-            // reload instead of re-rendering the whole prefix. Either id would work (see the
-            // declaration of proxyResumeJobId); this one is the bank itself, so it stays readable.
-            proxyResumeJobId = bank.resumeJobId;
-            if (bank.adopt) {
+            if (renderIsOwn) {
               proxyLastPrompts = [...pendingRenderPrompts];
               if (projectId) void saveProject({ quiet: true });
             }
           } else {
             resultUrl = url;
             resultKey = jobClipKey(id, -1);
-            // Bank the ENGINE dir id as the stable resume target (keep the one we resumed from on a
-            // continue/retake, else adopt the fresh chain's id), and persist it + the banked prefix
-            // so "Render new/this shot" stays incremental across a reload.
-            finalResumeJobId = bank.resumeJobId;
-            if (bank.adopt) {
+            if (renderIsOwn) {
               lastRenderPrompts = [...pendingRenderPrompts];
-              // Offer this finished render as a v2v "edit a video" source. The pickable source id is
-              // the engine DIR (finalResumeJobId) — the dir the latents live in — so v2v works even
-              // for a continued render and outlives koblem's job TTL. job_id (koblem) is just the
-              // dedupe key.
-              addPriorRender(
-                id,
-                finalResumeJobId,
-                st.segments ?? clips.filter((c) => c.prompt.trim()).length,
-                projectName ? `${projectName} render` : 'last render'
-              );
+              hasPriorRender = true;
               if (projectId) void saveProject({ quiet: true });
             }
           }
@@ -5406,20 +3954,6 @@
             return;
           }
           renderError = st.error || `render ${st.status}`;
-          // A failure on a render that RESUMED is often a stale resume target (the engine swept that
-          // banked dir) — drop it so the next render cleanly re-renders the whole prefix instead of
-          // 404ing. A fresh (non-resumed) render's failure leaves the target alone.
-          //
-          // 🔴 Behind the same gate as the completion above, and for the same reason: a render only
-          // speaks for the engine it was dispatched to. The paths that move a project's engine
-          // WITHOUT the picker — a doc reload or a stale-doc overwrite reinstalling both ids, a
-          // harvest installing this engine's id while the previous engine's render still polls —
-          // leave a foreign render running against a target that is now legitimately ours, and
-          // `pendingFinalResumeTarget` is then truthy precisely when it must not authorise a write.
-          if (dispatchIsProjectEngine(renderEngine, engine)) {
-            if (tier === 'proxy') proxyResumeJobId = null;
-            else if (pendingFinalResumeTarget) finalResumeJobId = null;
-          }
           finishJob();
           return;
         }
@@ -5482,7 +4016,7 @@
     const id = projectId;
     running = false;
     renderProjectId = null;
-    renderEngine = null;
+    renderIsOwn = false;
     stopTimers();
     // The render is over: a frozen "denoising · step 14 of 20" beside an idle stage reads as live.
     jobTelemetryRaw = null;
@@ -5490,7 +4024,7 @@
     localStorage.removeItem(ACTIVE_JOB_KEY);
     // The server banks every Director render into director_shot_renders from the job's own tag, so
     // re-reading them here is what gives a tab that only WATCHED a render (rather than dispatching
-    // it) the takes, the prompts as rendered and the tier's resume id — plus the project row's own
+    // it) the takes, and the prompts as rendered — plus the project row's own
     // post-render stamps, which land on the same schedule.
     if (mine && id) void hydrateAfterHarvest(id, { refresh: true });
   }
@@ -5573,11 +4107,9 @@
   // Remember the in-flight job, its tier and the project that owns it, so a reload reconnects to the
   // right stream AND knows whether the project then on screen is entitled to its output.
   function rememberActiveJob(jobId: string, tier: 'proxy' | 'final') {
-    // `renderEngine`, not `engine`: this records what the job was DISPATCHED to, and the picker can
-    // have moved between the dispatch and the response that lands here.
     localStorage.setItem(
       ACTIVE_JOB_KEY,
-      JSON.stringify({ jobId, tier, projectId, engine: renderEngine })
+      JSON.stringify({ jobId, tier, projectId, own: renderIsOwn })
     );
   }
 
@@ -5608,20 +4140,10 @@
     projectVersion = null;
     staleDoc = null;
     projectMetadata = {};
-    fps = 24;
     shotSeconds = 7;
-    // A new project starts on LTX-2.5 — what the rest of the editor's defaults (7s shots, the audio
-    // sheet) are tuned for. Switching is one control away in Settings.
-    engine = 'ltx25';
     h3References = [];
     h3Generations = [];
-    model = undefined;
     autoBrief = '';
-    qualityProfile = 'standard';
-    detailStrength = DETAIL_STRENGTH_DEFAULT;
-    upscalerRatio = 'x2';
-    proxyW = 512;
-    proxyH = 288;
     proxySteps = 8;
     // Off, like every new project: an unmeasured per-emission decode cost is not something a fresh
     // project opts into by inheriting the last one's setting.
@@ -5632,11 +4154,8 @@
     h3Loras = [];
     h3LoraMultipliers = [];
     h3Steps = undefined;
-    resPreset = 'custom';
-    width = RES_PRESETS['1080p'].w;
-    height = RES_PRESETS['1080p'].h;
-    snapNote = null;
-    snapTargetToProfile();
+    width = H3_DEFAULT_CANVAS.w;
+    height = H3_DEFAULT_CANVAS.h;
     clips = [];
     characters = [];
     lyrics = [];
@@ -5648,10 +4167,9 @@
     aiRestore = null;
     // Drop the prior project's rendered previews (both tiers) so a blank project starts empty.
     clearRenderPreviews();
-    // Everything naming a bank belongs to the project just closed — and its engine, which need not
-    // be the `ltx` this one starts on. Same call the picker and undo take, so a fresh project cannot
-    // inherit a chain, a banked prefix or a prior-render offer from the last one.
-    dropEngineBankState();
+    lastRenderPrompts = [];
+    proxyLastPrompts = [];
+    hasPriorRender = false;
     dirty = false;
   }
 
@@ -5673,7 +4191,7 @@
   }
 
   // Rehydrate a project's DURABLE renders: the row metadata for BOTH tiers (per-shot prompts as
-  // rendered, and the tier's banked engine chain), then the CLIPS of the tier this client works in.
+  // rendered), then the CLIPS of the tier this client works in.
   // Best-effort: a project with no persisted renders (or a fetch failure) just shows nothing to play.
   //
   // Only one tier's bytes are pulled, because that is what the tier means (`lib/director/tier.ts`):
@@ -5714,7 +4232,7 @@
         .filter((r) => r.tier === tier && r.shot_index >= 0)
         .sort((a, b) => a.shot_index - b.shot_index);
 
-      // Rebuild the tier's banked prefix from its per-shot prompts (index-aligned; a shot whose
+      // Rebuild the tier's staleness baseline from its per-shot prompts (index-aligned; a shot whose
       // preview didn't persist leaves an empty slot, which reads as "stale" — acceptable).
       if (shotRows.length) {
         const maxIdx = shotRows[shotRows.length - 1].shot_index;
@@ -5723,19 +4241,6 @@
         if (tier === 'proxy') proxyLastPrompts = prompts;
         else lastRenderPrompts = prompts;
       }
-
-      // Adopt the tier's banked engine chain from the render rows. Only the tab that dispatched a
-      // render ever learned this id from the job status, which is why a retake on a SECOND device
-      // used to demand a full re-render first. A null here means the row predates the column — keep
-      // whatever we already had rather than downgrading a working resume to a full prefix.
-      //
-      // 🔴 Shot 0's chain, NOT the newest, and NOT another engine's — see `bankedResumeTarget`.
-      // Adopting the newest made a second continue a hard 400 on LTX-2.5, whose bank has no id
-      // aliasing; adopting a row banked before an engine switch made every shot of the next render
-      // a 404 in a store that has never held it.
-      const banked = bankedResumeTarget(items, tier, engine);
-      if (tier === 'proxy') proxyResumeJobId = banked ?? proxyResumeJobId;
-      else finalResumeJobId = banked ?? finalResumeJobId;
     }
 
     await hydrateTierClips(id, renderTier);
@@ -6004,11 +4509,8 @@
       projectVersion = created.version;
       staleDoc = null;
       projectMetadata = {};
-      priorRenders = [];
+      hasPriorRender = false;
       lastRenderPrompts = [];
-      // The banked engine dirs belong to the original — a copy resumes nothing until it renders.
-      finalResumeJobId = null;
-      proxyResumeJobId = null;
       proxyLastPrompts = [];
       clearReview();
       dirty = false;
@@ -6027,7 +4529,7 @@
   // "Untitled project" tabs don't litter the project list with empty rows.
   function hasSaveableContent(): boolean {
     return (
-      clips.some((c) => c.prompt.trim() || c.image_b64 || c.v2v_source_b64) ||
+      clips.some((c) => c.prompt.trim() || c.image_b64) ||
       !!audioB64 ||
       autoBrief.trim().length > 0 ||
       projectName.trim() !== 'Untitled project'
@@ -6069,36 +4571,11 @@
       loadRestore();
       await adoptTimeline(t);
       resetHistory();
-      // Offer the project's last render as a v2v "edit a video" source. The source id is the engine
-      // dir (finalResumeJobId, restored from the doc by adoptTimeline above) so it survives koblem's
-      // job TTL.
-      //
-      // 🔴 Offered only while the document still holds that dir id, because the id IS the offer:
-      // `ShotDetailsPane` picks `serverJobId ?? job_id`, and the koblem `last_job_id` underneath it
-      // carries no engine at all. A switch nulls `finalResumeJobId` and saves, so falling back to
-      // the koblem id re-offered the PREVIOUS engine's render one reload after the switch had
-      // dropped it — the same foreign id, arrived at by a different road. What makes this a test
-      // rather than a guess is that `finalResumeJobId` always names the engine the project is on
-      // (`dropEngineBankState`); a project too old to have saved one names nothing, and its koblem
-      // job aged out of the TTL long ago anyway.
-      priorRenders = [];
       const lastJob = (p.metadata as Record<string, unknown>)?.last_job_id;
-      if (typeof lastJob === 'string' && lastJob) {
-        if (finalResumeJobId) {
-          addPriorRender(
-            lastJob,
-            finalResumeJobId,
-            clips.filter((c) => c.prompt.trim()).length,
-            `${p.name} (last render)`
-          );
-        }
-        // Baseline the banked prefix from the saved timeline (assumed to reflect that render), so a
-        // later edit flips Continue to misaligned rather than silently reusing stale shots. When
-        // durable per-shot renders exist (below) they REPLACE this with the render's own provenance.
-        lastRenderPrompts = clips.map((c) => c.prompt.trim()).filter(Boolean);
-      } else {
-        lastRenderPrompts = [];
-      }
+      hasPriorRender = typeof lastJob === 'string' && !!lastJob;
+      // The saved timeline stands in for the last render's prompts until the durable per-shot rows
+      // (below) replace it with the render's own provenance.
+      lastRenderPrompts = hasPriorRender ? clips.map((c) => c.prompt.trim()).filter(Boolean) : [];
       // Rehydrate DURABLE renders: the stitched final into the player, each per-shot clip into the
       // strip, and — when per-shot clips exist — rebuild lastRenderPrompts from the prompts AS
       // RENDERED so shot status reflects the actual render, not the timeline-matches assumption.
@@ -6168,60 +4645,14 @@
   // nothing writes back to. Testing the clip directly reported a project whose blocks were all
   // written as having no prompts at all, and disabled Render on both shells.
   let unpromptedClips = $derived.by(() => {
-    const written = caps.structuredPrompt ? h3BlockedClipIds(h3Generations) : undefined;
+    const written = h3BlockedClipIds(h3Generations);
     return clips.filter((c) => !clipRenders(c, written));
   });
   let nothingToRender = $derived(clips.length > 0 && unpromptedClips.length === clips.length);
   let draftableCount = $derived(unpromptedClips.filter((c) => c.idea?.trim()).length);
-  let v2vClips = $derived(clips.filter((c) => isV2v(c.mode)));
-  // A v2v shot that hasn't been given a source yet (nothing to edit/restyle) — through the same
-  // resolver the compiler builds the request from, so a shot this strip stays quiet about cannot be
-  // one that compiles to plain t2v. It also covers a shot pointed at a prior render on an engine
-  // that cannot read one: that has no source either, and the strip is where it gets said.
-  let v2vMissingSource = $derived(
-    v2vClips.filter((c) => !v2vSourceOf(c, caps.v2vPriorRenderSource))
-  );
-  // Prior renders offered as v2v "edit a video" sources: this project's completed renders this
-  // session (+ its last saved render), newest first. Each render's segment count = its shot count.
-  //
-  // ⚠️ The picker they feed is behind `caps.v2vPriorRenderSource`, which is false on both live
-  // engines — LTX-2.5 cannot start its sampler from a banked latent. The list is still kept, and
-  // deliberately: it costs one push per completed render, and it is what the control needs the day
-  // that flag flips. Read `ShotDetailsPane`'s source card before deciding this is dead.
-  let priorRenders = $state<
-    {
-      job_id: string;
-      serverJobId: string | null;
-      label: string;
-      segments: number;
-    }[]
-  >([]);
-  // `serverJobId` is the ENGINE dir id — what a v2v prior-render source must reference (survives
-  // koblem's TTL + points at the resumed dir for a continued render). `job_id` (koblem) is kept only
-  // as the dedupe/display key.
-  function addPriorRender(
-    job_id: string,
-    serverJobId: string | null,
-    segments: number,
-    label?: string
-  ) {
-    if (!job_id || priorRenders.some((r) => r.job_id === job_id)) return;
-    priorRenders = [
-      {
-        job_id,
-        serverJobId,
-        segments,
-        label: label ?? `render ${priorRenders.length + 1}`
-      },
-      ...priorRenders
-    ];
-  }
   // Workspace derived views (declared here so they read already-initialised state).
   let selectedIndex = $derived(
     selectedClip ? clips.findIndex((c) => c.id === selectedClip!.id) : -1
-  );
-  let selectedBeatWords = $derived(
-    selectedClip ? beatWordsFor(timelineLayout, lyrics, selectedClip.id) : []
   );
 
   /**
@@ -6230,10 +4661,10 @@
    * Read off `gen.references` through the same `h3Ordinals` the composer and the compiler use, and
    * never counted here: position in the reference list assigns the `<Audio N>` ordinal AND advances
    * a shared rotary clock, so a locally-counted number is a number the prompt would address at the
-   * wrong asset. Empty on LTX, where a shot carries its own file instead.
+   * wrong asset.
    */
   const selectedShotAudio = $derived(
-    engine === 'h3' && selectedClip
+    selectedClip
       ? (() => {
           const gen = packedGenerations.find((g) =>
             g.shots.some((s) => s.clip.id === selectedClip!.id)
@@ -6268,18 +4699,18 @@
   // structured-prompt engine that is the generation's block, not the clip's seed field.
   let promptedCount = $derived(clips.length - unpromptedClips.length);
   /**
-   * The cost of one RENDER UNIT, which is a shot on LTX and a generation on H3.
+   * The cost of one RENDER UNIT, which is a generation.
    *
    * Dividing the last full-render time by the shot count on H3 answers a question nobody asked:
    * four shots packed into one generation cost one render between them, so a per-shot figure
    * under-estimates every unit by the packing factor and the ETA runs out well before the picture
    * does.
    */
-  let renderUnits = $derived(caps.structuredPrompt ? packedGenerations.length : promptedCount);
+  let renderUnits = $derived(packedGenerations.length);
   let perShotEstimate = $derived(
     expectedSec > 0 && renderUnits > 0 ? expectedSec / renderUnits : 0
   );
-  // ETA for the CURRENT run: a per-shot render (renderThrough / retake) computes fewer shots than
+  // ETA for the CURRENT run: a per-shot render (render or retake) computes fewer shots than
   // the full cut, so scale by how many shots this run renders. Falls back to the full-cut time.
   let activeExpectedSec = $derived(
     renderIsMine && renderShots > 0 && perShotEstimate > 0
@@ -6292,9 +4723,8 @@
 
   // ── H3 telemetry, plan echo and the reachable ceiling ────────────────────────
   /**
-   * The engine's own live progress for the render this project owns. `null` on LTX (which reports
-   * none), on a foreign render, and on an H3 render whose shim has said nothing yet — all three are
-   * "unknown", and every consumer draws nothing rather than drawing a zero.
+   * The engine's own live progress for the render this project owns. `null` on
+   * a foreign render and on one whose shim has said nothing yet — both are "unknown", and every consumer draws nothing rather than drawing a zero.
    */
   let h3Telemetry = $derived.by<H3Telemetry | null>(() => {
     if (!renderIsMine) return null;
@@ -6311,7 +4741,7 @@
    * Read from `projectMetadata` rather than fetched: koblem stamps it there at dispatch precisely
    * so the answer outlives the job, and `refreshProjectMetadata` re-reads the row when a run ends.
    */
-  let h3Plan = $derived<H3Plan | null>(engine === 'h3' ? readH3Plan(projectMetadata) : null);
+  let h3Plan = $derived<H3Plan | null>(readH3Plan(projectMetadata));
   /**
    * Delivery problems from the last render of this project — a generation whose bytes would not
    * decode and was dropped, a soundtrack mux that failed.
@@ -6377,10 +4807,9 @@
    * because the GPU happened to be warm, and re-pack it back when it cooled.
    */
   const reachableNoteFor = (gen: PackedGeneration): string | null =>
-    engine === 'h3' ? reachableCeilingNote(h3Props, gen.frames) : null;
+    reachableCeilingNote(h3Props, gen.frames);
   /** The same warning for the render control: the FIRST generation that would be refused. */
   let renderReachableNote = $derived.by(() => {
-    if (engine !== 'h3') return null;
     for (const g of packedGenerations) {
       const note = reachableCeilingNote(h3Props, g.frames);
       if (note) return note;
@@ -6390,17 +4819,9 @@
   /**
    * Is the engine THIS project renders on reachable right now?
    *
-   * 🔴 Asked of the selected engine, and it used to be asked of `props` — which is the LTX
-   * bootstrap for every engine that is not `ltx25`. So an H3 project never consulted H3's health at
-   * all; it reported a different engine's. That was invisible while both were up, and became
-   * "Director says Engine offline and will not render" the moment LTX-2.3 was retired from the
-   * deployment: its props answer `healthy: false` to everyone, and every H3 project inherited it.
-   *
    * Absent props read as healthy — `null` means "not asked yet", not "down".
    */
-  let engineHealthy = $derived(
-    engine === 'h3' ? (h3Props?.healthy ?? true) : (props?.healthy ?? true)
-  );
+  let engineHealthy = $derived(h3Props?.healthy ?? true);
   let selectedFinding = $derived(
     selectedClip ? (reviewFindings.find((f) => f.clipId === selectedClip!.id) ?? null) : null
   );
@@ -6444,8 +4865,7 @@
   );
 
   // ---- Takes: several rolls of the inspected shot, kept side by side ---------
-  // The takes endpoints key by ENGINE space — the prompt-filtered shot on LTX, the generation on
-  // H3 (`retake_segment_h3` tags its job `shot_offset = generation_index` and the harvest files
+  // The takes endpoints key by ENGINE space — the generation (`retake_segment_h3` tags its job `shot_offset = generation_index` and the harvest files
   // that job's `seg_0` there). `engineIndexOf` is where that choice is made and explained; -1 for
   // "no row" comes through it unchanged.
   let selectedFilteredIndex = $derived(selectedClip ? engineIndexOf(selectedClip) : -1);
@@ -6567,30 +4987,24 @@
   const joinsLoaded = $derived(joinScopeRead !== '' && joinScopeRead === joinScope);
 
   /** How many render units this timeline has, in the space takes are keyed by. See `engineIndexOf`. */
-  const unitCount = $derived(
-    caps.generationIsRetakeUnit ? packedGenerations.length : promptedClips(clips).length
-  );
+  const unitCount = $derived(packedGenerations.length);
 
   /**
    * What one unit's join DOES, per the document — the only engine-specific part of the analysis.
    *
    * H3 states it outright (`continuation.mode`, and an author-supplied `from` key that does not
-   * follow anybody's selection). LTX has no such field: a shot there continues the previous one
-   * unless it starts fresh, which is exactly what `startsFresh` already answers for the compiler.
+   * follow anybody's selection).
    */
   function joinSpecFor(index: number): { carries: boolean; explicitFrom?: string | null } {
     if (index === 0) return { carries: false };
-    if (caps.generationIsRetakeUnit) {
-      const c = packedGenerations[index]?.continuation;
-      return { carries: !!c && c.mode !== 'none', explicitFrom: c?.from ?? null };
-    }
-    const c = promptedClips(clips)[index];
-    return { carries: !!c && !startsFresh(c) };
+
+    const c = packedGenerations[index]?.continuation;
+    return { carries: !!c && c.mode !== 'none', explicitFrom: c?.from ?? null };
   }
 
-  /** The name a unit goes by on screen — the composer's `Shot N` on H3, the raw shot number on LTX. */
+  /** The name a unit goes by on screen — the composer's `Shot N`. */
   const unitLabel = (index: number): string => {
-    const n = caps.generationIsRetakeUnit ? index + 1 : shotNumberAtPromptedIndex(clips, index);
+    const n = index + 1;
     return `${vocab.renderUnit} ${n}`;
   };
 
@@ -6626,8 +5040,7 @@
         join: joinSpecFor(i)
       }));
       joinRows = continuityOf(units, {
-        labelOf: unitLabel,
-        retakeSplicesTail: caps.retakeSplicesTail
+        labelOf: unitLabel
       });
       joinScopeRead = scope;
     } catch (e) {
@@ -6640,7 +5053,7 @@
   /**
    * Re-render ONE unit so its join lands on the take that plays now.
    *
-   * Goes through the ordinary single-unit retake path — `retakeSegment`, the same call the shot's
+   * Goes through the ordinary single-unit retake path — `runH3Generation`, the same call the shot's
    * own Retake button makes — because that path is what already resolves the pin server-side
    * against the CURRENT selection. A second dispatcher would be a second chance to get that wrong.
    *
@@ -6649,15 +5062,13 @@
    * asking for it would imply that it might.
    */
   async function repairJoin(index: number) {
-    const clip = caps.generationIsRetakeUnit
-      ? packedGenerations[index]?.shots[0]?.clip
-      : promptedClips(clips)[index];
+    const clip = packedGenerations[index]?.shots[0]?.clip;
     if (!clip) {
       renderError = 'that shot is no longer in the timeline';
       return;
     }
     // The retake endpoints take a RAW clip index and map it to the render unit themselves.
-    await retakeSegment(clips.indexOf(clip), -1, takesTier);
+    await runH3Generation(clips.indexOf(clip), -1, takesTier);
   }
 
   /**
@@ -6673,169 +5084,6 @@
     if (!prev) return null;
     return pendingPinNote(prev, unitLabel(activeGenIndex - 1));
   });
-
-  /**
-   * Which identity mechanism this render implements — decides what a reference must BE.
-   *
-   * Reads the adapter set as well as the model: since `faceid-sheet` and `msr-v2` stopped being
-   * checkpoints, `base` alone and `base` with an identity LoRA attached are different regimes and
-   * the model name cannot tell them apart.
-   */
-  let identityRegime = $derived(ltxIdentityRegime(model, loras));
-
-  /**
-   * The BUSIEST shot's reference count — what the token-share advisory is computed against.
-   *
-   * Not the project-wide union: cost is paid per shot (each segment's sequence carries only the
-   * references scoped to it), so six characters spread one per shot is cheap and the one shot
-   * holding four is the thing worth warning about.
-   */
-  let worstShotReferenceCount = $derived(worstClipRefCount(clips, characters));
-
-  /** The one-line "this will not do what you think" note, or null when the setup is sound. */
-  let identityNote = $derived(
-    identityAdvisory(
-      model,
-      width,
-      height,
-      Math.round(shotSeconds * fps),
-      worstShotReferenceCount,
-      loras
-    )
-  );
-
-  /**
-   * What the reference ROLES imply about routing — which shots add an identity adapter, and what
-   * the re-folds cost. Separate from `identityNote`, which is about reference cost and kind rather
-   * than what runs.
-   */
-  let roleNote = $derived(roleAdvisory(clips, characters, model, loras));
-
-  /**
-   * The resolved per-shot plan: author pins, plus ADVICE on shots that carry a prop. Nothing in it
-   * is applied — the only field a compiler reads is `model`, which is an author's pin. The prop
-   * entries are `suggestedLora` + a reason, shown so someone can opt in deliberately.
-   */
-  let clipVariantPlan = $derived(resolveClipVariants(clips, characters, model, loras));
-
-  /**
-   * Frame-drop guidance. One sentence for the whole project now: the frame-0 leak was a property of
-   * the Echo CHECKPOINTS, and the only LTX left ships one DiT, so there is no per-shot model for the
-   * advice to follow. Kept as a value rather than inlined because two panels print it.
-   */
-  const frameDropNote = frameDropAdvice();
-
-  /** What the inspected shot's runtime-LoRA set resolves to — its own override, or the project's.
-   *
-   * States the trigger phrases too, because the backend appends them to THIS shot's prompt and
-   * nothing else in the editor would say so — an author who sees `zhuanchang` show up in a render
-   * log and cannot find where it came from is the failure this line exists to prevent. */
-  let selectedClipLoraNote = $derived.by(() => {
-    const eff = effectiveClipLoras(selectedClip, loras);
-    if (!eff.length) return 'no runtime LoRAs.';
-    const triggers = loraTriggers(props?.loras, eff);
-    const where = selectedClip?.loras?.length
-      ? " (this shot's own set)"
-      : ' (inherited from the project)';
-    const trig = triggers.length
-      ? ` Its prompt gets “${triggers.join(', ')}” appended automatically.`
-      : '';
-    return `${loraSummary(eff, true, props?.loras)}${where}.${trig}`;
-  });
-
-  /**
-   * Per shot, the character ids its CARRY already supplies — the previous shot's cast, unless this
-   * shot opens a scene. Derived over the whole list because it depends on the shot BEFORE each one.
-   *
-   * 🔴 This is what stops a reference being re-sent into a join that already holds the identity.
-   * Measured 2026-08-15: re-sending it restored the reference's own state (a robot asked to stay
-   * headless got its head back) and doubled the motion step at the cut.
-   */
-  let carriedByClip = $derived(carriedCharacterIds(clips, characters));
-
-  /** References the INSPECTED shot will actually send (its cast, minus the ones with nothing to
-   * send — no image yet, promoted out of this very shot, or already carried in by the join). */
-  let selectedClipRefCount = $derived(
-    selectedClip
-      ? clipRefCount(selectedClip, characters, carriedByClip[selectedIndex] ?? new Set<string>())
-      : 0
-  );
-
-  /** What this ONE shot spends on identity, as a share of its own sequence. Per shot, because that
-   * is where the cost is paid: a shot with three references and a short duration is the one that
-   * gets its framing captured, however cheap the rest of the timeline is. */
-  let selectedClipShareNote = $derived.by(() => {
-    if (!selectedClip || selectedClipRefCount === 0) return '';
-    const share = refTokenShare(
-      width,
-      height,
-      Math.round((selectedClip.seconds || shotSeconds) * fps),
-      selectedClipRefCount,
-      identityRegime
-    );
-    const pct = Math.round(share * 100);
-    return share >= REF_SHARE_WARN
-      ? `⚠ ${pct}% of this shot's sequence`
-      : `${pct}% of this shot's sequence`;
-  });
-
-  // ---- Promoting a rendered frame into a character reference -----------------
-  // The t2v half of the feature. An i2v shot already owns an image to point a character at; a t2v
-  // shot owns nothing until it has been rendered, so the shot that INTRODUCES a character becomes
-  // that character's reference afterwards, from its own footage.
-  /** Which character a promoted frame lands on. Defaults to the inspected shot's first cast member. */
-  let promoteTargetId = $state<string | null>(null);
-  let promoteBusy = $state(false);
-  /** The take previews, so a promotion can take the frame the user actually scrubbed to. */
-  let takeVideoEls = $state<(HTMLVideoElement | null)[]>([]);
-
-  let promoteTarget = $derived(
-    characters.find((c) => c.id === (promoteTargetId ?? selectedClipCast[0]?.id)) ?? null
-  );
-
-  async function promoteTakeToReference(variant: number, ti: number) {
-    // Captured before the await: the inspected shot is what records `introduced_by`, and the
-    // selection can move while the extract is in flight.
-    const target = promoteTarget;
-    const clip = selectedClip;
-    const shotIndex = selectedFilteredIndex;
-    if (!projectId || shotIndex < 0 || !target || !clip) {
-      renderError = 'Pick a character to promote this frame to (add one under Cast first).';
-      return;
-    }
-    promoteBusy = true;
-    renderError = null;
-    try {
-      const at = takeVideoEls[ti]?.currentTime;
-      // Geometry is passed so the letterbox targets THIS project's aspect; without it the server
-      // falls back to its own 1280×704 and a 1920×1088 project gets a reference the engine then has
-      // to resize again. `prepare` is left to the server default (true) deliberately — it is one
-      // default, in one place, for the path the editor's own copy recommends.
-      const res = await promoteRenderStill(projectId, takesTier, shotIndex, {
-        variant,
-        width: snap32(width),
-        height: snap32(height),
-        ...(typeof at === 'number' && at >= 0 ? { seconds: at } : {})
-      });
-      target.sheet_b64 = res.ref;
-      // This shot is where the look was ESTABLISHED, so it must not condition on a frame of
-      // itself — characterRefsForClip skips it. Every LATER shot is what the reference is for.
-      target.introduced_by = clip.id;
-      markDirty();
-      criticNote = `Frame at ${res.seconds.toFixed(2)}s (${res.width}×${res.height}) is now ${target.name || 'that character'}'s reference. This shot introduced them, so it renders without it; later shots hold it.`;
-    } catch (e) {
-      // 422 is the preparation pipeline REFUSING this frame — the subject is cut off at an edge,
-      // and the message says which. Terminal: scrub to a different moment, don't retry the same
-      // one. Distinguished from a transient failure so the copy doesn't invite a pointless retry.
-      const status = (e as Error & { status?: number }).status;
-      renderError =
-        status === 422
-          ? `that frame can't be a reference: ${(e as Error).message} — scrub to a moment where the subject is fully inside the frame and promote that instead.`
-          : `could not promote that frame: ${(e as Error).message}`;
-    } finally {
-      promoteBusy = false;
-    }
-  }
 
   /** Kick off the vision critic over the whole cut. Verdicts land on the takes as it works. */
   async function runDailiesReview(autoRetake: boolean) {
@@ -6907,7 +5155,7 @@
   const mobileScope = $derived.by(() => {
     const stale: number[] = [];
     const keep: number[] = [];
-    if (!caps.scopedFullRender) return { stale, keep };
+
     const statusOf = renderTier === 'proxy' ? proxyStatus : shotStatus;
     clips.forEach((c, i) => (statusOf(c) === 'ok' ? keep : stale).push(i + 1));
     return { stale, keep };
@@ -6922,16 +5170,9 @@
         : proxyShots
   );
   const mobilePartialSeconds = (engineIdx: number): number | null => {
-    if (caps.generationIsRetakeUnit) return packedGenerations[engineIdx]?.seconds ?? null;
-    const c = clipAtPromptedIndex(clips, engineIdx);
-    if (!c) return null;
-    return timelineLayout.byId.get(c.id)?.width ?? c.seconds;
+    return packedGenerations[engineIdx]?.seconds ?? null;
   };
   const mobileRefsSummary = $derived.by(() => {
-    if (!caps.omniReferences) {
-      const n = characters.length;
-      return n === 0 ? 'No character sheets yet' : `${n} character sheet${n === 1 ? '' : 's'}`;
-    }
     const pics = h3References.filter((r) => r.kind === 'image').length;
     const vids = h3References.filter((r) => r.kind === 'video').length;
     const auds = h3References.filter((r) => r.kind === 'audio').length;
@@ -6956,12 +5197,8 @@
   // One render unit's worth of the state above, shaped for the phone. Derived here rather than in
   // `MobilePrompt` so the block editor sheet and the prompt screen read the same rows — an ordinal
   // that meant different things on two surfaces is the exact drift the shared type exists to stop.
-  const mobileGen = $derived(
-    caps.structuredPrompt ? (packedGenerations[activeGenIndex] ?? null) : null
-  );
-  const mobilePrompt = $derived(
-    caps.structuredPrompt ? (mobileGen?.doc.prompt ?? '') : (selectedClip?.prompt ?? '')
-  );
+  const mobileGen = $derived(packedGenerations[activeGenIndex] ?? null);
+  const mobilePrompt = $derived(mobileGen?.doc.prompt ?? '');
   const mobileRefs = $derived(
     mobileGen ? mobileRefRows(mobileGen.references, (v) => assetSrc(v)) : []
   );
@@ -6984,7 +5221,7 @@
   );
   const mobileTakeSrc = $derived(selectedClip ? shotSourceFor(selectedClip) : null);
   const mobileFrames = $derived(
-    mobileGen ? mobileGen.frames : framesFromSeconds(selectedClip?.seconds ?? 0, fps)
+    mobileGen ? mobileGen.frames : snapFrames((selectedClip?.seconds ?? 0) * fps)
   );
   /**
    * The render unit's own length, but only where it is NOT this clip's.
@@ -7063,54 +5300,27 @@
     />
   {/snippet}
 
-  <!-- One tab, two mechanisms. An LTX character sheet is a rotary-tagged latent identity the
-       prompt cannot name; an H3 reference is text-encoder conditioning it CAN name by ordinal.
-       They are not modes of one panel, so the branch is here rather than inside either. Both
-       mount sites (the rail fold and the expand modal) render this snippet, so gating it once
-       covers both. -->
   {#snippet castBody()}
-    {#if caps.omniReferences}
-      <!-- 🔴 These fallbacks apply whenever `/props` has not answered — yet, or at all — so they are
+    <!-- 🔴 These fallbacks apply whenever `/props` has not answered — yet, or at all — so they are
            not decoration: they are the caps a user builds a timeline against while the engine is
            down. Video and audio are **2**, not 3. `validate_generative_settings:260-319` refuses a
            third, and the 3 they carried came from the retired C++ engine, so the editor was offering
            a slot whose refusal only arrives at submit, after the timeline was built around it. -->
-      <ReferencesPanel
-        bind:references={h3References}
-        {clips}
-        {vocab}
-        maxImages={h3RefCaps.maxImages}
-        maxVideos={h3RefCaps.maxVideos}
-        maxAudios={h3RefCaps.maxAudios}
-        maxTotal={h3RefCaps.maxTotal}
-        keyframePictures={h3KeyframePictures}
-        onchange={markDirty}
-        onadd={addReference}
-        onremove={removeReference}
-        onmove={moveReference}
-        onfile={onReferenceFile}
-      />
-    {:else}
-      <CastPanel
-        bind:characters
-        {model}
-        {loras}
-        {width}
-        {height}
-        {identityRegime}
-        {identityNote}
-        {roleNote}
-        {referencePreparing}
-        {referencePrepError}
-        hasStartFrame={!!selectedClip?.image_b64}
-        introducedByShotNo={(ch) => clips.findIndex((c) => c.id === ch.introduced_by) + 1}
-        onchange={markDirty}
-        onadd={addCharacter}
-        onremove={removeCharacter}
-        onsheet={onCharacterSheet}
-        onstartframe={useStartFrameAsReference}
-      />
-    {/if}
+    <ReferencesPanel
+      bind:references={h3References}
+      {clips}
+      {vocab}
+      maxImages={h3RefCaps.maxImages}
+      maxVideos={h3RefCaps.maxVideos}
+      maxAudios={h3RefCaps.maxAudios}
+      maxTotal={h3RefCaps.maxTotal}
+      keyframePictures={h3KeyframePictures}
+      onchange={markDirty}
+      onadd={addReference}
+      onremove={removeReference}
+      onmove={moveReference}
+      onfile={onReferenceFile}
+    />
   {/snippet}
 
   {#snippet autoBody()}
@@ -7123,7 +5333,6 @@
       hasAudio={!!audioB64}
       onaudio={onAudioFiles}
       onopenaudio={() => (audioOpen = true)}
-      projectSoundtrack={caps.projectSoundtrack}
       ondirect={autoDirect}
     />
   {/snippet}
@@ -7188,13 +5397,10 @@
       {vocab}
       proxyW={previewW}
       proxyH={previewH}
-      previewFullRes={caps.previewIsFullRes}
       {renderTier}
       {snapBusy}
       imageEngineReady={imgProps ? imgProps.healthy : true}
-      canRetake={canRetakeUnit}
       {retakeNote}
-      retakeUnavailableNote={unavailableFor(engine, 'resume')}
       onretake={retakeCurrent}
       onsnapshot={runSnapshot}
       onpreview={previewCurrent}
@@ -7216,7 +5422,6 @@
         bind:playing
         generations={packedGenerations}
         {vocab}
-        {caps}
         tier={renderTier}
         layout={timelineLayout}
         {audioSrc}
@@ -7253,7 +5458,6 @@
           bind:deadLabel={mobileDeadLabel}
           gen={mobileGen ? { id: mobileGen.id, seconds: mobileGen.seconds } : null}
           doc={mobileGen?.doc ?? null}
-          {caps}
           {vocab}
           index={selectedIndex}
           count={clips.length}
@@ -7272,14 +5476,11 @@
           findingBusy={selectedFinding?.fixing ?? false}
           frames={mobileFrames}
           renderSeconds={mobileRenderSeconds}
-          {fps}
-          maxFrames={caps.maxFrames === null ? null : unitMaxFrames}
+          maxFrames={unitMaxFrames}
           songNote={soundtrackNote}
           reachableNote={mobileGen ? reachableNoteFor(mobileGen) : null}
           {promptBusy}
-          canReroll={canRetakeUnit}
           {retakeNote}
-          resumeNote={unavailableFor(engine, 'resume')}
           tier={mobileTier}
           opensOnImage={selectedClip.mode === 'i2v' && !!selectedClip.image_b64}
           frameMode={h3FrameMode(selectedClip)}
@@ -7289,9 +5490,6 @@
           joinNote={composerPinNote}
           loraCatalogue={h3Props?.loras ?? null}
           projectLoras={h3Loras}
-          ltxLoras={props?.loras ?? []}
-          projectLtxLoras={loras}
-          loraNote={selectedClipLoraNote}
           projectSteps={h3Steps}
           projectWidth={width}
           projectHeight={height}
@@ -7312,8 +5510,7 @@
           }}
           ondraft={() => runPromptLlm(draftClipPrompt)}
           onreroll={() => runPromptLlm(rerollClipPrompt)}
-          onsummarise={() =>
-            runPromptLlm(caps.structuredPrompt ? summariseGenerationGist : summariseClipGist)}
+          onsummarise={() => runPromptLlm(summariseGenerationGist)}
           onrework={mobileRework}
           oneditblock={() => (mobileSheet = 'editor')}
           onopentakes={() => (mobileSheet = 'takes')}
@@ -7349,7 +5546,6 @@
               continuation: { mode: 'latents', ...(mobileGen.continuation ?? {}), k }
             })}
           onupdate={(patch) => mobileGen && updateGeneration(mobileGen.id, patch)}
-          onchange={markDirty}
         />
       {:else}
         <p class="hint">
@@ -7371,7 +5567,6 @@
         keepNos={mobileScope.keep}
         {tierPref}
         tier={renderTier}
-        previewFullRes={caps.previewIsFullRes}
         {previewW}
         {previewH}
         {running}
@@ -7407,10 +5602,10 @@
     {#snippet screenMore()}
       <MobileMore
         storySummary={storyIsEmpty(story) ? 'Not written yet' : 'Backstory, tone and rules'}
-        refsTitle={caps.omniReferences ? 'References' : 'Cast'}
+        refsTitle="References"
         refsSummary={mobileRefsSummary}
         songSummary={mobileSongSummary}
-        settingsSummary="{caps.label} · {outW}×{outH} · {fps} fps"
+        settingsSummary="{H3.label} · {outW}×{outH} · {fps} fps"
         reviseSummary={reviewFindings.length
           ? `${reviewFindings.length} review ${reviewFindings.length === 1 ? 'finding' : 'findings'}`
           : 'Rework, review, storyboard, extend'}
@@ -7418,7 +5613,7 @@
         projectSummary="{projects.length} {projects.length === 1 ? 'project' : 'projects'}"
         {duplicating}
         canDuplicate={!!projectId}
-        promptsSummary={caps.structuredPrompt && packedGenerations.length
+        promptsSummary={packedGenerations.length
           ? `Every block as text · find & replace across ${packedGenerations.length} ${
               packedGenerations.length === 1 ? vocab.renderUnit : vocab.renderUnitPlural
             }`
@@ -7431,8 +5626,7 @@
     {/snippet}
 
     <!-- The rail panels are reused as sheet bodies unchanged — the phone needed a route to them,
-         not a second copy of them. `castBody` is already the engine branch (references on H3,
-         character sheets on LTX), so the row that opens it is engine-aware for free. -->
+         not a second copy of them. -->
     {#snippet sheetStory()}
       <div class="sheetbody">{@render storyBody()}</div>
     {/snippet}
@@ -7456,7 +5650,6 @@
         {lyrics}
         {transcribing}
         {audioKind}
-        soundtrackIsReference={caps.soundtrackRoute === 'audio_reference'}
         fitNote={soundtrackNote}
         onopenfull={() => (audioOpen = true)}
         ontranscribe={transcribe}
@@ -7466,24 +5659,12 @@
 
     {#snippet sheetSettings()}
       <MobileSettingsSheet
-        {engine}
-        engineLabel={caps.label}
-        engineBlurb={caps.blurb}
-        bind:fps
-        variableFps={caps.variableFps}
-        fixedFpsNote="{caps.label} is defined only at {caps.fixedFps} fps — its frame grid, temporal VAE and audio latent rate are all fixed to it."
         {sizeSel}
-        {sizeTiers}
         {outW}
         {outH}
-        {snapNote}
-        previewFullRes={caps.previewIsFullRes}
-        previewSel={previewSizeSel}
         {previewW}
         {previewH}
         onsize={selectSize}
-        onpreviewsize={selectPreviewSize}
-        onchange={markDirty}
         onopenfull={() => (settingsOpen = true)}
       />
     {/snippet}
@@ -7498,7 +5679,7 @@
           refs={mobileRefs}
           resolvedLabels={mobileResolvedLabels}
           unit={vocab.renderUnit}
-          subUnit={vocab.subUnit ?? vocab.renderUnit}
+          subUnit={vocab.subUnit}
           oninput={(next) => setGenerationPrompt(mobileGen!.id, next)}
           onclose={() => (mobileSheet = null)}
         />
@@ -7523,24 +5704,16 @@
       />
     {/snippet}
 
-    <!-- `canPromote` reads `characterRefs`, not `!omniReferences`: promotion writes
-         `DirectorCharacter.sheet_b64`, so the flag it needs is the one that says character sheets
-         exist on this engine. -->
     {#snippet sheetTakes()}
       <MobileTakes
-        bind:takeEls={takeVideoEls}
         takes={takesIndex === selectedFilteredIndex ? takes : []}
         takeUrls={takesIndex === selectedFilteredIndex ? takeUrls : []}
         busy={takesBusy}
         unit={vocab.renderUnit}
         tier={takesTier}
         {criticNote}
-        canPromote={caps.characterRefs && !!promoteTarget}
-        promoteLabel={promoteTarget?.name ?? null}
-        {promoteBusy}
         onload={loadTakes}
         onpick={pickTake}
-        onpromote={promoteTakeToReference}
         onreview={runDailiesReview}
       />
     {/snippet}
@@ -7574,8 +5747,8 @@
         { id: 'story', title: 'Story context', subtitle: projectName, body: sheetStory },
         {
           id: 'refs',
-          title: caps.omniReferences ? 'References' : 'Cast',
-          subtitle: caps.omniReferences ? 'ordinals are position' : 'identity tags',
+          title: 'References',
+          subtitle: 'ordinals are position',
           body: sheetRefs
         },
         {
@@ -7599,9 +5772,7 @@
           subtitle: `${mobileShotLabel} · ${takesTier}`,
           body: sheetTakes
         },
-        // ⚠️ Only while there IS a block to edit — the shell closes a sheet whose definition has
-        // gone, which is what takes the author off this one when they switch to an engine with no
-        // structured prompt rather than stranding them on an empty body.
+        // ⚠️ Only while there IS a block to edit — the shell closes a sheet whose definition has gone.
         ...(mobileGen
           ? [
               {
@@ -7613,10 +5784,8 @@
               }
             ]
           : []),
-        // ⚠️ Same discipline as the editor sheet above: registered only while there ARE blocks, so
-        // switching to an engine without a structured prompt takes the author off it rather than
-        // leaving them on an empty list.
-        ...(caps.structuredPrompt && packedGenerations.length
+        // ⚠️ Same discipline as the editor sheet above: registered only while there ARE blocks.
+        ...(packedGenerations.length
           ? [
               {
                 id: 'prompts',
@@ -7650,7 +5819,7 @@
       {queueAccepted}
       {saveStatus}
       {engineHealthy}
-      engineLabel={caps.label}
+      engineLabel={H3.label}
       shotCount={clips.length}
       {totalDuration}
       {expectedSec}
@@ -7668,14 +5837,11 @@
       {renderTier}
       proxyW={previewW}
       proxyH={previewH}
-      previewFullRes={caps.previewIsFullRes}
-      {continueFromLast}
-      {continueMisaligned}
       onnameinput={onNameInput}
       oncommitname={() => void commitRename()}
       onopenprojects={() => (projectMenuOpen = true)}
       onopenpanels={() => (expandPanel = 'story')}
-      onopenprompts={caps.structuredPrompt ? () => (promptsOpen = true) : null}
+      onopenprompts={() => (promptsOpen = true)}
       onopensettings={() => (settingsOpen = true)}
       onopenrenders={() => (rendersOpen = true)}
       onretrydrafts={retryFailedDrafts}
@@ -7710,9 +5876,7 @@
               {perShotEstimate}
               {renderTier}
               hasPrompt={!!selectedClip.prompt?.trim()}
-              canRetake={canRetakeUnit}
               {retakeNote}
-              retakeUnavailableNote={unavailableFor(engine, 'resume')}
               bind:expanded={viewerExpanded}
               onretake={retakeCurrent}
               onpreview={previewCurrent}
@@ -7752,7 +5916,7 @@
           <div class="body">{@render storyBody()}</div>
         </details>
 
-        <!-- Cast — character sheets and their identity tags -->
+        <!-- Cast -->
         <details class="fold" bind:open={foldCast}>
           <summary>
             <span class="chev">▶</span><b>Cast</b>{#if characters.length}<span class="cnt">
@@ -7892,116 +6056,55 @@
               </div>
             {/if}
 
-            <!-- ⚠️ LTX only. The strip moved INTO the composer on engines that have one, so the
-                 shot's identity, its budgets, its gist and its references sit ABOVE it — all things
-                 both tabs need. LTX has no composer, so it keeps its own. -->
-            {#if !caps.structuredPrompt}
-              <div class="tabs">
-                <button
-                  class={['tab', { on: activeTab === 'prompt' }]}
-                  onclick={() => (activeTab = 'prompt')}
-                >
-                  Prompt
-                </button>
-                <button
-                  class={['tab', { on: activeTab === 'details' }]}
-                  onclick={() => (activeTab = 'details')}
-                >
-                  {capitalise(vocab.renderUnit)} details
-                </button>
-              </div>
-            {/if}
-
-            {#if caps.structuredPrompt}
-              <!-- 🔴 Mounted ONCE and told which pane to draw, rather than mounted per tab. The
+            <!-- 🔴 Mounted ONCE and told which pane to draw, rather than mounted per tab. The
                    composer holds session state that must survive the switch — which sections the
                    author has touched (so a fresh shot does not open to six red errors) and which prose
                    box last had the caret (so a reference pill has somewhere to insert its ordinal). A
                    second mount would reset both every time somebody looked at the LoRA list. -->
-              {#if packedGenerations[activeGenIndex]}
-                <H3PromptComposer
-                  gen={packedGenerations[activeGenIndex]}
-                  genIndex={activeGenIndex}
-                  genCount={packedGenerations.length}
-                  bind:activeTab
-                  anchorClip={selectedClip}
-                  shotAudio={selectedShotAudio}
-                  {promptBusy}
-                  draftFailed={selectedClip ? draftFailedIds.includes(selectedClip.id) : false}
-                  draftTries={DRAFT_TRIES}
-                  {draftAllRunning}
-                  bind:reworkText={reworkShotText}
-                  reachableNote={reachableNoteFor(packedGenerations[activeGenIndex])}
-                  loraCatalogue={h3Props?.loras ?? null}
-                  projectLoras={h3Loras}
-                  projectSteps={h3Steps}
-                  projectWidth={width}
-                  projectHeight={height}
-                  onaddscopedreference={(kind) =>
-                    addScopedReference(packedGenerations[activeGenIndex].id, kind)}
-                  takeUrl={stageSource?.url ?? null}
-                  revealIssues={revealH3Issues}
-                  prev={activeGenIndex > 0 ? packedGenerations[activeGenIndex - 1] : undefined}
-                  joinPinNote={composerPinNote}
-                  {vocab}
-                  references={h3References}
-                  refCaps={h3RefCaps}
-                  onupdate={(patch) =>
-                    updateGeneration(packedGenerations[activeGenIndex].id, patch)}
-                  onprompt={(block) =>
-                    setGenerationPrompt(packedGenerations[activeGenIndex].id, block)}
-                  onclip={patchClip}
-                  onmerge={() => mergeGeneration(activeGenIndex)}
-                  ondraft={() => runPromptLlm(draftClipPrompt)}
-                  onreroll={() => runPromptLlm(rerollClipPrompt)}
-                  onretrydraft={() => selectedClip && draftAllShots([selectedClip.id])}
-                  onrework={reworkThisShot}
-                  onsummarise={() => runPromptLlm(summariseGenerationGist)}
-                  onhovertime={(sec) => (promptHoverSeconds = sec)}
-                />
-              {:else}
-                <p class="hint">
-                  Add a {vocab.subUnit ?? vocab.renderUnit} with a prompt — a {vocab.renderUnit} is made
-                  of {vocab.subUnitPlural ?? vocab.renderUnitPlural}.
-                </p>
-              {/if}
-            {:else}
-              <!-- ⚠️ LTX only. On an engine with a structured prompt this pane IS the decoy described
-                   above — its clip.prompt box never reaches the render — so it is not mounted there at
-                   all, and its two H3 branches ("Something changes here", the render unit's audio
-                   echo) moved into the composer with their comments. -->
-              <ShotPromptPane
-                {engine}
-                beatsNodeMounted={props?.beats_enabled}
-                clip={selectedClip}
-                active={activeTab === 'prompt'}
-                {fps}
-                {characters}
-                cast={selectedClipCast}
-                refCount={selectedClipRefCount}
-                carried={carriedByClip[selectedIndex] ?? new Set<string>()}
-                shareNote={selectedClipShareNote}
-                {identityRegime}
-                beatWords={selectedBeatWords}
+            {#if packedGenerations[activeGenIndex]}
+              <H3PromptComposer
+                gen={packedGenerations[activeGenIndex]}
+                genIndex={activeGenIndex}
+                genCount={packedGenerations.length}
+                bind:activeTab
+                anchorClip={selectedClip}
+                shotAudio={selectedShotAudio}
                 {promptBusy}
-                draftFailed={draftFailedIds.includes(selectedClip.id)}
+                draftFailed={selectedClip ? draftFailedIds.includes(selectedClip.id) : false}
                 draftTries={DRAFT_TRIES}
                 {draftAllRunning}
-                bind:reworkShotText
-                onchange={markDirty}
+                bind:reworkText={reworkShotText}
+                reachableNote={reachableNoteFor(packedGenerations[activeGenIndex])}
+                loraCatalogue={h3Props?.loras ?? null}
+                projectLoras={h3Loras}
+                projectSteps={h3Steps}
+                projectWidth={width}
+                projectHeight={height}
+                onaddscopedreference={(kind) =>
+                  addScopedReference(packedGenerations[activeGenIndex].id, kind)}
+                takeUrl={stageSource?.url ?? null}
+                revealIssues={revealH3Issues}
+                prev={activeGenIndex > 0 ? packedGenerations[activeGenIndex - 1] : undefined}
+                joinPinNote={composerPinNote}
+                {vocab}
+                references={h3References}
+                refCaps={h3RefCaps}
+                onupdate={(patch) => updateGeneration(packedGenerations[activeGenIndex].id, patch)}
+                onprompt={(block) =>
+                  setGenerationPrompt(packedGenerations[activeGenIndex].id, block)}
+                onclip={patchClip}
+                onmerge={() => mergeGeneration(activeGenIndex)}
                 ondraft={() => runPromptLlm(draftClipPrompt)}
                 onreroll={() => runPromptLlm(rerollClipPrompt)}
-                onsummarise={() => runPromptLlm(summariseClipGist)}
                 onretrydraft={() => selectedClip && draftAllShots([selectedClip.id])}
-                onaddbeat={addBeat}
-                onremovebeat={removeBeat}
-                onsnapbeat={snapBeat}
-                oncast={(id) => selectedClip && toggleClipCast(selectedClip, id)}
-                onresetcast={resetSelectedClipCast}
-                onshotaudio={pickShotAudio}
-                onclearshotaudio={clearShotAudio}
                 onrework={reworkThisShot}
+                onsummarise={() => runPromptLlm(summariseGenerationGist)}
+                onhovertime={(sec) => (promptHoverSeconds = sec)}
               />
+            {:else}
+              <p class="hint">
+                Add a {vocab.subUnit} with a prompt — a {vocab.renderUnit} is made of {vocab.subUnitPlural}.
+              </p>
             {/if}
 
             <!-- The per-beat details sit UNDER the render unit's own configuration on the same tab.
@@ -8011,43 +6114,23 @@
             <ShotDetailsPane
               clip={selectedClip}
               active={activeTab === 'details'}
-              shotIndex={selectedIndex}
-              {fps}
               modes={MODE_META}
               projectHasSong={hasProjectSong}
-              {props}
               {imgProps}
-              {loras}
-              {frameDrop}
-              {frameDropNote}
-              routing={clipVariantPlan.get(selectedClip.id)}
-              loraNote={selectedClipLoraNote}
-              {priorRenders}
-              {characters}
               {snapBusy}
               {retakeNote}
-              canRetake={canRetakeUnit}
-              resumeNote={unavailableFor(engine, 'resume')}
               bind:retakeSeedInput
               bind:takesTier={desktopTakesTier}
-              bind:promoteTargetId
-              bind:takeVideoEls
               {takes}
               {takeUrls}
               {takesBusy}
               {criticNote}
-              {promoteTarget}
-              {promoteBusy}
               onchange={markDirty}
               onmode={setClipMode}
               onsceneimage={onSceneImageFiles}
-              onv2vsource={onV2vSourceFiles}
               onclipref={onClipRefFiles}
               onremoveclipref={removeClipRef}
-              {engine}
-              onpin={onPinFiles}
               onendframe={onEndFrameFiles}
-              onremovepin={removePin}
               onsnapshot={runSnapshot}
               onsnapshottoscene={snapshotToScene}
               onsnapshottoreference={snapshotToReference}
@@ -8056,7 +6139,6 @@
               onloadtakes={loadTakes}
               onpicktake={pickTake}
               onreview={runDailiesReview}
-              onpromote={promoteTakeToReference}
             />
 
             <!-- Directly under the takes, because it is about what PICKING one just did. Mounted here
@@ -8096,11 +6178,10 @@
                 Auto-direct from a brief
               </button>
               <button class="btn" onclick={addClip}>Add the first shot</button>
-              {#if caps.projectSoundtrack}
-                <button class="btn ghost" onclick={() => (audioOpen = true)}>
-                  Start from audio
-                </button>
-              {/if}
+
+              <button class="btn ghost" onclick={() => (audioOpen = true)}>
+                Start from audio
+              </button>
             </div>
           </div>
         {/if}
@@ -8110,7 +6191,6 @@
     <TimelineBar
       bind:clips
       bind:selectedIds
-      bind:selectedPin
       bind:pxPerSec
       bind:windowSeconds
       bind:fitTimeline
@@ -8123,7 +6203,6 @@
       {lyrics}
       {waveform}
       {waveDuration}
-      {fps}
       {zoomSel}
       {totalDuration}
       {selectedIndex}
@@ -8152,7 +6231,6 @@
       onzoom={zoom}
       onzoomwindow={setZoomWindow}
       onopenaudio={() => (audioOpen = true)}
-      projectSoundtrack={caps.projectSoundtrack}
       generations={packedGenerations}
       mark={promptMark}
       onopengeneration={(i) => {
@@ -8234,74 +6312,31 @@
 
   {#if settingsOpen}
     <SettingsSheet
-      bind:engine
-      beatsNodeMounted={props?.beats_enabled}
       bind:shotSeconds
-      bind:fps
-      bind:model
-      bind:loras
-      bind:frameDrop
-      bind:beatsEnabled
       bind:critiqueEnabled
       bind:critiqueAutoRetake
       bind:critiqueThreshold
       bind:critiqueMaxRetakes
-      bind:upscalerRatio
-      bind:detailStrength
-      bind:resPreset
       bind:width
       bind:height
-      bind:proxyW
-      bind:proxyH
       bind:proxySteps
       bind:h3Preview
       bind:h3Loras
       bind:h3LoraMultipliers
       bind:h3Steps
-      bind:cfgScale
-      bind:seed
-      bind:negativePrompt
-      bind:customBaseSampler
-      bind:customBaseSigmasText
-      bind:customStages
-      {props}
       {h3Props}
-      hasRenders={renderRows.length > 0}
-      priorSourceShots={clips.filter((c) => c.v2v_prior_job_id).length}
-      rendering={renderIsMine}
-      {qualityProfile}
-      {snapNote}
-      {snapDivisor}
-      {sizeSel}
-      {sizeTiers}
-      {resPlan}
-      {previewSizeSel}
-      {customBaseSteps}
-      {frameDropNote}
       onchange={markDirty}
       onclose={() => (settingsOpen = false)}
-      onprofile={changeProfile}
-      onengine={changeEngine}
-      onsize={selectSize}
-      onpreviewsize={selectPreviewSize}
-      onsnap={snapTargetToProfile}
-      onaddstage={addStage}
-      onremovestage={removeStage}
     />
   {/if}
 
-  <!-- Present on BOTH engines. This was gated off on H3 by `audioInput`, on the reasoning that a
-       jointly-generated soundtrack leaves a supplied track nowhere to go — but the sheet's whole
-       job is the authoring spine (waveform, STT lyric lane, cuts snapping to word onsets), none of
-       which the engine ever sees. What differs is only how the track REACHES the engine
-       (`caps.soundtrackRoute`), and on H3 it does reach it: as a per-generation `<Audio N>` slice.
-       See the audio block in `lib/director/engine.ts`. -->
-  {#if audioOpen && caps.projectSoundtrack}
+  <!-- The authoring spine (waveform, STT lyric lane, cuts snapping to word onsets); the track itself
+       reaches the engine as a per-generation `<Audio N>` slice. -->
+  {#if audioOpen}
     <AudioSheet
       bind:audioKind
       bind:h3SoundtrackMode
       bind:h3SoundtrackDiegetic
-      soundtrackIsReference={caps.soundtrackRoute === 'audio_reference'}
       fitNote={soundtrackNote}
       {audioFile}
       {waveDuration}
@@ -8317,10 +6352,8 @@
 
   {#if rendersOpen}
     <RendersDrawer
-      bind:continueFromLast
       bind:previewShots
       {vocab}
-      historyService={historyServiceFor(engine)}
       {cutSource}
       {resultUrl}
       {proxyResultUrl}
@@ -8328,7 +6361,6 @@
       {proxyShots}
       proxyW={previewW}
       proxyH={previewH}
-      previewFullRes={caps.previewIsFullRes}
       expectedShots={renderUnits}
       {outW}
       {outH}
@@ -8348,9 +6380,7 @@
       bind:queueOptions={queueOpts}
       {queueAccepted}
       {nothingToRender}
-      {continueMisaligned}
-      {v2vMissingSource}
-      {priorRenders}
+      {hasPriorRender}
       {summary}
       {summaryStale}
       {summarizing}
@@ -8360,14 +6390,7 @@
       {tierPref}
       {renderTier}
       narrow={compact.current}
-      resume={canResume}
-      resumeNote={unavailableFor(engine, 'resume')}
-      canRetake={canRetakeUnit}
       {retakeNote}
-      {bank}
-      {bankBusy}
-      {bankError}
-      onloadbank={bankListable ? loadBank : null}
       {partialShotNo}
       onclose={() => (rendersOpen = false)}
       onrenderunit={renderMissingUnit}
@@ -8403,7 +6426,7 @@
 
   <!-- Every block in the project, as text, with one find-and-replace across all of them. Mounted
        only while open: it holds one CodeMirror per render unit. -->
-  {#if promptsOpen && caps.structuredPrompt}
+  {#if promptsOpen}
     <H3PromptsScreen
       docs={h3PromptDocs}
       {vocab}

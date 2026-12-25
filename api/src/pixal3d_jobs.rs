@@ -15,10 +15,9 @@
 //! * a character's own `glb` path is kept per tier, so `/v1/animate` can be handed a rig by path
 //!   long after the record that produced it is gone.
 //!
-//! # 🔴 NO TTL, and that is the difference from `upscale_jobs`
+//! # 🔴 NO TTL
 //!
-//! An upscale's output expires because it is a big file that can be remade from a source the user
-//! still has. A rigged character is ~10 minutes of GPU and the *only* copy — the thing the user
+//! A rigged character is ~10 minutes of GPU and the *only* copy — the thing the user
 //! came here to make. It is deleted when they delete it. The service's own `/out` volume is
 //! managed the same way and for the same reason.
 //!

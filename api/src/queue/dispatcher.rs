@@ -74,8 +74,8 @@ impl Registry {
     pub fn missing(&self) -> Vec<JobKind> {
         JobKind::ALL
             .into_iter()
-            // The LTX kinds stay in the shared enum so stored rows still read; nothing runs them.
-            .filter(|k| !matches!(k, JobKind::Ltx25 | JobKind::LtxRelip))
+            // These stay in the shared enum so stored rows still read; nothing runs them.
+            .filter(|k| !matches!(k, JobKind::Ltx25 | JobKind::LtxRelip | JobKind::Upscale))
             .filter(|k| !self.runners.contains_key(k))
             .collect()
     }
@@ -297,6 +297,20 @@ impl Dispatcher {
         runner.abandon(id, &payload).await;
     }
 
+    /// Fail a row whose kind nothing here runs, and cancel whatever was waiting on it.
+    async fn fail_without_adapter(&self, job: &Job) {
+        let g = &self.inner;
+        let error = format!("koblem no longer runs {} jobs", job.kind.as_str());
+        warn!(job = %job.id, kind = job.kind.as_str(), "queue: no adapter registered; failing the job");
+        if let Err(e) = store::finish(&g.pool, &job.id, JobState::Failed, Some(&error), &[]).await {
+            warn!(job = %job.id, error = %e, "queue: could not fail a job with no adapter");
+            return;
+        }
+        self.abandon_dependents(&job.id).await;
+        g.events
+            .publish_terminal(&job.id, job.kind, JobState::Failed, Some(&error), &[]);
+    }
+
     /// 🔴 Reattach must fully settle BEFORE the first dispatch.
     ///
     /// On boot a re-attaching render still owns its card, but the gate only learns
@@ -306,6 +320,17 @@ impl Dispatcher {
     /// waiting for a reconcile tick to notice.
     pub async fn bootstrap(&self) -> Result<(), String> {
         let g = &self.inner;
+
+        // Before anything is requeued or admitted: a row left over from a kind koblem no longer
+        // runs would otherwise sit behind a busy lane or a disabled service, holding the head of
+        // the queue, before a dispatch got far enough to fail it.
+        let mut leftover = store::live(&g.pool).await.unwrap_or_default();
+        leftover.extend(store::pending(&g.pool).await.unwrap_or_default());
+        for job in leftover {
+            if g.registry.get(job.kind).is_none() {
+                self.fail_without_adapter(&job).await;
+            }
+        }
 
         // 🔴 A `running` row with no `server_job_id` never reached the engine, so
         // nothing is lost by putting it back in the queue. This is what the five
@@ -327,16 +352,7 @@ impl Dispatcher {
 
         for job in jobs {
             let Some(runner) = g.registry.get(job.kind) else {
-                warn!(job = %job.id, kind = job.kind.as_str(),
-                    "queue: no adapter for a reattachable job; failing it rather than leaving it live");
-                let _ = store::finish(
-                    &g.pool,
-                    &job.id,
-                    JobState::Failed,
-                    Some("no adapter is registered for this kind"),
-                    &[],
-                )
-                .await;
+                self.fail_without_adapter(&job).await;
                 continue;
             };
 
@@ -393,8 +409,8 @@ impl Dispatcher {
         //
         // 🔴 `running` only. A `collecting` row has already had its `release_gpu`
         // called — the engine's poll said completed and the card is free — and it
-        // is fetching, muxing and harvesting, which on an upscale is minutes. On
-        // comfy-api that is four kinds sharing one lane held through every tail.
+        // is fetching, muxing and harvesting, which on a long chain is minutes. On
+        // comfy-api that is every kind on the lane held through every tail.
         let mut lanes = LaneCensus::default();
         for j in live.iter().filter(|j| j.state == JobState::Running) {
             lanes.occupy(Lane::of(j.kind));
@@ -487,15 +503,7 @@ impl Dispatcher {
     async fn start(&self, job: &Job) -> bool {
         let g = &self.inner;
         let Some(runner) = g.registry.get(job.kind) else {
-            warn!(job = %job.id, kind = job.kind.as_str(), "queue: no adapter registered");
-            let _ = store::finish(
-                &g.pool,
-                &job.id,
-                JobState::Failed,
-                Some("no adapter is registered for this kind"),
-                &[],
-            )
-            .await;
+            self.fail_without_adapter(job).await;
             return false;
         };
 
@@ -1357,8 +1365,8 @@ mod tests {
 
     /// 🔴 The lane is released at the engine/disk boundary, with the card. A
     /// `collecting` job has already had its poll say `completed`; holding the lane
-    /// through the fetch/mux/harvest tail blocks all four comfy kinds for minutes
-    /// on an upscale while the GPU sits idle.
+    /// through the fetch/mux/harvest tail blocks every comfy kind for minutes
+    /// on a long chain while the GPU sits idle.
     #[tokio::test]
     async fn a_collecting_job_does_not_hold_its_lane() {
         let Some((p, _g)) = pool().await else { return };
@@ -1467,6 +1475,40 @@ mod tests {
         h.add("orphan", JobKind::Flux2, 1).await;
         h.tick().await;
         assert_eq!(h.state_of("orphan").await, JobState::Failed);
+    }
+
+    /// Rows left behind by a kind koblem no longer runs are failed at boot with a reason, whatever
+    /// state they were in; a job waiting on one is cancelled and every other job is left alone. The
+    /// gate has no cards and the queue is paused, because neither may decide whether they fail.
+    #[tokio::test]
+    async fn boot_fails_rows_of_a_retired_kind() {
+        let Some((p, _g)) = pool().await else { return };
+        let h = harness(p, GpuLock::new(), &[(JobKind::Krea2, Script::Succeed)]);
+        h.d.set_paused(true);
+        h.add("queued", JobKind::Upscale, 1).await;
+        h.add("unsent", JobKind::Upscale, 1).await;
+        h.add("rendering", JobKind::Upscale, 1).await;
+        h.add_after("waiting", JobKind::Krea2, "queued").await;
+        h.add("other", JobKind::Krea2, 1).await;
+        store::claim(&h.pool, "unsent", 0).await.unwrap();
+        store::claim(&h.pool, "rendering", 0).await.unwrap();
+        store::set_server_job_id(&h.pool, "rendering", "engine-1")
+            .await
+            .unwrap();
+
+        h.d.bootstrap().await.unwrap();
+
+        for id in ["queued", "unsent", "rendering"] {
+            let job = store::get(&h.pool, id).await.unwrap().unwrap();
+            assert_eq!(job.state, JobState::Failed, "{id}");
+            assert_eq!(
+                job.error.as_deref(),
+                Some("koblem no longer runs upscale jobs"),
+                "{id}"
+            );
+        }
+        assert_eq!(h.state_of("waiting").await, JobState::Cancelled);
+        assert_eq!(h.state_of("other").await, JobState::Queued);
     }
 
     /// 🔴 Cancelling a row that never ran has to reach the ADAPTER, not just the row. Every terminal

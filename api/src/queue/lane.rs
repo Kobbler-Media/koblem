@@ -1,7 +1,7 @@
 //! Lanes: the second admission axis, independent of VRAM.
 //!
-//! 🔴 VRAM is not the only resource. `upscale`, `music3` and `h3` are
-//! three plugins on ONE comfy-api process in front of ONE ComfyUI with a
+//! 🔴 VRAM is not the only resource. `music3` and `h3` are
+//! two plugins on ONE comfy-api process in front of ONE ComfyUI with a
 //! single-slot worker — they cannot render at once at any VRAM. Before this they
 //! were all made `acquire_for_minimax_h3()`, i.e. a *budget line* abused to mean
 //! *mutex*.
@@ -24,8 +24,7 @@ use koblem_client::types::JobKind;
 /// deployment is its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lane {
-    /// One process, one ComfyUI, one worker — behind `h3`, `music3` and
-    /// `upscale`.
+    /// One process, one ComfyUI, one worker — behind `h3` and `music3`.
     ComfyApi,
     /// `pixal3d` rig + motion. 🔴 Advisory only: the service has its own FIFO and
     /// admits work koblem cannot see, which is why the gate deliberately excludes
@@ -126,19 +125,19 @@ mod tests {
     use super::*;
 
     /// The comfy plugins are ONE lane. This is the assertion that stops the
-    /// queue admitting an upscale and an H3 render at once, which would serialise
+    /// queue admitting a music3 job and an H3 render at once, which would serialise
     /// invisibly inside ComfyUI while koblem held two VRAM reservations.
     #[test]
     fn the_comfy_plugins_share_one_slot() {
-        for k in [JobKind::H3, JobKind::Music3, JobKind::Upscale] {
+        for k in [JobKind::H3, JobKind::Music3] {
             assert_eq!(Lane::of(k), Lane::ComfyApi, "{}", k.as_str());
         }
         let mut census = LaneCensus::default();
         assert!(census.has_room(Lane::ComfyApi));
-        census.occupy(Lane::of(JobKind::Upscale));
+        census.occupy(Lane::of(JobKind::Music3));
         assert!(
             !census.has_room(Lane::of(JobKind::H3)),
-            "an upscale closes the lane to H3"
+            "a music3 job closes the lane to H3"
         );
         assert!(census.has_room(Lane::Krea2), "and to nothing else");
     }

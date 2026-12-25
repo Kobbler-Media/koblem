@@ -176,8 +176,8 @@ impl JobRunner for Music3Adapter {
         JobKind::Music3
     }
 
-    /// 🔴 The comfy-api budget line, shared with h3 and upscale because they
-    /// are four plugins on ONE process. The *mutex* between them is the lane; this
+    /// 🔴 The comfy-api budget line, shared with h3 because they are two
+    /// plugins on ONE process. The *mutex* between them is the lane; this
     /// is only the VRAM claim.
     fn service(&self) -> ServiceKind {
         ServiceKind::MinimaxH3

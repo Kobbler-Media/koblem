@@ -52,6 +52,5 @@ pub mod three_d_clips;
 pub mod tier1_gpu;
 pub mod tier2_helpers;
 pub mod tts_playground;
-pub mod upscale;
 pub mod validate_release;
 pub mod vision_playground;

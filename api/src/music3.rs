@@ -28,7 +28,7 @@
 //!
 //! # Gate placement: it takes the `minimax_h3` line, and that is deliberate
 //!
-//! `music3`, `h3` and `upscale` are three plugins on ONE comfy-api process in front of ONE ComfyUI
+//! `music3` and `h3` are two plugins on ONE comfy-api process in front of ONE ComfyUI
 //! with a **single-slot queue**. They physically cannot render at once and they contend for the
 //! same resident-weights budget, so this client acquires the **`minimax_h3`** budget line. Giving Music 3 a
 //! line of its own would let the gate admit it beside an H3 render, double-count the card, and hold
@@ -400,7 +400,7 @@ impl Music3Client {
     }
 
     /// Acquire the GPU on the **`minimax_h3`** budget line — the comfy-api container's one slot,
-    /// shared with the `h3` and `upscale` plugins. `None` = administratively disabled.
+    /// shared with the `h3` plugin. `None` = administratively disabled.
     pub async fn acquire(&self) -> Option<(GpuMinimaxH3Guard, Duration)> {
         let start = Instant::now();
         let guard = self.gate.acquire_for_minimax_h3().await?;

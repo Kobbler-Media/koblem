@@ -179,13 +179,13 @@ pub struct Slot {
 /// Replay the dispatcher forward over the queue.
 ///
 /// 🔴 Not a sum of durations. With two cards, a krea2 job runs alongside an H3
-/// render; with one comfy lane, an upscale and a music3 job do not, however much
+/// render; with one comfy lane, a music3 job does not, however much
 /// VRAM is free. Those two facts are what decide when the batch actually finishes,
 /// and only a replay captures them.
 ///
 /// Simplified against the real admission in one way that is stated rather than
 /// hidden: it models the LANE and the per-service exclusivity, not VRAM
-/// bin-packing. Lane contention dominates in practice (four kinds share comfy-api)
+/// bin-packing. Lane contention dominates in practice (h3 and music3 share comfy-api)
 /// and a full placement simulation would need the whole placer.
 pub fn replay(
     estimator: &Estimator,
@@ -452,20 +452,20 @@ mod tests {
     #[test]
     fn the_replay_serialises_one_lane_and_parallelises_the_others() {
         let e = Estimator::new(vec![
-            stat("upscale", "u", 60_000, 60_000, 9),
+            stat("h3", "u", 60_000, 60_000, 9),
             stat("music3", "m", 30_000, 30_000, 9),
             stat("krea2", "k", 10_000, 10_000, 9),
         ]);
         let pending = vec![
-            job("up", JobKind::Upscale, "u", Some(1)),
+            job("h3", JobKind::H3, "u", Some(1)),
             job("mu", JobKind::Music3, "m", Some(1)),
             job("kr", JobKind::Krea2, "k", Some(1)),
         ];
         let slots = replay(&e, &[], &pending, 2);
         let by = |id: &str| slots.iter().find(|s| s.job_id == id).unwrap().clone();
 
-        assert_eq!(by("up").start_ms, Some(0));
-        assert_eq!(by("up").finish_ms, 60_000);
+        assert_eq!(by("h3").start_ms, Some(0));
+        assert_eq!(by("h3").finish_ms, 60_000);
         assert_eq!(
             by("mu").start_ms,
             Some(60_000),
@@ -484,7 +484,7 @@ mod tests {
         let e = Estimator::new(vec![stat("h3", "s", 100_000, 100_000, 9)]);
         let mut running = job("live", JobKind::H3, "s", Some(1));
         running.state = JobState::Running;
-        let pending = vec![job("next", JobKind::Upscale, "s", Some(1))];
+        let pending = vec![job("next", JobKind::Music3, "s", Some(1))];
         let slots = replay(&e, &[(running, 40_000)], &pending, 4);
         let next = slots.iter().find(|s| s.job_id == "next").unwrap();
         assert_eq!(next.start_ms, Some(60_000), "60 s left on the comfy lane");

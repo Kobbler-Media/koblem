@@ -68,57 +68,15 @@ pub struct Config {
     /// /music3/v1/generate`, poll `GET /music3/v1/jobs/{id}`). DB settings override this. Empty ⇒
     /// the Music 3 tab reports "not configured".
     ///
-    /// 🔴 Defaults to the SAME host as `minimax_h3_url`, and that is not a copy-paste: `h3`,
-    /// `upscale` and `music3` are plugins mounted on ONE comfy-api process in front of ONE ComfyUI,
-    /// told apart by route prefix rather than by port. It is its own variable so Music 3 can be
-    /// split onto another host later without touching the others.
+    /// 🔴 Defaults to the SAME host as `minimax_h3_url`, and that is not a copy-paste: `h3` and
+    /// `music3` are plugins mounted on ONE comfy-api process in front of ONE ComfyUI, told apart by route prefix rather than by port. It is its own variable so Music 3 can be
+    /// split onto another host later without touching H3.
     ///
     /// 🔴 What it does NOT do: any form of audio conditioning. The DAV VAE cannot encode
     /// (ComfyUI's `sd.py` installs a `_no_encode`), so there is no a2a, inpaint, continuation,
     /// clone or reference timbre — every one of them is a 501 naming the reason. This is the only
     /// music engine on the surface with no audio input at all.
     pub music3_url: Option<String>,
-    /// The upscaler's base URL — the `comfy-api` shim's `upscale` plugin (`POST
-    /// /upscale/v1/generate`, poll `GET /upscale/v1/jobs/{id}`). DB settings override this.
-    /// Empty ⇒ the Video → Upscale tab reports "not configured".
-    ///
-    /// 🔴 THE PREFIX IS ENGINE-NEUTRAL ON PURPOSE. It was `/seedvr2/v1` and the engine behind it
-    /// changed within the day — LTX-2.5's own upsampler replaced SeedVR2 on measurements. The
-    /// route names what the caller wants, not what happens to be answering.
-    ///
-    /// 🔴 Another plugin on the same comfy-api process as `h3` and `music3` — one
-    /// ComfyUI, one single-slot queue, told apart by route prefix rather than by port. Its own
-    /// variable for the same reason Music 3 has one: so it can be split onto another host later.
-    ///
-    /// 🔴 What it does NOT do: anything generative. It is a RESTORER — no prompt, no negative, no
-    /// reference. It takes an mp4 and gives a bigger mp4 back; every generative field is a 501
-    /// naming the reason. The only LoRA is the detailer, as a boolean.
-    ///
-    /// ⚠️ It also needs [`Config::upscale_staging_dir`]: the source clip is handed over BY PATH, so
-    /// koblem and comfy-api must both mount that directory at the same absolute path.
-    pub upscale_url: Option<String>,
-    /// The directory koblem writes a source clip into so comfy-api can read it by path.
-    ///
-    /// 🔴 THE SAME ABSOLUTE PATH IN BOTH CONTAINERS. A source video is routinely gigabytes; the
-    /// `part:` route would buffer it in koblem, again in comfy-api's multipart parser and again in
-    /// its probe. Handing over a path means the bytes never cross HTTP at all. Defaults to
-    /// `/var/lib/koblem/upscale-staging`, which is on the same filesystem as `director-renders` so a take
-    /// can be HARD-LINKED in rather than copied.
-    pub upscale_staging_dir: String,
-    /// Root of the queue's own on-disk working files — per-job segment directories and the clips
-    /// engines stream out before they are filed in the gallery (`queue::files`). From
-    /// `QUEUE_FILES_DIR`.
-    ///
-    /// ⚠️ Must be a VOLUME in compose. An upscale resumes from the segments already on disk, so a
-    /// root that lives in the container image re-renders finished GPU work after every restart.
-    pub queue_files_dir: String,
-    /// Where `POST /api/v1/upscale/upload` captures a source clip, from `QUEUE_CAPTURE_DIR`.
-    ///
-    /// 🔴 Defaults to a subdirectory of [`Config::upscale_staging_dir`] and that is the whole
-    /// point: the adapter links the capture into the shared mount at dispatch, and a hard link
-    /// across filesystems degrades to copying a multi-gigabyte video. A subdirectory rather than
-    /// the staging root itself so the retention sweep can only ever see captures.
-    pub queue_capture_dir: String,
     /// flux2.cpp sd-server (FLUX.2-Klein image gen) base URL. DB settings
     /// override this. Optional — the images tab is disabled when unset.
     pub flux2_url: Option<String>,
@@ -153,7 +111,7 @@ pub struct Config {
     pub pixal3d_url: Option<String>,
     /// The directory koblem writes a browser-edited rig into so `/v1/animate` can read it.
     ///
-    /// 🔴 THE SAME ABSOLUTE PATH IN BOTH CONTAINERS, exactly like [`Config::upscale_staging_dir`].
+    /// 🔴 THE SAME ABSOLUTE PATH IN BOTH CONTAINERS.
     /// `/v1/animate` takes a rig as a job id or a path **the engine container can open**, and a GLB
     /// the user repaired in their browser is neither until it is written here.
     ///
@@ -181,18 +139,11 @@ pub struct Config {
     pub h3_writer_song_audio: bool,
 }
 
-/// Same container as MiniMax-H3 today (`comfy-api`, which mounts the `h3`, `upscale` and `music3`
-/// plugins on one ComfyUI) — but reached by its own name so they can split. Defaulted rather than
+/// Same container as MiniMax-H3 today (`comfy-api`, which mounts the `h3` and `music3` plugins on
+/// one ComfyUI) — but reached by its own name so they can split. Defaulted rather than
 /// left unset because the deployment with a Music 3 to talk to is exactly the one already running
 /// comfy-api. Set `MUSIC3_SERVICE_URL=` (empty) to take the tab off the menu.
 const DEFAULT_MUSIC3_SERVICE_URL: &str = "http://comfy-api:8190";
-/// 🔴 Must match the bind mount in BOTH compose files — kobbler's root `docker-compose.yml` mounts
-/// it read-write here and `docker/comfyui/compose.yml` mounts the same host directory read-only at
-/// the SAME absolute path on the engine side. `core/staging.py` opens the string this service
-/// sends, verbatim; a mismatch is a 503 there naming the mount.
-const DEFAULT_UPSCALE_STAGING_DIR: &str = "/var/lib/koblem/upscale-staging";
-
-const DEFAULT_QUEUE_FILES_DIR: &str = "/var/lib/koblem/queue-files";
 
 /// The longcat-rig service, which runs by default under compose on loopback :8102 and is reached
 /// from koblem by its compose service name. Defaulted rather than left unset for the same reason
@@ -300,10 +251,6 @@ fn parse_beefy_reserve(raw: &str) -> HashMap<String, u32> {
 
 impl Config {
     pub fn from_env() -> Self {
-        let upscale_staging_dir = std::env::var("UPSCALE_STAGING_DIR")
-            .unwrap_or_else(|_| DEFAULT_UPSCALE_STAGING_DIR.to_string());
-        let queue_capture_dir = std::env::var("QUEUE_CAPTURE_DIR")
-            .unwrap_or_else(|_| format!("{upscale_staging_dir}/captures"));
         Self {
             llama_server_url: std::env::var("LLAMA_SERVER_URL")
                 .unwrap_or_else(|_| "http://localhost:8080".to_string()),
@@ -381,15 +328,6 @@ impl Config {
                     .unwrap_or_else(|_| DEFAULT_MUSIC3_SERVICE_URL.to_string()),
             )
             .filter(|s| !s.trim().is_empty()),
-            upscale_url: Some(
-                std::env::var("UPSCALE_SERVICE_URL")
-                    .unwrap_or_else(|_| DEFAULT_MUSIC3_SERVICE_URL.to_string()),
-            )
-            .filter(|s| !s.trim().is_empty()),
-            upscale_staging_dir,
-            queue_files_dir: std::env::var("QUEUE_FILES_DIR")
-                .unwrap_or_else(|_| DEFAULT_QUEUE_FILES_DIR.to_string()),
-            queue_capture_dir,
             flux2_url: std::env::var("FLUX2_SERVICE_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),

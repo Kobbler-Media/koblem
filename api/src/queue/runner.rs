@@ -151,7 +151,7 @@ impl JobCtx {
     /// Every runner today drops the guard by hand the moment engine work finishes
     /// and before the disk/DB work, and that is why `collecting` exists as a state
     /// at all: the card is already free while koblem fetches artifacts,
-    /// concatenates, muxes and harvests. On an upscale that tail is minutes. If
+    /// concatenates, muxes and harvests. On a long chain that tail is minutes. If
     /// the dispatcher held the guard until `run` returned, the queue would idle a
     /// card through every harvest.
     ///

@@ -360,7 +360,7 @@ pub(crate) async fn enqueue(
     let Some(runner) = dispatcher.runner(req.kind) else {
         return Err((
             StatusCode::NOT_IMPLEMENTED,
-            format!("{} has no adapter yet", req.kind.as_str()),
+            format!("koblem does not run {} jobs", req.kind.as_str()),
         ));
     };
     runner
@@ -923,11 +923,11 @@ mod tests {
             ("x-queue-after", "music3_abc"),
             ("x-queue-band", "2"),
         ]));
-        let req = opts.request(JobKind::Upscale, json!({"a": 1}));
+        let req = opts.request(JobKind::H3, json!({"a": 1}));
         assert_eq!(req.target_gpu.as_deref(), Some("GPU-00000000"));
         assert!(req.force_pin);
         assert_eq!(req.depends_on.as_deref(), Some("music3_abc"));
         assert_eq!(req.band, Some(2));
-        assert_eq!(req.kind, JobKind::Upscale);
+        assert_eq!(req.kind, JobKind::H3);
     }
 }

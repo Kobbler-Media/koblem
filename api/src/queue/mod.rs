@@ -9,7 +9,6 @@
 //!
 //! * [`admit`] — the decision, pure and table-tested. Start here.
 //! * [`lane`] — the second admission axis. VRAM is not the only resource.
-//! * [`files`] — the working files a run owns on disk, and nothing that outlives one.
 //! * [`dispatcher`] — the I/O around the decision, and the boot sequence.
 //! * [`planner`] — §7's queue-driven unloads.
 //! * [`estimate`] — "done by ~04:20", by replaying the dispatcher forward.
@@ -21,7 +20,6 @@ pub mod clock;
 pub mod dispatcher;
 pub mod estimate;
 pub mod events;
-pub mod files;
 pub mod health;
 pub mod lane;
 pub mod notify;

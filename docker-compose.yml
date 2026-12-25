@@ -81,10 +81,6 @@ services:
       # deletes it. A named volume is what makes that survive `docker compose
       # up` — precisely the restart most likely to land mid-render.
       - koblem-ltx-jobs:/var/lib/koblem/ltx-jobs
-      # The queue's on-disk working files. Without this an upscale RE-RENDERS
-      # finished GPU work after every restart: resume reads its delivered
-      # segments off this disk.
-      - koblem-queue-files:/var/lib/koblem/queue-files
     logging:
       driver: json-file
       options:
@@ -110,4 +106,3 @@ volumes:
   koblem-samples:
   koblem-songs:
   koblem-ltx-jobs:
-  koblem-queue-files:

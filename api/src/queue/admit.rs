@@ -92,14 +92,13 @@ pub struct AdmitContext<'a> {
 /// fixed and the *price* lives in `gpu_engine_config.peak_mb`, which is DB-editable.
 pub fn service_of(kind: JobKind) -> ServiceKind {
     match kind {
-        // Nothing runs these any more; a stored row still has to answer.
+        // Nothing runs these or `Upscale` any more; a stored row still has to answer.
         JobKind::Ltx25 | JobKind::LtxRelip => ServiceKind::Ltx,
         JobKind::H3 => ServiceKind::MinimaxH3,
-        // 🔴 music3 and upscale are comfy-api plugins with no budget line of their
-        // own. They were made `acquire_for_minimax_h3()` because they share the
-        // ComfyUI process — a budget line abused to mean a mutex. The mutex is now
-        // the LANE, and the VRAM claim stays H3's because that is the process whose
-        // weights are resident.
+        // 🔴 music3 is a comfy-api plugin with no budget line of its own. It was
+        // made `acquire_for_minimax_h3()` because it shares H3's ComfyUI process — a
+        // budget line abused to mean a mutex. The mutex is now the LANE, and the VRAM
+        // claim stays H3's because that is the process whose weights are resident.
         JobKind::Music3 | JobKind::Upscale => ServiceKind::MinimaxH3,
         JobKind::Krea2 => ServiceKind::Krea2,
         JobKind::Flux2 => ServiceKind::Flux,
@@ -503,7 +502,7 @@ mod tests {
     #[test]
     fn a_finished_parent_releases_its_dependent() {
         let mut ctx = Ctx::default();
-        let mut j = job("child", JobKind::Upscale);
+        let mut j = job("child", JobKind::Music3);
         j.depends_on = Some("parent".into());
         ctx.parents.insert("parent".into(), JobState::Done);
         assert_eq!(ctx.check(&j, None), Ok(()));
@@ -601,7 +600,6 @@ mod tests {
     #[test]
     fn the_comfy_plugins_share_one_budget_line() {
         assert_eq!(service_of(JobKind::Music3), ServiceKind::MinimaxH3);
-        assert_eq!(service_of(JobKind::Upscale), ServiceKind::MinimaxH3);
         assert_eq!(service_of(JobKind::H3), ServiceKind::MinimaxH3);
         assert_eq!(service_of(JobKind::Ltx25), ServiceKind::Ltx);
         assert_eq!(service_of(JobKind::Pixal3dMotion), ServiceKind::Pixal3d);

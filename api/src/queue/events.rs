@@ -171,7 +171,7 @@ mod tests {
         let mut rx = bus.subscribe();
         bus.publish_blocked(
             "j1",
-            JobKind::Upscale,
+            JobKind::Music3,
             &BlockedReason::LaneBusy {
                 lane: "comfy-api".into(),
             },

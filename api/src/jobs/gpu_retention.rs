@@ -12,22 +12,15 @@
 //!    until the user deletes them, unless an operator opts into auto-prune.
 //!    Files are unlinked from the per-service root (avatar->avatars_dir,
 //!    music->songs_dir, everything else->the `generations_dir` setting).
-//! 3. **queue working files** (`queue::files`) — scaffolding, not deliverables:
-//!    segment directories, engine clips on their way to the gallery, and the
-//!    sources `/upscale/upload` captures at enqueue. Nothing unlinks these when a
-//!    job is cancelled or never submitted, so they are swept by age against the
-//!    live queue rows.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use tokio::time::sleep;
 use tracing::{info, warn};
 
-use crate::queue::files::QueueFiles;
 use crate::repositories::generations::{self, Victim};
 use crate::repositories::{gpu_logs, settings as settings_repo};
 
@@ -42,19 +35,10 @@ const DEFAULT_MAX_AGE_DAYS: i64 = 7;
 const DEFAULT_QUEUE_ROW_DAYS: i64 = 14;
 const DEFAULT_MAX_SAMPLE_BYTES: i64 = 1024 * 1024 * 1024; // 1 GB
 
-/// Working-file retention, in days, measured from last write.
-///
-/// 🔴 Deliberately SHORTER than the row horizon, and it is not the same knob: these are whole
-/// videos (an 8 GB capture, a directory of upscaled segments), and once a job is terminal its
-/// deliverable is in the gallery on its own link. Three days is long enough that a user who
-/// uploaded a source on Friday can still re-submit it against the same token on Sunday.
-const DEFAULT_QUEUE_FILES_DAYS: i64 = 3;
-
 pub struct Roots {
     pub samples_dir: PathBuf,
     pub songs_dir: PathBuf,
     pub avatars_dir: PathBuf,
-    pub queue_files: QueueFiles,
 }
 
 pub async fn run(pool: PgPool, roots: Roots) {
@@ -72,7 +56,6 @@ async fn tick(pool: &PgPool, roots: &Roots) {
     prune_telemetry(pool, &roots.samples_dir).await;
     prune_generations(pool, roots).await;
     prune_queue_rows(pool).await;
-    prune_queue_files(pool, &roots.queue_files).await;
     sweep_orphan_blobs(pool, roots).await;
 }
 
@@ -96,148 +79,6 @@ async fn prune_queue_rows(pool: &PgPool) {
         Err(e) => warn!(error = %e, "retention: could not prune queue rows"),
         _ => {}
     }
-}
-
-/// Drop working files no live job needs any more.
-///
-/// 🔴 This is the leak the per-engine stores used to cover. A capture is written at ENQUEUE
-/// because the browser that posted the multipart is gone by dispatch, so nothing in the run path
-/// owns it when the job is cancelled — or never submitted at all — and it is a whole video in a
-/// directory another container mounts.
-async fn prune_queue_files(pool: &PgPool, files: &QueueFiles) {
-    let days = read_i64_setting(pool, "queue_files_retention_days", DEFAULT_QUEUE_FILES_DAYS).await;
-    if days <= 0 {
-        return;
-    }
-    let Some(cutoff) = SystemTime::now().checked_sub(Duration::from_secs(days as u64 * 86_400))
-    else {
-        return;
-    };
-    sweep_queue_files(pool, files, cutoff).await;
-}
-
-async fn sweep_queue_files(pool: &PgPool, files: &QueueFiles, cutoff: SystemTime) {
-    // 🔴 List BEFORE asking what is live, never after: a job enqueued between the two reads is
-    // then guaranteed to be in the live set, so the race can only ever keep a file too long.
-    let work = list_dir(files.work_root()).await;
-    let clips = list_dir(files.clips_root()).await;
-    let captures = list_dir(files.captures_root()).await;
-    let live = match live_working_files(pool).await {
-        Ok(live) => live,
-        Err(e) => {
-            warn!(error = %e, "retention: could not read the live queue rows, keeping every working file");
-            return;
-        }
-    };
-
-    let mut removed = 0usize;
-    for c in work.into_iter().chain(clips) {
-        if !live.ids.contains(stem(&c.name)) && remove_stale(&c, cutoff).await {
-            removed += 1;
-        }
-    }
-    for c in captures {
-        if !live.captures.contains(&c.name) && remove_stale(&c, cutoff).await {
-            removed += 1;
-        }
-    }
-    if removed > 0 {
-        info!(entries = removed, "retention: swept queue working files");
-    }
-}
-
-struct Candidate {
-    name: String,
-    path: PathBuf,
-    modified: SystemTime,
-    is_dir: bool,
-}
-
-/// What a non-terminal queue row still needs on disk: its own id (segments, clip) and the captured
-/// source its payload names.
-///
-/// 🔴 Age alone would not be safe. A queued job can sit for eight hours before it is dispatched,
-/// and a preempted one's delivered segments ARE its whole resume state — so the sweep asks the
-/// queue what is still live, and keeps everything when the question cannot be answered.
-///
-/// A runtime query rather than `sqlx::query!` for the same reason as the generation prunes above
-/// it: retention policy lives in this file, and neither forces an offline-cache regen.
-struct Live {
-    ids: HashSet<String>,
-    captures: HashSet<String>,
-}
-
-async fn live_working_files(pool: &PgPool) -> sqlx::Result<Live> {
-    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        r#"
-        SELECT id, payload->'request'->>'source_path'
-        FROM gpu_jobs
-        WHERE state NOT IN ('done', 'failed', 'cancelled')
-        "#,
-    )
-    .fetch_all(pool)
-    .await?;
-    let mut live = Live {
-        ids: HashSet::new(),
-        captures: HashSet::new(),
-    };
-    for (id, source) in rows {
-        live.ids.insert(id);
-        if let Some(name) = source
-            .as_deref()
-            .and_then(|p| Path::new(p).file_name())
-            .and_then(|n| n.to_str())
-        {
-            live.captures.insert(name.to_string());
-        }
-    }
-    Ok(live)
-}
-
-async fn list_dir(root: &Path) -> Vec<Candidate> {
-    let mut out = Vec::new();
-    let Ok(mut rd) = tokio::fs::read_dir(root).await else {
-        return out;
-    };
-    while let Ok(Some(entry)) = rd.next_entry().await {
-        let Ok(meta) = entry.metadata().await else {
-            continue;
-        };
-        let Ok(modified) = meta.modified() else {
-            continue;
-        };
-        out.push(Candidate {
-            name: entry.file_name().to_string_lossy().into_owned(),
-            path: entry.path(),
-            modified,
-            is_dir: meta.is_dir(),
-        });
-    }
-    out
-}
-
-async fn remove_stale(c: &Candidate, cutoff: SystemTime) -> bool {
-    if c.modified > cutoff {
-        return false;
-    }
-    let removed = if c.is_dir {
-        tokio::fs::remove_dir_all(&c.path).await
-    } else {
-        tokio::fs::remove_file(&c.path).await
-    };
-    match removed {
-        Ok(()) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(e) => {
-            warn!(path = %c.path.display(), error = %e,
-                  "retention: could not unlink a queue working file");
-            false
-        }
-    }
-}
-
-fn stem(name: &str) -> &str {
-    name.split_once('.').map_or(name, |(stem, _)| stem)
 }
 
 /// A blob is written before its row is inserted, so a file younger than this may simply be a
@@ -675,85 +516,6 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-    }
-
-    async fn seed_queue_job(pool: &PgPool, id: &str, state: &str, capture: &str) {
-        sqlx::query(
-            "INSERT INTO gpu_jobs (id, kind, payload, state, queue_rank, created_by) \
-             VALUES ($1, 'upscale', $2, $3, 0, 'retention test')",
-        )
-        .bind(id)
-        .bind(json!({ "request": { "source_path": format!("/var/lib/koblem/x/captures/{capture}") } }))
-        .bind(state)
-        .execute(pool)
-        .await
-        .unwrap();
-    }
-
-    fn queue_files(tag: &str) -> (QueueFiles, PathBuf) {
-        let root =
-            std::env::temp_dir().join(format!("koblem-retention-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        (QueueFiles::open(&root, &root.join("captures")), root)
-    }
-
-    fn seed_files(files: &QueueFiles, id: &str, capture: &str) {
-        std::fs::create_dir_all(files.work_dir(id)).unwrap();
-        std::fs::write(files.work_dir(id).join("seg0000.mp4"), b"x").unwrap();
-        std::fs::write(files.clip_path(id), b"x").unwrap();
-        std::fs::write(files.capture_path(capture, "mp4"), b"x").unwrap();
-    }
-
-    /// 🔴 The rule the age sweep cannot express on its own. A queued job can wait eight hours, and
-    /// its captured source is reachable from nothing but the row — an unlink here is a job that
-    /// dies at dispatch with its input gone. Age is neutralised so liveness is the only variable.
-    #[tokio::test]
-    async fn a_live_jobs_working_files_survive_however_old_they_are() {
-        let Some((pool, _g)) = crate::repositories::test_pool("gpu_jobs").await else {
-            eprintln!("DATABASE_URL not set, skipping");
-            return;
-        };
-        let (files, root) = queue_files("live");
-        seed_queue_job(&pool, "live", "queued", "up_live.mp4").await;
-        seed_queue_job(&pool, "dead", "cancelled", "up_dead.mp4").await;
-        seed_files(&files, "live", "up_live");
-        seed_files(&files, "dead", "up_dead");
-
-        sweep_queue_files(&pool, &files, SystemTime::now() + Duration::from_secs(60)).await;
-
-        assert!(
-            files.capture_path("up_live", "mp4").exists(),
-            "a queued job's captured source was swept out from under it"
-        );
-        assert!(
-            files.work_dir("live").exists(),
-            "the delivered segments are a live job's whole resume state"
-        );
-        assert!(files.clip_path("live").exists());
-        assert!(!files.capture_path("up_dead", "mp4").exists());
-        assert!(!files.work_dir("dead").exists());
-        assert!(!files.clip_path("dead").exists());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// The grace still covers a file no row names at all: `/upload` captures before the job that
-    /// will reference it is enqueued, and an upload nobody submits is exactly the leak this sweeps.
-    #[tokio::test]
-    async fn a_fresh_unreferenced_capture_is_kept_until_the_grace_expires() {
-        let Some((pool, _g)) = crate::repositories::test_pool("gpu_jobs").await else {
-            eprintln!("DATABASE_URL not set, skipping");
-            return;
-        };
-        let (files, root) = queue_files("grace");
-        let orphan = files.capture_path("up_orphan", "mp4");
-        std::fs::write(&orphan, b"x").unwrap();
-
-        sweep_queue_files(&pool, &files, SystemTime::now() - Duration::from_secs(60)).await;
-        assert!(orphan.exists(), "swept between the upload and the enqueue");
-
-        sweep_queue_files(&pool, &files, SystemTime::now() + Duration::from_secs(60)).await;
-        assert!(!orphan.exists(), "an abandoned upload is the leak");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Ported from the repository primitive this policy layer replaced: the

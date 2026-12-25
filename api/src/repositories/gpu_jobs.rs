@@ -766,10 +766,7 @@ pub async fn reattachable(pool: &PgPool) -> Result<Vec<Job>> {
 ///
 /// 🔴 The ROW only. A generated asset lives until the user deletes it — that is
 /// the policy everywhere, no exceptions per kind — and the old stores' TTLs were
-/// sweeping the record, not the artifact. The one place that was broken is
-/// `upscale`, whose 7-day TTL deleted the output file because it never reached
-/// the gallery; that is fixed separately by giving `persist_generation` a
-/// streaming path.
+/// sweeping the record, not the artifact.
 pub async fn prune_terminal(pool: &PgPool, older_than_days: i64) -> Result<u64> {
     let n = sqlx::query!(
         r#"DELETE FROM gpu_jobs
@@ -1224,7 +1221,7 @@ mod tests {
         enqueue(&p, &new("render", JobKind::Music3, 1))
             .await
             .unwrap();
-        let mut child = new("upscale", JobKind::Upscale, 1);
+        let mut child = new("dub", JobKind::H3, 1);
         child.depends_on = Some("render".into());
         enqueue(&p, &child).await.unwrap();
 
@@ -1232,8 +1229,8 @@ mod tests {
             .await
             .unwrap();
         let cascaded = cascade_dependents(&p, "render").await.unwrap();
-        assert_eq!(cascaded, vec!["upscale"]);
-        let c = get(&p, "upscale").await.unwrap().unwrap();
+        assert_eq!(cascaded, vec!["dub"]);
+        let c = get(&p, "dub").await.unwrap().unwrap();
         assert_eq!(c.state, JobState::Cancelled);
         assert!(c.error.is_some(), "and it says why");
     }

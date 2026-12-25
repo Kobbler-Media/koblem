@@ -190,21 +190,6 @@ async fn update_settings(
                     .filter(|s| !s.is_empty());
                 state.music3.set_base_url(url);
             }
-            "upscale_server_url" => {
-                // The upscaler (the `upscale` plugin on the SAME comfy-api). 🔴 Same
-                // non-registration, same reason: three plugins, one container, one gate entry.
-                //
-                // ⚠️ Pointing this at a different host than `minimax_h3_server_url` does NOT give
-                // the upscaler its own card — it would still take the `minimax_h3` budget line,
-                // because that line is what this client acquires. It also would not see the shared
-                // staging mount, so every hand-off would fail at `stage_path`. If the upscaler ever
-                // moves hosts, both of those have to move with it.
-                let url = value
-                    .as_str()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                state.upscale.set_base_url(url);
-            }
             "minimax_h3_server_url" => {
                 // minimax_h3 self-registers as a HEAVY peer (set_base_url re-registers
                 // on the gate under HeavyKind::MinimaxH3).
@@ -309,7 +294,6 @@ async fn resolve_service_url(state: &AppState, key: &str) -> Option<String> {
         "flux2_server_url" => state.config.flux2_url.clone(),
         "krea2_server_url" => state.config.krea2_url.clone(),
         "music3_server_url" => state.config.music3_url.clone(),
-        "upscale_server_url" => state.config.upscale_url.clone(),
         "minimax_h3_server_url" => state.config.minimax_h3_url.clone(),
         "flito_service_url" => state.config.flito_url.clone(),
         "pixal3d_server_url" => state.config.pixal3d_url.clone(),
@@ -368,7 +352,7 @@ async fn test_library_provider(
 #[derive(Deserialize)]
 struct TestGpuServiceRequest {
     /// "llm" | "vision" | "text_embed" | "tts" | "stt" | "music" | "sa3"
-    /// | "music3" | "upscale" | "songgen" | "flux2" | "krea2"
+    /// | "music3" | "songgen" | "flux2" | "krea2"
     /// | "minimax_h3" | "flito" | "pixal3d"
     service: String,
     /// Optional override URL. If empty/missing, falls back to saved setting
@@ -405,7 +389,6 @@ async fn test_gpu_service(
         "songgen" => "songgen_server_url",
         "sa3" => "sa3_server_url",
         "music3" => "music3_server_url",
-        "upscale" => "upscale_server_url",
         "flux2" => "flux2_server_url",
         "krea2" => "krea2_server_url",
         "minimax_h3" => "minimax_h3_server_url",
@@ -418,7 +401,7 @@ async fn test_gpu_service(
             return Json(TestGpuServiceResponse {
                 success: false,
                 message:
-                    "unknown service (expected llm/vision/text_embed/tts/stt/music/sa3/music3/upscale/songgen/flux2/krea2/minimax_h3/flito/pixal3d)"
+                    "unknown service (expected llm/vision/text_embed/tts/stt/music/sa3/music3/songgen/flux2/krea2/minimax_h3/flito/pixal3d)"
                         .to_string(),
                 model: None,
             })

@@ -75,17 +75,12 @@ async fn sign_media_urls(
         // for any GET on the service. Each entry here is a route that serves stored media AND
         // verifies the signature at the other end.
         //
-        // ⚠️ `/api/v1/upscale/jobs/…` is here because an upscale's output is a large video played
-        // in a `<video src>`, which cannot set an Authorization header. Without it `mediaUrl`
-        // falls back to `?token=`, i.e. a real API key in browser history, `Referer` headers and
-        // access logs — exactly what signed media URLs exist to remove.
-        //
-        // ⚠️ `/api/v1/pixal3d/characters/…` is here for the same reason and one more: a GLB is
-        // handed to `<model-viewer src>` and to a `download` anchor (the asset bundle), neither of
-        // which can set a header either.
+        // ⚠️ `/api/v1/pixal3d/characters/…` is here because a GLB is handed to `<model-viewer src>`
+        // and to a `download` anchor (the asset bundle), neither of which can set an Authorization
+        // header. Without it `mediaUrl` falls back to `?token=`, i.e. a real API key in browser
+        // history, `Referer` headers and access logs — exactly what signed media URLs exist to
+        // remove.
         let signable = bare.starts_with("/api/v1/generations/")
-            || (bare.starts_with("/api/v1/upscale/jobs/")
-                && (bare.ends_with("/file") || bare.contains("/segments/")))
             || (bare.starts_with("/api/v1/pixal3d/characters/")
                 && (bare.ends_with("/model")
                     || bare.ends_with("/source")
@@ -94,8 +89,8 @@ async fn sign_media_urls(
             return (
                 StatusCode::BAD_REQUEST,
                 format!(
-                    "refusing to sign `{bare}` — only gallery media paths, upscale outputs and \
-                     Pixal3D character assets can be signed"
+                    "refusing to sign `{bare}` — only gallery media paths and Pixal3D \
+                     character assets can be signed"
                 ),
             )
                 .into_response();

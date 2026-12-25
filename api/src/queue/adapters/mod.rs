@@ -13,7 +13,6 @@ pub mod pixal3d_motion;
 pub mod pixal3d_rig;
 pub mod sa3;
 pub mod songgen;
-pub mod upscale;
 mod verdict;
 
 #[cfg(test)]

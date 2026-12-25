@@ -40,7 +40,6 @@ mod summon_prompts;
 mod think;
 mod tool_rewrite;
 mod tts_breeze;
-mod upscale;
 mod vision;
 mod wire;
 #[cfg(test)]
@@ -138,10 +137,6 @@ pub struct AppState {
     /// break — but it IS a cycle, and that is why this is a handle rather than a
     /// plain field.
     pub queue: QueueHandle,
-    /// Where a run's working files live: segment directories, engine clips on their way to the
-    /// gallery, and the sources `/upscale/upload` captures at enqueue. Keyed by queue job id and
-    /// swept by `jobs::gpu_retention`; nothing in it is a deliverable. See `queue::files`.
-    pub queue_files: queue::files::QueueFiles,
     pub vision: vision::VisionClient,
     pub tts: tts_breeze::BreezeTtsClient,
     pub stt: stt::SttClient,
@@ -160,29 +155,12 @@ pub struct AppState {
     /// MiniMax Music 3 — the `music3` plugin on the `comfy-api` shim. Text→song only (the DAV VAE
     /// cannot encode, so there is no audio input of any kind).
     ///
-    /// 🔴 It takes the **`minimax_h3`** gate line and registers no drain/unload URL: `music3`,
-    /// `h3` and `upscale` are plugins on ONE comfy-api process in front of ONE ComfyUI with a
+    /// 🔴 It takes the **`minimax_h3`** gate line and registers no drain/unload URL: `music3`
+    /// and `h3` are plugins on ONE comfy-api process in front of ONE ComfyUI with a
     /// single-slot queue. They cannot render at once and
     /// they share the resident-weights budget, so a line of its own would let the gate admit it
     /// beside an H3 render and double-count the card. See `music3.rs`'s module header.
     pub music3: music3::Music3Client,
-    /// The LTX-2.5 upscaler — the `upscale` plugin on the same `comfy-api` shim. A RESTORER: an
-    /// mp4 in, a bigger mp4 out. Nothing is prompted; two knobs, `noise` and `detailer`.
-    ///
-    /// 🔴 It replaced SeedVR2 on measurements (2026-08-14): 48 s against 230 s for the same clip,
-    /// and 0.84x the temporal flicker of a bicubic control against SeedVR2's 1.25x.
-    ///
-    /// 🔴 It takes the **`minimax_h3`** gate line and registers no drain/unload URL, for exactly
-    /// the reason `music3` does — three plugins, one comfy-api process, one ComfyUI, one
-    /// single-slot queue. A consequence worth knowing: an upscale cannot overlap a render, and an
-    /// H3 chain is ONE prompt for its whole job, so an upscale submitted mid-render queues behind
-    /// it. That is why Upscale is its own tab rather than a post-phase on a render.
-    pub upscale: upscale::UpscaleClient,
-    /// The directory a source clip is staged into so comfy-api can read it BY PATH.
-    ///
-    /// 🔴 Both containers mount it at the SAME absolute path. A source video is routinely
-    /// gigabytes and handing over a path is what keeps those bytes off the HTTP hop entirely.
-    pub upscale_staging_dir: Arc<std::path::PathBuf>,
     /// FLUX.2-Klein image-gen engine (flux2.cpp sd-server), gated as the `flux`
     /// heavy slot. Drains the LLM + evicts light peers on acquire.
     pub flux2: flux2::Flux2Client,
@@ -481,30 +459,12 @@ async fn main() {
     // the comfy-api URL is already registered under HeavyKind::MinimaxH3 by the H3 client below.
     let music3_url = resolve_gpu_url(&db, "music3_server_url", &config.music3_url).await;
     let music3 = music3::Music3Client::new(music3_url.clone(), gpu.clone());
-    // Sidecar-persisted like the render store, so a restart mid-render can re-attach rather than
-    // orphan a job that is still burning the card. Same dir convention and same env override.
-    // The upscaler (`upscale` on the SAME comfy-api). Same resolution order, same gate reasoning, and
-    // the same non-registration: the comfy-api URL is already registered under
-    // HeavyKind::MinimaxH3 by the H3 client below.
-    let upscale_url = resolve_gpu_url(&db, "upscale_server_url", &config.upscale_url).await;
-    let upscale = upscale::UpscaleClient::new(upscale_url, gpu.clone());
-    // 🔴 The hand-off directory, and the one thing about it that matters is that comfy-api mounts
-    // the SAME host path at the SAME absolute path. Created here so a fresh deployment does not
-    // discover the mount is missing halfway through a caller's first upload.
-    let upscale_staging_dir = std::path::PathBuf::from(&config.upscale_staging_dir);
-    if let Err(e) = std::fs::create_dir_all(&upscale_staging_dir) {
-        tracing::warn!(
-            path = %upscale_staging_dir.display(), error = %e,
-            "🔴 the upscale staging directory is not writable — Video → Upscale will refuse every \
-             request until it is. Both koblem and comfy-api must mount it at this absolute path.",
-        );
-    }
     let flux2 = flux2::Flux2Client::new(flux2_url.clone(), gpu.clone());
     let krea2 = krea2::Krea2Client::new(krea2_url.clone(), gpu.clone());
     // MiniMax-H3 joint audio+video — the `h3-wangp` shim (a WanGP runtime, not the sd.cpp fork),
     // speaking its own `/h3/v1/*` contract. Self-registers on the gate under HeavyKind::MinimaxH3
-    // — the budget line Music 3 and the upscaler also queue on, since they are plugins on one
-    // comfy-api process in front of one ComfyUI. The registration is the H3 client's alone: two entries for one
+    // — the budget line Music 3 also queues on, since both are plugins on one comfy-api process in
+    // front of one ComfyUI. The registration is the H3 client's alone: two entries for one
     // container would only give the gate a second name for the process it already knows how to
     // drain.
     //
@@ -595,14 +555,6 @@ async fn main() {
         warn!(path = %director_assets_dir.display(), error = %e, "failed to create director assets dir");
     }
 
-    // The queue's working files. 🔴 Bind-mount `QUEUE_FILES_DIR` in compose: an upscale resumes
-    // from the segments already under it, so a root inside the container image re-renders finished
-    // GPU work after every restart.
-    let queue_files = queue::files::QueueFiles::open(
-        std::path::Path::new(&config.queue_files_dir),
-        std::path::Path::new(&config.queue_capture_dir),
-    );
-
     // Derived from the API key so signed gallery URLs survive a restart and are invalidated by a
     // key rotation (§6.1).
     let media_signer = Arc::new(media_sign::MediaSigner::new(api_key.as_deref()));
@@ -612,7 +564,7 @@ async fn main() {
     // as healthy rather than down — the dispatcher must not refuse every job on a
     // box where an engine was never deployed.
     //
-    // 🔴 ONE url for the whole comfy lane: h3, music3 and upscale are three
+    // 🔴 ONE url for the whole comfy lane: h3 and music3 are two
     // plugins on one process, and its `/health` is what says both whether ComfyUI
     // is reachable and whether a render koblem did not schedule is in flight.
     let queue_health_lanes: Vec<(queue::lane::Lane, String)> = [
@@ -638,7 +590,6 @@ async fn main() {
         media_signer,
         gpu,
         queue: QueueHandle::default(),
-        queue_files,
         vision,
         tts,
         stt,
@@ -646,8 +597,6 @@ async fn main() {
         songgen,
         sa3,
         music3,
-        upscale,
-        upscale_staging_dir: Arc::new(upscale_staging_dir),
         flux2,
         krea2,
         ltx_jobs,
@@ -708,7 +657,6 @@ async fn main() {
         .merge(routes::songgen::routes())
         .merge(routes::sa3::routes())
         .merge(routes::music3::routes())
-        .merge(routes::upscale::routes())
         .merge(routes::images::routes())
         .merge(routes::krea2::routes())
         .merge(routes::oneshot::routes())
@@ -767,7 +715,6 @@ async fn main() {
             samples_dir: (*state.samples_dir).clone(),
             songs_dir: (*state.songs_dir).clone(),
             avatars_dir: (*state.avatars_dir).clone(),
-            queue_files: state.queue_files.clone(),
         };
         tokio::spawn(async move {
             jobs::gpu_retention::run(pool, roots).await;
@@ -814,7 +761,6 @@ async fn main() {
             let s = &state;
             registry.register(Arc::new(a::h3::H3Adapter::new(s.clone())));
             registry.register(Arc::new(a::music3::Music3Adapter::new(s.clone())));
-            registry.register(Arc::new(a::upscale::UpscaleAdapter::new(s.clone())));
             registry.register(Arc::new(a::krea2::Krea2Adapter::new(s.clone())));
             registry.register(Arc::new(a::flux2::Flux2Adapter::new(s.clone())));
             registry.register(Arc::new(a::songgen::SonggenAdapter::new(s.clone())));

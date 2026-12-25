@@ -194,12 +194,12 @@ mod tests {
     #[test]
     fn the_part_name_is_independent_of_the_extension() {
         assert_eq!(
-            part_path(Path::new("ltx-j1.webm")),
-            PathBuf::from("ltx-j1.part")
+            part_path(Path::new("h3-j1.webm")),
+            PathBuf::from("h3-j1.part")
         );
         assert_eq!(
-            part_path(Path::new("ltx-j1.mp4")),
-            PathBuf::from("ltx-j1.part")
+            part_path(Path::new("h3-j1.mp4")),
+            PathBuf::from("h3-j1.part")
         );
         assert_eq!(
             part_path(Path::new("out/clip.webm")),

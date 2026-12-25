@@ -92,11 +92,6 @@ enum Command {
         #[command(subcommand)]
         cmd: commands::sfx::SfxCmd,
     },
-    /// Render video clips (LTX-2.5).
-    Video {
-        #[command(subcommand)]
-        cmd: commands::video::VideoCmd,
-    },
     /// Render a Director project on MiniMax-H3 (joint audio+video).
     H3 {
         #[command(subcommand)]
@@ -204,7 +199,6 @@ async fn run() -> Result<()> {
         Command::Music { cmd } => commands::music::run(&ctx, cmd).await,
         Command::Song { cmd } => commands::song::run(&ctx, cmd).await,
         Command::Sfx { cmd } => commands::sfx::run(&ctx, cmd).await,
-        Command::Video { cmd } => commands::video::run(&ctx, cmd).await,
         Command::H3 { cmd } => commands::h3::run(&ctx, cmd).await,
         Command::Rig { cmd } => commands::rig::run(&ctx, cmd).await,
         Command::Vision { cmd } => commands::vision::run(&ctx, cmd).await,

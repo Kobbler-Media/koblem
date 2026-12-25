@@ -1,12 +1,9 @@
-use std::collections::HashSet;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use koblem_client::types::{
-    VideoJobListResponse, VideoJobState, VideoJobStatus, VideoJobSubmitResponse,
-};
+use koblem_client::types::{VideoJobListResponse, VideoJobState, VideoJobStatus};
 
 use crate::{Ctx, download, output};
 
@@ -16,19 +13,13 @@ pub struct Engine {
     pub base: &'static str,
 }
 
-pub const LTX_VIDEO: Engine = Engine {
-    name: "ltx",
+/// The route prefix is the job store's own name, not an engine's.
+pub const H3: Engine = Engine {
+    name: "h3",
     base: "/api/v1/ltx-video",
 };
 
 impl Engine {
-    pub fn parse(s: &str) -> Result<Engine> {
-        match s {
-            "ltx" | "ltx-video" | "ltx25" | "ltx-2.5" => Ok(LTX_VIDEO),
-            _ => bail!("unknown engine '{s}' (ltx)"),
-        }
-    }
-
     pub fn jobs_path(&self) -> String {
         format!("{}/jobs", self.base)
     }
@@ -38,38 +29,18 @@ impl Engine {
     pub fn media_path(&self, id: &str) -> String {
         format!("{}/jobs/{id}/media", self.base)
     }
-    pub fn cancel_path(&self) -> String {
-        format!("{}/cancel", self.base)
-    }
-    pub fn props_path(&self) -> String {
-        format!("{}/props", self.base)
-    }
 }
 
 pub struct PollOpts {
     pub interval: Duration,
-    /// Download each progressively-delivered shot as it lands (LTX only).
-    pub save_partials: bool,
 }
 
 impl Default for PollOpts {
     fn default() -> Self {
         Self {
             interval: Duration::from_secs(2),
-            save_partials: false,
         }
     }
-}
-
-async fn submitted_job(resp: reqwest::Response) -> Result<VideoJobSubmitResponse> {
-    let status = resp.status();
-    let body = resp.text().await.context("reading submit response")?;
-    serde_json::from_str(&body).with_context(|| {
-        format!(
-            "expected a {{job_id}} submit response ({status}), got: {}",
-            body.trim()
-        )
-    })
 }
 
 pub async fn job_status(ctx: &Ctx, engine: Engine, id: &str) -> Result<VideoJobStatus> {
@@ -111,21 +82,9 @@ impl PollRetry {
 fn reattach_hint(engine: Engine, id: &str) -> String {
     format!(
         "lost contact with koblem — the render keeps going; re-attach with \
-         `kob video jobs --engine {} --id {id}`",
+         `kob {} jobs --id {id}`",
         engine.name
     )
-}
-
-/// Where a progressively-delivered shot lands. `-o` names the whole clip, so its
-/// stem + directory carry over to the per-shot files.
-fn partial_target(engine: Engine, id: &str, segment: u32, o: &Option<PathBuf>) -> PathBuf {
-    match o {
-        Some(p) => {
-            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("video");
-            p.with_file_name(format!("{stem}-shot{segment}.webm"))
-        }
-        None => PathBuf::from(format!("{}-{id}-shot{segment}.webm", engine.name)),
-    }
 }
 
 /// Where the finished clip lands. Without `-o` the name carries the engine and
@@ -141,49 +100,13 @@ fn media_stem(engine: Engine, id: &str, o: &Option<PathBuf>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(format!("{}-{id}", engine.name)))
 }
 
-/// Fetch every shot not yet on disk. A shot that isn't fetchable stays unsaved
-/// and is retried on the next poll rather than being skipped for good.
-async fn save_fresh_partials(
-    ctx: &Ctx,
-    engine: Engine,
-    id: &str,
-    status: &VideoJobStatus,
-    saved: &mut HashSet<u32>,
-    progress: &mut Progress,
-    o: &Option<PathBuf>,
-) {
-    for p in &status.partials {
-        if saved.contains(&p.segment_index) {
-            continue;
-        }
-        progress.suspend();
-        let target = partial_target(engine, id, p.segment_index, o);
-        match download::to_named(ctx, &p.url, &target).await {
-            Ok(_) => {
-                saved.insert(p.segment_index);
-            }
-            Err(e) => eprintln!(
-                "shot {} not fetchable yet ({e:#}) — retrying next poll",
-                p.segment_index
-            ),
-        }
-    }
-}
-
 /// Poll a submitted render to a terminal state, reporting state transitions and
-/// per-shot partials on stderr. Renders run for minutes to tens of minutes, so
+/// the count of shots delivered on stderr. Renders run for minutes to tens of minutes, so
 /// there is no wall-clock deadline here — the client sets no request timeout
 /// either.
-pub async fn wait(
-    ctx: &Ctx,
-    engine: Engine,
-    id: &str,
-    opts: &PollOpts,
-    o: &Option<PathBuf>,
-) -> Result<VideoJobStatus> {
+pub async fn wait(ctx: &Ctx, engine: Engine, id: &str, opts: &PollOpts) -> Result<VideoJobStatus> {
     let mut progress = Progress::new(engine.name);
     let mut retry = PollRetry::default();
-    let mut saved: HashSet<u32> = HashSet::new();
     loop {
         let status = match job_status(ctx, engine, id).await {
             Ok(s) => {
@@ -200,26 +123,12 @@ pub async fn wait(
             }
         };
         progress.update(&status);
-        if opts.save_partials {
-            save_fresh_partials(ctx, engine, id, &status, &mut saved, &mut progress, o).await;
-        }
         if status.status.is_terminal() {
             progress.finish();
-            for p in &status.partials {
-                if !saved.contains(&p.segment_index) && opts.save_partials {
-                    eprintln!("shot {} was never fetchable", p.segment_index);
-                }
-            }
             return match status.status {
                 VideoJobState::Completed => Ok(status),
                 VideoJobState::Failed => {
-                    let msg = status.error.as_deref().unwrap_or("render failed");
-                    match &status.resume_job_id {
-                        Some(r) if status.resumable => {
-                            bail!("{msg}\nresume with --resume-job-id {r}")
-                        }
-                        _ => bail!("{msg}"),
-                    }
+                    bail!("{}", status.error.as_deref().unwrap_or("render failed"))
                 }
                 _ => bail!("render cancelled"),
             };
@@ -230,15 +139,14 @@ pub async fn wait(
 
 /// Say so when the bytes just written are a FRAGMENT of the timeline rather than the timeline.
 ///
-/// 🔴 Reachable from `kob video jobs --id`, which re-attaches to ANY job in koblem's shared store —
-/// including a Director H3 generation retake or a resumed LTX-2.5 render, both of which finish
-/// `completed` with a whole segment count and hand back one unit's `/media`. Nothing else in the
-/// output distinguishes that file from the render it looks like.
+/// 🔴 Reachable from `kob h3 jobs --id`, which re-attaches to ANY job in koblem's store — including
+/// a Director generation retake, which finishes `completed` and hands back one unit's `/media`.
+/// Nothing else in the output distinguishes that file from the render it looks like.
 pub fn warn_if_partial(status: &VideoJobStatus) {
     if status.job_is_partial {
         eprintln!(
             "warning: the engine reports this render as PARTIAL — the file above is a fragment of \
-             the timeline (one render unit, or a resumed sub-range), not the whole cut"
+             the timeline (one render unit), not the whole cut"
         );
     }
 }
@@ -262,39 +170,6 @@ pub async fn download_media(
     .await
 }
 
-/// Submit → poll → download, the whole async-job dance every video engine shares.
-pub async fn run_to_completion(
-    ctx: &Ctx,
-    engine: Engine,
-    resp: reqwest::Response,
-    opts: &PollOpts,
-    detach: bool,
-    o: &Option<PathBuf>,
-) -> Result<()> {
-    let submitted = submitted_job(resp).await?;
-    let id = submitted.job_id;
-    if detach {
-        println!("{id}");
-        eprintln!(
-            "detached — poll with `kob video jobs --engine {} --id {id}`",
-            engine.name
-        );
-        return Ok(());
-    }
-    eprintln!("job {id} submitted");
-    let status = wait(ctx, engine, &id, opts, o).await?;
-    if ctx.json {
-        return output::print_json(&status);
-    }
-    download_media(ctx, engine, &id, o).await?;
-    warn_if_partial(&status);
-    eprintln!(
-        "segments={} gate={}ms render={}ms",
-        status.segments, status.gate_wait_ms, status.render_ms
-    );
-    Ok(())
-}
-
 pub fn summarize(s: &VideoJobStatus) -> String {
     let mut line = format!("{}  {:<9}  {} seg", s.job_id, s.status.as_str(), s.segments);
     if s.render_ms > 0 {
@@ -303,16 +178,11 @@ pub fn summarize(s: &VideoJobStatus) -> String {
     if !s.partials.is_empty() {
         line.push_str(&format!("  {} shot(s) ready", s.partials.len()));
     }
-    // What `/media` on this job IS. A Director retake and a resumed 2.5 render both deliver a
-    // fragment of the timeline under a `completed` status, and a listing that omits it invites
+    // What `/media` on this job IS. A Director retake delivers a fragment of the
+    // timeline under a `completed` status, and a listing that omits it invites
     // downloading one and keeping it as the render.
     if s.job_is_partial {
         line.push_str("  partial");
-    }
-    if s.resumable
-        && let Some(r) = &s.resume_job_id
-    {
-        line.push_str(&format!("  resume={r}"));
     }
     if let Some(e) = &s.error {
         line.push_str(&format!("  error: {e}"));
@@ -431,18 +301,10 @@ mod tests {
     }
 
     #[test]
-    fn engine_aliases_resolve() {
-        assert_eq!(Engine::parse("ltx").unwrap(), LTX_VIDEO);
-        assert_eq!(Engine::parse("ltx-video").unwrap(), LTX_VIDEO);
-        assert!(Engine::parse("sora").is_err());
-    }
-
-    #[test]
     fn engine_paths_match_the_server_routes() {
-        assert_eq!(LTX_VIDEO.job_path("x"), "/api/v1/ltx-video/jobs/x");
-        assert_eq!(LTX_VIDEO.media_path("x"), "/api/v1/ltx-video/jobs/x/media");
-        assert_eq!(LTX_VIDEO.jobs_path(), "/api/v1/ltx-video/jobs");
-        assert_eq!(LTX_VIDEO.cancel_path(), "/api/v1/ltx-video/cancel");
+        assert_eq!(H3.job_path("x"), "/api/v1/ltx-video/jobs/x");
+        assert_eq!(H3.media_path("x"), "/api/v1/ltx-video/jobs/x/media");
+        assert_eq!(H3.jobs_path(), "/api/v1/ltx-video/jobs");
     }
 
     #[test]
@@ -465,16 +327,8 @@ mod tests {
     }
 
     #[test]
-    fn submit_response_parses_the_202_body() {
-        let r: VideoJobSubmitResponse =
-            serde_json::from_str(r#"{"job_id":"abc","status":"queued"}"#).unwrap();
-        assert_eq!(r.job_id, "abc");
-        assert_eq!(r.status, Some(VideoJobState::Queued));
-    }
-
-    #[test]
     fn progress_tracks_the_shot_count_it_has_painted() {
-        let mut p = Progress::new("ltx");
+        let mut p = Progress::new("h3");
         p.tty = false;
         p.update(&status(VideoJobState::Queued, 0));
         assert_eq!(p.partials, 0);
@@ -491,7 +345,7 @@ mod tests {
         let mut r = PollRetry::default();
         for i in 1..POLL_RETRIES {
             assert!(
-                r.lost(anyhow::anyhow!("connection reset"), LTX_VIDEO, "j1")
+                r.lost(anyhow::anyhow!("connection reset"), H3, "j1")
                     .is_none(),
                 "failure {i} must not abort the poll"
             );
@@ -500,57 +354,46 @@ mod tests {
         r.reached();
         for _ in 1..POLL_RETRIES {
             assert!(
-                r.lost(anyhow::anyhow!("connection reset"), LTX_VIDEO, "j1")
+                r.lost(anyhow::anyhow!("connection reset"), H3, "j1")
                     .is_none()
             );
         }
         // …but a full run of consecutive failures gives up, naming the re-attach.
         let e = r
-            .lost(anyhow::anyhow!("connection reset"), LTX_VIDEO, "j1")
+            .lost(anyhow::anyhow!("connection reset"), H3, "j1")
             .expect("must give up after POLL_RETRIES")
             .to_string();
-        assert!(e.contains("kob video jobs --engine ltx --id j1"), "{e}");
+        assert!(e.contains("kob h3 jobs --id j1"), "{e}");
     }
 
     #[test]
-    fn downloads_do_not_overwrite_each_other_and_partials_follow_o() {
+    fn downloads_do_not_overwrite_each_other() {
         // Without -o the clip carries engine + job id, so two renders coexist.
         assert_eq!(
-            media_target(LTX_VIDEO, "j1", "webm", &None),
-            PathBuf::from("ltx-j1.webm")
+            media_target(H3, "j1", "webm", &None),
+            PathBuf::from("h3-j1.webm")
         );
         assert_eq!(
-            media_target(LTX_VIDEO, "j2", "mp4", &None),
-            PathBuf::from("ltx-j2.mp4")
+            media_target(H3, "j2", "mp4", &None),
+            PathBuf::from("h3-j2.mp4")
         );
         assert_ne!(
-            media_target(LTX_VIDEO, "j1", "webm", &None),
-            media_target(LTX_VIDEO, "j2", "webm", &None)
+            media_target(H3, "j1", "webm", &None),
+            media_target(H3, "j2", "webm", &None)
         );
         let o = Some(PathBuf::from("out/clip.webm"));
         assert_eq!(
-            media_target(LTX_VIDEO, "j1", "webm", &o),
+            media_target(H3, "j1", "webm", &o),
             o.clone().unwrap()
-        );
-
-        // Per-shot files land beside the -o clip, not in the CWD.
-        assert_eq!(
-            partial_target(LTX_VIDEO, "j1", 2, &o),
-            PathBuf::from("out/clip-shot2.webm")
-        );
-        assert_eq!(
-            partial_target(LTX_VIDEO, "j1", 0, &None),
-            PathBuf::from("ltx-j1-shot0.webm")
         );
     }
 
     #[test]
-    fn summary_surfaces_the_resume_id_for_a_failed_render() {
+    fn summary_surfaces_the_error_of_a_failed_render() {
         let mut s = status(VideoJobState::Failed, 1);
         s.error = Some("engine 502".into());
         let line = summarize(&s);
         assert!(line.contains("failed"));
-        assert!(line.contains("resume=srv-1"));
         assert!(line.contains("engine 502"));
         assert!(line.contains("1 shot(s) ready"));
     }

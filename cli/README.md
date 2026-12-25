@@ -81,11 +81,9 @@ kob song separate mix.wav                # → vocal + bgm stems
 kob sfx generate "a heavy wooden door slam" --seconds 4
 kob sfx edit room.wav --mode a2a "the same room, underwater"
 
-kob video generate "a dragon banks over a city" --image opener.png
-kob video generate "shot one" "shot two" --engine ltx --save-partials
-kob video jobs --engine ltx              # list, or --id <job> to re-attach
-kob video props
-kob video relip --video clip.mp4 --audio vo.wav
+kob h3 render <project>                  # render a Director project on MiniMax-H3
+kob h3 jobs                              # list, or --id <job> to re-attach
+kob h3 props
 
 kob vision classify cat.png --prompt "a cat" --prompt "a dog"
 
@@ -101,13 +99,9 @@ kob keys create ci-bot                   # mint an API key
 `--lyrics`, `--refine-source`.
 
 Every render command takes `--no-save` to keep the result out of the gallery.
-`kob video generate` runs as an async job: `--detach` prints the
-job id instead of waiting, and `kob video jobs --id <id>` re-attaches to a render
-still in flight (a dropped connection no longer kills the client).
-
-The CLI rejects the video flags LTX-2.5 takes on the wire but does not act on
-(`--model`, `--steps`, `--cfg`, `--sampler`, `--scheduler` — the checkpoint is
-distilled and ships one DiT) rather than letting the render ignore them silently.
+`kob h3 render` runs as an async job: `--no-wait` prints the job id instead of
+waiting, and `kob h3 jobs --id <id>` re-attaches to a render still in flight (a
+dropped connection no longer kills the client).
 
 ## Global flags
 
@@ -132,6 +126,5 @@ kob completions fish > ~/.config/fish/completions/kob.fish
   (authed) to the server's filename, or to `-o` when there is exactly one file.
   A batch keeps the server names and says so rather than dropping `-o` quietly.
 - TTS audio streams to `speech.<format>` (or `-o`).
-- Video clips land at `<engine>-<job id>.webm` (or `-o`), so back-to-back
-  renders don't overwrite each other. `--save-partials` writes each shot beside
-  the clip as `<stem>-shot<N>.webm`.
+- H3 clips land at `h3-<job id>.mp4` (or `-o`), so back-to-back renders don't
+  overwrite each other.

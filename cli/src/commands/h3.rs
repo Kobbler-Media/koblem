@@ -1,22 +1,19 @@
 //! `kob h3` — MiniMax-H3, the joint audio+video engine.
 //!
-//! H3 was browser-only, so nothing scripted could reach the one
-//! engine that generates its own soundtrack. It is not a peer of `kob video generate`, and this
-//! command does not pretend otherwise: H3 renders a DIRECTOR PROJECT, because its unit is a
-//! GENERATION holding several shots and the packing lives server-side. So this drives a project
-//! and then behaves exactly like the video commands — poll the job, download the clip.
+//! H3 renders a DIRECTOR PROJECT, because its unit is a GENERATION holding several shots and the
+//! packing lives server-side. So this drives a project, polls the job and downloads the clip.
 //!
-//! H3's renders land in the SAME job store as LTX's (`ltx_jobs`), which is why the job and media
-//! paths below are the ltx-video ones. That is the server's arrangement, not a shortcut here.
+//! The job and media paths sit under the job store's own `/ltx-video` prefix.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
 use koblem_client::types::VideoJobSubmitResponse;
 use serde_json::Value;
 
-use crate::jobs::{self, LTX_VIDEO, PollOpts};
+use crate::jobs::{self, H3, PollOpts};
 use crate::{Ctx, output};
 
 #[derive(Subcommand, Debug)]
@@ -25,8 +22,24 @@ pub enum H3Cmd {
     Props(PropsArgs),
     /// Render a Director project on H3 and wait for the clip.
     Render(RenderArgs),
+    /// List render jobs, or poll/fetch one by id.
+    Jobs(JobsArgs),
     /// Cancel the in-flight H3 render.
     Cancel,
+}
+
+#[derive(Args, Debug)]
+pub struct JobsArgs {
+    /// Poll one job to completion and download its clip.
+    #[arg(long)]
+    pub id: Option<String>,
+    /// With --id: print the status once and exit instead of waiting.
+    #[arg(long)]
+    pub once: bool,
+    #[arg(long, default_value_t = 2)]
+    pub poll_secs: u64,
+    #[arg(short, long, value_name = "PATH")]
+    pub output: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]
@@ -47,7 +60,7 @@ pub struct RenderArgs {
     /// `final` (default) or `proxy`.
     #[arg(long, default_value = "final")]
     pub tier: String,
-    /// Where to write the finished mp4 (default: `<project>.mp4`). H3 encodes x265, which webm
+    /// Where to write the finished mp4 (default: `h3-<job>.mp4`). H3 encodes x265, which webm
     /// cannot carry — the container is mp4 and not a choice.
     #[arg(short, long, value_name = "PATH")]
     pub output: Option<PathBuf>,
@@ -60,6 +73,7 @@ pub async fn run(ctx: &Ctx, cmd: H3Cmd) -> Result<()> {
     match cmd {
         H3Cmd::Props(args) => props(ctx, args).await,
         H3Cmd::Render(args) => render(ctx, args).await,
+        H3Cmd::Jobs(args) => list_or_poll(ctx, args).await,
         H3Cmd::Cancel => cancel(ctx).await,
     }
 }
@@ -78,6 +92,42 @@ async fn props(ctx: &Ctx, args: PropsArgs) -> Result<()> {
     let resp = ctx.client.get("/api/v1/minimax-h3/props", &query).await?;
     let body: Value = resp.json().await?;
     output::print_json(&body)
+}
+
+async fn list_or_poll(ctx: &Ctx, args: JobsArgs) -> Result<()> {
+    let Some(id) = args.id else {
+        let all = jobs::list_jobs(ctx, H3).await?;
+        if ctx.json {
+            return output::print_json(&all);
+        }
+        if all.is_empty() {
+            println!("(no jobs)");
+        }
+        for j in &all {
+            println!("{}", jobs::summarize(j));
+        }
+        return Ok(());
+    };
+
+    if args.once {
+        let status = jobs::job_status(ctx, H3, &id).await?;
+        if ctx.json {
+            return output::print_json(&status);
+        }
+        println!("{}", jobs::summarize(&status));
+        return Ok(());
+    }
+
+    let opts = PollOpts {
+        interval: Duration::from_secs(args.poll_secs.max(1)),
+    };
+    let status = jobs::wait(ctx, H3, &id, &opts).await?;
+    if ctx.json {
+        return output::print_json(&status);
+    }
+    jobs::download_media(ctx, H3, &id, &args.output).await?;
+    jobs::warn_if_partial(&status);
+    Ok(())
 }
 
 async fn cancel(ctx: &Ctx) -> Result<()> {
@@ -103,14 +153,12 @@ async fn render(ctx: &Ctx, args: RenderArgs) -> Result<()> {
         return output::print_json(&submitted);
     }
     eprintln!("job {} submitted", submitted.job_id);
-    // H3 shares LTX's job store and its poll/media routes, so the whole wait-and-download dance
-    // is the shared one — including the resumable `.part` download.
     let opts = PollOpts::default();
-    let status = jobs::wait(ctx, LTX_VIDEO, &submitted.job_id, &opts, &args.output).await?;
+    let status = jobs::wait(ctx, H3, &submitted.job_id, &opts).await?;
     if ctx.json {
         return output::print_json(&status);
     }
-    jobs::download_media(ctx, LTX_VIDEO, &submitted.job_id, &args.output).await?;
+    jobs::download_media(ctx, H3, &submitted.job_id, &args.output).await?;
     eprintln!(
         "generations={} gate={}ms render={}ms",
         status.segments, status.gate_wait_ms, status.render_ms

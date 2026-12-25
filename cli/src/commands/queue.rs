@@ -58,8 +58,8 @@ pub enum QueueCmd {
 
 #[derive(Args, Debug)]
 pub struct AddArgs {
-    /// Engine kind: ltx25, h3, flux2, krea2, music3, songgen, sa3, upscale,
-    /// ltx_relip, pixal3d_rig, pixal3d_motion.
+    /// Engine kind: h3, flux2, krea2, music3, songgen, sa3, upscale,
+    /// pixal3d_rig, pixal3d_motion.
     pub kind: String,
     /// The engine's own request body. `@PATH` reads it from a file, `@-` from stdin.
     #[arg(long, value_name = "JSON|@FILE")]
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn a_typo_in_the_kind_never_reaches_the_server() {
-        assert!(JobKind::parse("ltx26").is_none());
-        assert_eq!(JobKind::parse("ltx25"), Some(JobKind::Ltx25));
+        assert!(JobKind::parse("h4").is_none());
+        assert_eq!(JobKind::parse("h3"), Some(JobKind::H3));
     }
 }

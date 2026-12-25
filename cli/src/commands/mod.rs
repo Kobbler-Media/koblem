@@ -13,5 +13,4 @@ pub mod sfx;
 pub mod song;
 pub mod stt;
 pub mod tts;
-pub mod video;
 pub mod vision;

@@ -72,19 +72,6 @@ pub const DEFAULTS_TEMPLATE: &str = r##"# kob config — uncomment any value to 
 # format = "mp3"             # string
 # vocal_language = "en"      # string
 # steps = 8                  # int
-
-# Read by `kob video generate` (LTX-2.5).
-[defaults.video]
-# negative = "blurry, text"  # string
-# width = 1280               # int
-# height = 704               # int
-# fps = 24                   # int
-# steps = 8                  # int
-# cfg = 1.0                  # float
-# sampler = "euler_a"        # string
-# scheduler = "simple"       # string
-# segment_frames = 97        # int
-# cont_latent_frames = 3     # int
 "##;
 
 /// On-disk config (`~/.config/kob/config.toml`). `defaults` is a table keyed by

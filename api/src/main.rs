@@ -14,7 +14,6 @@ mod krea2;
 mod llama;
 mod llm_upstream;
 mod ltx_jobs;
-mod ltx_video;
 mod media_sign;
 mod minimax_h3;
 mod music;
@@ -161,9 +160,9 @@ pub struct AppState {
     /// MiniMax Music 3 — the `music3` plugin on the `comfy-api` shim. Text→song only (the DAV VAE
     /// cannot encode, so there is no audio input of any kind).
     ///
-    /// 🔴 It takes the **`minimax_h3`** gate line and registers no drain/unload URL, for exactly
-    /// the reason `ltx25` does: `music3`, `h3` and `ltx25` are three plugins on ONE comfy-api
-    /// process in front of ONE ComfyUI with a single-slot queue. They cannot render at once and
+    /// 🔴 It takes the **`minimax_h3`** gate line and registers no drain/unload URL: `music3`,
+    /// `h3` and `upscale` are plugins on ONE comfy-api process in front of ONE ComfyUI with a
+    /// single-slot queue. They cannot render at once and
     /// they share the resident-weights budget, so a line of its own would let the gate admit it
     /// beside an H3 render and double-count the card. See `music3.rs`'s module header.
     pub music3: music3::Music3Client,
@@ -174,7 +173,7 @@ pub struct AppState {
     /// and 0.84x the temporal flicker of a bicubic control against SeedVR2's 1.25x.
     ///
     /// 🔴 It takes the **`minimax_h3`** gate line and registers no drain/unload URL, for exactly
-    /// the reason `music3` and `ltx25` do — four plugins, one comfy-api process, one ComfyUI, one
+    /// the reason `music3` does — three plugins, one comfy-api process, one ComfyUI, one
     /// single-slot queue. A consequence worth knowing: an upscale cannot overlap a render, and an
     /// H3 chain is ONE prompt for its whole job, so an upscale submitted mid-render queues behind
     /// it. That is why Upscale is its own tab rather than a post-phase on a render.
@@ -192,18 +191,8 @@ pub struct AppState {
     /// ~7.75 GiB nvfp4 DiT can't co-reside with FLUX.2, so the two image engines
     /// serialise by VRAM budget. Text-to-image only — Krea 2 has no edit model.
     pub krea2: krea2::Krea2Client,
-    /// LTX-2.5 — the `ltx25` plugin on the `comfy-api` shim, and the ONLY LTX engine. It renders
-    /// T2V/I2V/AT2V/AI2V chains over the wire the retired C++ `ltx-video` service defined, so the
-    /// client keeps that module's name. Gated on the `minimax_h3` budget line it shares with its
-    /// co-tenant, and it registers no drain/unload URL of its own — see `ltx_video.rs`.
-    ///
-    /// 🔴 Its renders land in the SHARED `ltx_jobs` store alongside H3's, and `LtxJob::engine`
-    /// (`"ltx25"`) is what picks the client for the poll, the cancel and the restart-reattach —
-    /// and the container the clip is written under (mp4, not webm).
-    pub ltx25: ltx_video::LtxVideoClient,
-    /// koblem-side store of in-flight + recently-finished LTX renders. A render runs in a
-    /// background task (holding the GPU guard); the browser polls this store, so a
-    /// disconnect/navigation no longer drops the guard or loses the result.
+    /// koblem-side store of in-flight + recently-finished H3 renders (the name is LTX's, which is
+    /// gone). The browser polls this store, so a disconnect/navigation never loses the result.
     pub ltx_jobs: ltx_jobs::LtxJobStore,
     /// Owned, non-swept dir where a Director run's rendered webms are copied out of the TTL'd
     /// `ltx_jobs` store so a saved project's shots survive the 1h sweep (`director-renders/
@@ -213,7 +202,7 @@ pub struct AppState {
     /// render store; a project's timeline references these instead of inlining their bytes.
     pub director_assets_dir: Arc<std::path::PathBuf>,
     /// MiniMax-H3 joint audio+video engine — the `h3-wangp` container, gated as the `minimax_h3`
-    /// slot. The Director's SECOND engine, and the only one in the fleet that is NOT the sd.cpp
+    /// slot. The Director's engine, and the only one in the fleet that is NOT the sd.cpp
     /// fork: it is a WanGP runtime with its own wire contract.
     ///
     /// 🔴 Its unit is a GENERATION (up to ~15 s holding 1-N shots, whose cuts are `[Shot N]`
@@ -223,7 +212,7 @@ pub struct AppState {
     /// Its renders land in the SHARED `ltx_jobs` store, not one of their own, because everything
     /// downstream of submit — poll, progressive partials, media, the Director harvest — is the
     /// same code path. `LtxJob::engine` says which client owns a job, and is also what decides the
-    /// clip's container (mp4 here, webm on LTX).
+    /// clip's container (mp4 here, webm on an old LTX record).
     pub minimax_h3: minimax_h3::MinimaxH3Client,
     /// flito: background removal, and photo → rigged model. Scheduled under its own tested VRAM
     /// budget line.
@@ -492,7 +481,7 @@ async fn main() {
     // the comfy-api URL is already registered under HeavyKind::MinimaxH3 by the H3 client below.
     let music3_url = resolve_gpu_url(&db, "music3_server_url", &config.music3_url).await;
     let music3 = music3::Music3Client::new(music3_url.clone(), gpu.clone());
-    // Sidecar-persisted like the LTX store, so a restart mid-render can re-attach rather than
+    // Sidecar-persisted like the render store, so a restart mid-render can re-attach rather than
     // orphan a job that is still burning the card. Same dir convention and same env override.
     // The upscaler (`upscale` on the SAME comfy-api). Same resolution order, same gate reasoning, and
     // the same non-registration: the comfy-api URL is already registered under
@@ -512,15 +501,10 @@ async fn main() {
     }
     let flux2 = flux2::Flux2Client::new(flux2_url.clone(), gpu.clone());
     let krea2 = krea2::Krea2Client::new(krea2_url.clone(), gpu.clone());
-    // LTX-2.5 (`ltx25` on comfy-api). Resolved here, at BOOT, like every other service: the DB
-    // `settings` row wins over the env fallback, and a Settings edit reaches the running client
-    // only through the `ltx25_server_url` arm in `routes::settings`.
-    let ltx25_url = resolve_gpu_url(&db, "ltx25_server_url", &config.ltx25_url).await;
-    let ltx25 = ltx_video::LtxVideoClient::new(ltx25_url, gpu.clone());
     // MiniMax-H3 joint audio+video — the `h3-wangp` shim (a WanGP runtime, not the sd.cpp fork),
     // speaking its own `/h3/v1/*` contract. Self-registers on the gate under HeavyKind::MinimaxH3
-    // — the budget line LTX-2.5 also queues on, since the two are plugins on one comfy-api process
-    // in front of one ComfyUI. The registration is the H3 client's alone: two entries for one
+    // — the budget line Music 3 and the upscaler also queue on, since they are plugins on one
+    // comfy-api process in front of one ComfyUI. The registration is the H3 client's alone: two entries for one
     // container would only give the gate a second name for the process it already knows how to
     // drain.
     //
@@ -582,7 +566,7 @@ async fn main() {
     }
     let avatars_dir = Arc::new(avatars_dir);
 
-    // LTX render job store: metadata sidecars + finished clips. Disk-backed + bind-mounted
+    // Render job store: metadata sidecars + finished clips. Disk-backed + bind-mounted
     // (compose) so in-flight renders can be re-attached and clips re-fetched across a koblem
     // restart, not just a browser disconnect.
     let ltx_jobs_dir = std::path::PathBuf::from(
@@ -628,7 +612,7 @@ async fn main() {
     // as healthy rather than down — the dispatcher must not refuse every job on a
     // box where an engine was never deployed.
     //
-    // 🔴 ONE url for the whole comfy lane: h3, ltx25, music3 and upscale are four
+    // 🔴 ONE url for the whole comfy lane: h3, music3 and upscale are three
     // plugins on one process, and its `/health` is what says both whether ComfyUI
     // is reachable and whether a render koblem did not schedule is in flight.
     let queue_health_lanes: Vec<(queue::lane::Lane, String)> = [
@@ -666,7 +650,6 @@ async fn main() {
         upscale_staging_dir: Arc::new(upscale_staging_dir),
         flux2,
         krea2,
-        ltx25,
         ltx_jobs,
         director_renders_dir: Arc::new(director_renders_dir),
         director_assets_dir: Arc::new(director_assets_dir.clone()),
@@ -829,7 +812,6 @@ async fn main() {
         {
             use queue::adapters as a;
             let s = &state;
-            registry.register(Arc::new(a::ltx25::Ltx25Adapter::new(s.clone())));
             registry.register(Arc::new(a::h3::H3Adapter::new(s.clone())));
             registry.register(Arc::new(a::music3::Music3Adapter::new(s.clone())));
             registry.register(Arc::new(a::upscale::UpscaleAdapter::new(s.clone())));
@@ -841,7 +823,6 @@ async fn main() {
             registry.register(Arc::new(a::pixal3d_motion::Pixal3dMotionAdapter::new(
                 s.clone(),
             )));
-            registry.register(Arc::new(a::ltx_relip::LtxRelipAdapter::new(s.clone())));
         }
         let missing = registry.missing();
         if !missing.is_empty() {

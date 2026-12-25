@@ -13,8 +13,8 @@
 --
 -- 🔴 What this is worth, from one reference deployment: `gpu_logs` held 60 rows across six days. The
 -- retention defaults (`gpu_log_retention_max_entries` 1000, `max_age_days` 7) had already eaten
--- everything else. Only `minimax-h3` (41 usable) and `ltx25` (1) survive with the metadata needed to
--- bucket them, and `flux` records no canvas at all so its rows cannot be keyed. That is the whole
+-- everything else. Only `minimax-h3` (41 usable) survives with the metadata needed to
+-- bucket it, and `flux` records no canvas at all so its rows cannot be keyed. That is the whole
 -- argument for `gpu_job_stats` existing as a separate permanent rollup rather than the estimator
 -- querying `gpu_logs` live — but it also means the queue starts nearly cold whatever this recovers,
 -- and the real seeding is the first week of running it.
@@ -44,38 +44,6 @@ WITH j AS (
            round(percentile_cont(0.5) WITHIN GROUP (
                ORDER BY duration_ms::numeric / NULLIF(units, 0)))::bigint AS unit_p50_ms
     FROM j GROUP BY canvas, has_ref
-)
-INSERT INTO gpu_job_stats (kind, shape_key, samples, p50_ms, p90_ms, unit_p50_ms, updated_at)
-SELECT kind, shape_key, samples, p50_ms, p90_ms, unit_p50_ms, NOW() FROM agg
-ON CONFLICT (kind, shape_key) DO UPDATE
-    SET samples     = EXCLUDED.samples,
-        p50_ms      = EXCLUDED.p50_ms,
-        p90_ms      = EXCLUDED.p90_ms,
-        unit_p50_ms = EXCLUDED.unit_p50_ms,
-        updated_at  = NOW()
-    WHERE gpu_job_stats.samples < EXCLUDED.samples;
-
--- ltx25 — key `ltx25/{W}x{H}/{frames}f` off segment 0, matching `queue::adapters::ltx25::shape_key`.
--- Segment COUNT is deliberately absent from the key: it is `units_total`, and folding it in would
--- give every cut length its own sample of one.
-WITH j AS (
-    SELECT duration_ms,
-           (request_meta ->> 'width') || 'x' || (request_meta ->> 'height')  AS canvas,
-           (request_meta -> 'segments' -> 0 ->> 'frames')                    AS frames,
-           jsonb_array_length(request_meta -> 'segments')                    AS units
-    FROM gpu_logs
-    WHERE service = 'ltx25' AND status = 200 AND duration_ms > 0
-      AND request_meta ? 'segments' AND request_meta ? 'width'
-      AND (request_meta -> 'segments' -> 0 ->> 'frames') IS NOT NULL
-), agg AS (
-    SELECT 'ltx25'::text AS kind,
-           'ltx25/' || canvas || '/' || frames || 'f' AS shape_key,
-           count(*)::int AS samples,
-           round(percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms))::bigint AS p50_ms,
-           round(percentile_cont(0.9) WITHIN GROUP (ORDER BY duration_ms))::bigint AS p90_ms,
-           round(percentile_cont(0.5) WITHIN GROUP (
-               ORDER BY duration_ms::numeric / NULLIF(units, 0)))::bigint AS unit_p50_ms
-    FROM j GROUP BY canvas, frames
 )
 INSERT INTO gpu_job_stats (kind, shape_key, samples, p50_ms, p90_ms, unit_p50_ms, updated_at)
 SELECT kind, shape_key, samples, p50_ms, p90_ms, unit_p50_ms, NOW() FROM agg

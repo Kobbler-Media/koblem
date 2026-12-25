@@ -13,11 +13,9 @@
 //! render left in flight is the queue runner's job, off the `gpu_jobs` row. Finished jobs past
 //! [`JOB_TTL_SECS`] are swept.
 //!
-//! Despite the name this store backs BOTH Director engines — the ComfyUI LTX-2.5 plugin and
-//! MiniMax-H3. They share it deliberately: one poll route, one TTL sweep, one restart-reattach for
-//! both. Where they differ the difference is a field (`engine`, the H3 progress block) rather than
-//! a second store — and the unit a `partials` entry describes differs with it: a SHOT on LTX, a
-//! whole GENERATION on H3.
+//! The name is historical: LTX is gone and MiniMax-H3 is what renders into this store now. A sidecar
+//! an LTX engine left behind still loads, and its clip still serves. A `partials` entry is a whole
+//! GENERATION.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,14 +23,13 @@ use std::sync::{Arc, RwLock};
 
 use koblem_client::types::{VideoJobPartial, VideoJobState};
 
-use crate::routes::ltx_director::{ENGINE_H3, ENGINE_LTX, ENGINE_LTX25};
+use crate::routes::ltx_director::{ENGINE_H3, ENGINE_LTX};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct LtxJob {
     pub state: VideoJobState,
-    /// The engine's own job id (its artifact-dir key). Surfaced so a failed or cancelled render
-    /// can be resumed (`resume_job_id`) from its banked segments, and so a koblem restart can
-    /// re-attach to the still-running server job.
+    /// The engine's own job id (its artifact-dir key). Kept so a koblem restart can re-attach to the
+    /// still-running server job.
     pub server_job_id: Option<String>,
     pub segments: u32,
     pub scripts: Vec<String>,
@@ -80,85 +77,35 @@ pub struct LtxJob {
     pub director_project_id: Option<String>,
     #[serde(default)]
     pub director_tier: Option<String>,
-    /// Which engine is rendering this job: `"ltx25"` = the ComfyUI LTX-2.5 plugin, `"h3"` =
-    /// minimax-h3. Always written now; `None` or `"ltx"` is a sidecar left by the retired C++
-    /// `ltx-video` service, which nothing can re-poll — see [`engine_name`](Self::engine_name).
-    ///
-    /// Load-bearing across a RESTART, which is why it is persisted rather than derived: the
-    /// reattach path has only the sidecar to go on, and re-polling an H3 job against the LTX
-    /// client would ask the wrong service for a job id it has never heard of — a 404 that reads
-    /// exactly like "the engine restarted too", so the render would be written off as lost. It
-    /// also picks which client a `/cancel` reaches and which service the job-dir cleanup is sent
-    /// to — `DELETE /ltx/v1/job` with another engine's id is a call to the wrong service.
+    /// Which engine rendered this job: `"h3"` = minimax-h3, the only one that writes here now.
+    /// `"ltx25"`, `"ltx"` or `None` is a sidecar left by an LTX engine — see
+    /// [`engine_name`](Self::engine_name).
     #[serde(default)]
     pub engine: Option<String>,
     /// Set when this render covers only PART of the timeline, starting at this unit index: the
     /// harvest adds it to every partial's `segment_index` to get the project row the take belongs
     /// to, and skips the stitched-cut take entirely.
     ///
-    /// 🔴 **The unit is per-engine.** On LTX it is a shot. On H3 it is a GENERATION — an H3 retake
-    /// re-renders the whole generation containing the requested shot, because a generation is the
-    /// smallest thing H3 can render: the cuts inside it are prompt text, and `<scenetrans>` audio
-    /// continuity across a cut exists only within one. A per-shot H3 retake is not expressible.
+    /// 🔴 **The unit is a GENERATION.** A retake re-renders the whole generation containing the
+    /// requested shot, because a generation is the smallest thing H3 can render: the cuts inside it
+    /// are prompt text, and `<scenetrans>` audio continuity across a cut exists only within one.
     ///
-    /// Either way the job's `seg_0` is project unit `k`. Filing it as 0 would overwrite an
+    /// The job's `seg_0` is project unit `k`. Filing it as 0 would overwrite an
     /// unrelated take, and harvesting its one-unit "stitched" output as the project's cut would
     /// replace the whole timeline with a fragment. `None` = a full run whose indices are already
     /// the project's.
-    ///
-    /// `ltx25` leaves this `None` even for a retake: it keeps the caller's own segment numbering,
-    /// so its takes file at their own index. What its `/media` holds is a separate question — see
-    /// [`job_is_partial`](Self::job_is_partial).
     #[serde(default)]
     pub director_shot_offset: Option<i32>,
     /// The ENGINE's own statement that this job's `/media` is not the whole timeline.
     ///
-    /// 🔴 Not a second spelling of [`director_shot_offset`](Self::director_shot_offset). That one is
-    /// a SHIFT — an H3 retake renders project generation `k` as its own unit 0 — and it happens to
-    /// double as the partial flag because a shifted job is always a partial one. `ltx25` needs the
-    /// flag WITHOUT the shift: a resume or a retake there keeps the caller's own segment numbering,
-    /// so its takes file at their own index while its `/media` is still only the shots it rendered.
-    /// Filing that fragment as the project's stitched cut replaces a good full cut with a fragment,
-    /// which is the failure this exists to stop.
-    ///
-    /// It is also true on a FULL render whose concatenation failed, where `/media` is segment 0
-    /// alone — a different cause with the same consequence.
-    ///
-    /// Set from `plan.render_window.mode` on the first poll (so it survives a koblem restart and is
-    /// there for the reattach path, which recovers a finished render without ever seeing a `result`
-    /// block) and again from `result.job_is_partial` on completion. `#[serde(default)]` so sidecars
-    /// written before this field still load — as `false`, which every one of them is.
+    /// 🔴 Not a second spelling of [`director_shot_offset`](Self::director_shot_offset): that one is
+    /// a SHIFT, and it doubles as the partial flag because a shifted job is always a partial one.
+    /// This is a FULL render whose concatenation failed, where `/media` is generation 0 alone.
+    /// Filing that fragment as the project's stitched cut replaces a good full cut.
+    /// `#[serde(default)]` so sidecars written before this field still load.
     #[serde(default)]
     pub job_is_partial: bool,
-    /// The engine's own statement that this job rendered only a SUB-RANGE of the caller's segments.
-    ///
-    /// 🔴 The half of [`job_is_partial`](Self::job_is_partial) that is about SHOTS rather than about
-    /// bytes. That flag has two causes with one consequence for `/media` and two opposite ones for
-    /// the harvest: a windowed render holds takes for the window only, so replacing the tier would
-    /// delete the shots it restored from the bank — while a FULL render whose concatenation failed
-    /// rendered every shot, and refusing it the swap leaves the previous render's trailing rows
-    /// behind, so a timeline that got shorter rebuilds an over-long cut. `ltx25` distinguishes them
-    /// itself (`plan.render_window.mode`, and `rendered_segments`, which is empty on the failed
-    /// stitch); this is where that distinction is kept.
-    ///
-    /// H3 never sets it: its window is a SHIFT ([`director_shot_offset`](Self::director_shot_offset))
-    /// and its `job_is_partial` means only "the concatenation failed".
-    /// `#[serde(default)]` so sidecars written before this field still load — as `false`, which is
-    /// what every one of them is, and which is safe regardless: a wipe needs the DISPATCH to have
-    /// asked for one too, and a resume or retake dispatch never does.
-    #[serde(default)]
-    pub renders_window: bool,
     // ── H3 progress (see `minimax_h3::H3Progress`) ──────────────────────────────────────────
-    //
-    // The LTX stack has no numeric progress at all — state transitions plus `created_at` and
-    // `render_ms` are its whole progress signal — so these are `None` on every LTX job and always
-    // will be. They are here rather than in a parallel H3-only store because the Director polls ONE
-    // job route for both engines, and a second store would mean a second poll, a second TTL sweep
-    // and a second restart-reattach path.
-    //
-    // Plumbed before the UI that draws them exists, deliberately: the alternative is discovering at
-    // UI time that the poll loop threw the numbers away, which is a change to the render path
-    // rather than to a component.
     /// The engine's own ETA for the WHOLE job at submit time, including any checkpoint reload a
     /// mixed fl2va/ref2va chain forces. The one number worth showing before an hour-long render.
     #[serde(default)]
@@ -218,62 +165,13 @@ pub struct LtxJob {
 }
 
 impl LtxJob {
-    /// True once the server job id is known and the job failed/cancelled — i.e. there are
-    /// banked segments to continue from.
-    ///
-    /// 🔴 Gated on the BANK the resume would actually reach. The failure this prevents is not a
-    /// 501: it is offering a "resume" that would silently re-render the whole timeline at full
-    /// cost and report it as a resume.
-    ///
-    /// 🔴 `bank_live` is the DEPLOYMENT's half and the caller owns it
-    /// (`LtxVideoClient::bank_live`), because a job record cannot know it: LTX-2.5 banks latents in
-    /// a directory an operator configures, and with `COMFY_API_LTX_BANK_DIR` unset the same build
-    /// answers 501 to the resume this flag invites. It rides the wire as `VideoJobStatus.resumable`
-    /// and the `kob` CLI prints "resume with --resume-job-id" off it, so an unqualified `true` here
-    /// is a command line that cannot work.
-    pub fn resumable(&self, bank_live: bool) -> bool {
-        self.banks_latents()
-            && bank_live
-            && self.server_job_id.is_some()
-            && matches!(self.state, VideoJobState::Failed | VideoJobState::Cancelled)
-    }
-
-    /// Whether this job's engine banks per-segment latents — the thing a resume, a `bank_job_id`
-    /// and a retake all continue FROM.
-    ///
-    /// Everything but H3.
-    ///
-    /// 🔴 TRUE ON `ltx25` SINCE kobbler `6ca0b6f2` ("a latent bank, resume, retake, and partials
-    /// inside one prompt"). A ComfyUI custom node writes one entry per segment the moment it
-    /// decodes — including for a run that later failed, which is what makes a twelve-shot chain that
-    /// died on shot twelve resumable from shot eleven. What it does NOT do is re-pin the shots after
-    /// a retake, which the editor models per engine as `retakeSplicesTail: false`.
-    ///
-    /// ⚠️ Deployment-conditional at the far end: with `COMFY_API_LTX_BANK_DIR` unset the plugin
-    /// answers 501 to `resume_job_id` / `retake_from` and says so in its capabilities. That is what
-    /// `LtxVideoProps::bank_enabled` reports, and it is a live fact about the running service rather
-    /// than something a job's own record could know.
-    ///
-    /// H3's own `bank_key`s name a content-addressed store that a generation's `continuation.from`
-    /// pins to, which is a different mechanism with the same word.
-    pub fn banks_latents(&self) -> bool {
-        !self.is_h3()
-    }
-
     /// Is this job's `/media` a FRAGMENT of the project's timeline rather than the timeline?
     ///
     /// 🔴 The two fields are one question with two spellings, and every reader has to ask it the
-    /// same way or the answer depends on who is asking. The harvest read both and the status body
-    /// read only [`job_is_partial`](Self::job_is_partial), so an H3 single-generation retake — which
-    /// is partial by its OFFSET and reports no flag — came back `job_is_partial: false` to any
-    /// client that did not dispatch it. That client then adopted one generation as the whole cut.
-    ///
-    /// [`renders_window`](Self::renders_window) is ORed in for completeness rather than for a live
-    /// case: `bank_report` sets `partial = window || result.job_is_partial`, so a windowed render
-    /// already arrives with the flag. Stating it here makes "rendered a sub-range but claimed the
-    /// whole cut" impossible by construction instead of true by way of a producer's convention.
+    /// same way: an H3 single-generation retake is partial by its OFFSET and reports no flag, and a
+    /// client told `job_is_partial: false` adopts one generation as the whole cut.
     pub fn delivers_fragment(&self) -> bool {
-        self.director_shot_offset.is_some() || self.job_is_partial || self.renders_window
+        self.director_shot_offset.is_some() || self.job_is_partial
     }
 
     /// Did this job render only PART of the caller's timeline?
@@ -284,12 +182,11 @@ impl LtxJob {
     /// harvest drop the rows it did not write" — which a full render whose concatenation failed may,
     /// because it rendered every one of them.
     pub fn renders_subrange(&self) -> bool {
-        self.director_shot_offset.is_some() || self.renders_window
+        self.director_shot_offset.is_some()
     }
 
     /// Which engine rendered this job. A stored value wins; absent reads as `ltx`, which covers
-    /// only untagged sidecars still on disk from the retired sd.cpp-fork engines (the C++
-    /// `ltx-video` service and LTX-2B). Nothing writes `"ltx"`; it is only ever read — which still
+    /// only untagged sidecars from the retired sd.cpp-fork engines. Nothing writes `"ltx"`; it still
     /// matters to [`clip_ext`](Self::clip_ext), since those clips are VP9-in-webm.
     pub fn engine_name(&self) -> &str {
         match self.engine.as_deref() {
@@ -302,25 +199,15 @@ impl LtxJob {
         self.engine_name() == ENGINE_H3
     }
 
-    /// True for the ComfyUI LTX-2.5 plugin — the only LTX engine, and the only one of the two
-    /// live engines that banks latents ([`Self::banks_latents`]).
-    pub fn is_comfy_ltx(&self) -> bool {
-        self.engine_name() == ENGINE_LTX25
-    }
-
     /// The container extension this job's clip and partials are written with.
     ///
-    /// 🔴 Not cosmetic. Both live engines deliver **mp4**: H3 as x265 (`H3_OUTPUT_CODEC=libx265_8`,
-    /// CRF 8 — WanGP's own `libx264_8` default is CRF 23 and too lossy for a master koblem may
-    /// re-encode), and `ltx25` because ComfyUI v0.32.0's only audio-carrying save node is
-    /// `SaveVideo`, whose format enum is `["auto", "mp4"]` (`SaveWEBM` is VP9/AV1 but takes
-    /// **images only** — there is no audio input, so it cannot deliver a muxed clip at all).
-    /// **webm cannot carry HEVC at all**, so an mp4 payload in a `.webm` name is not a naming
-    /// wart: the first `ffmpeg -c copy` concat that rebuilds a cut fails, at a point with nothing
-    /// to say about where the wrong name came from.
+    /// 🔴 Not cosmetic. H3 delivers x265 in **mp4** (`H3_OUTPUT_CODEC=libx265_8`), and webm cannot
+    /// carry HEVC at all, so an mp4 payload in a `.webm` name is not a naming wart: the first
+    /// `ffmpeg -c copy` concat that rebuilds a cut fails, at a point with nothing to say about where
+    /// the wrong name came from.
     ///
-    /// 🔴 The `webm` arm is the UNTAGGED one — any sidecar the retired sd.cpp-fork engines (C++
-    /// `ltx-video`, LTX-2B) left behind, whose `.webm` files on disk this is what finds.
+    /// The `webm` arm is the UNTAGGED one — any sidecar the retired sd.cpp-fork engines left behind,
+    /// whose `.webm` files on disk this is what finds.
     pub fn clip_ext(&self) -> &'static str {
         if self.engine_name() == ENGINE_LTX {
             "webm"
@@ -405,8 +292,7 @@ impl LtxJobStore {
     pub fn clip_path(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}.{}", self.ext_for(id)))
     }
-    /// On-disk path for a progressively-delivered unit (`<dir>/<id>_seg_<n>.<ext>`) — a shot on
-    /// LTX, a whole GENERATION on H3.
+    /// On-disk path for a progressively-delivered generation (`<dir>/<id>_seg_<n>.<ext>`).
     pub fn partial_path(&self, id: &str, segment_index: u32) -> PathBuf {
         self.dir
             .join(format!("{id}_seg_{segment_index}.{}", self.ext_for(id)))
@@ -444,37 +330,12 @@ impl LtxJobStore {
         }
     }
 
-    /// Register a freshly-accepted job and return its koblem id.
-    pub fn create(&self, segments: u32, scripts: Vec<String>) -> String {
-        self.create_inner(segments, scripts, None, None, None, None)
-    }
-
-    /// [`create`](Self::create) for a render whose engine is known — `"ltx25"` or `"h3"`.
+    /// Register a freshly-accepted Director render and return its koblem id. Tagged with its project
+    /// and tier so the output is harvested into the owned `director-renders` store on completion,
+    /// and again on restart-reattach, since the tag is persisted in the sidecar.
     ///
-    /// The tag has to be recorded at CREATE time rather than derived later: it picks which client
-    /// polls, cancels and re-attaches the job, and — via [`LtxJob::clip_ext`] — the container its
-    /// clip and every partial are written under. A job that learned its engine only once the render
-    /// task started would have already had its file names chosen for it.
-    pub fn create_on(&self, segments: u32, scripts: Vec<String>, engine: Option<String>) -> String {
-        self.create_inner(segments, scripts, None, None, engine, None)
-    }
-
-    /// Like [`create`](Self::create) but tags the job as backing a Director project + tier, so the
-    /// render's output is harvested into the owned `director-renders` store on completion (and again
-    /// on restart-reattach, since the tag is persisted in the sidecar).
-    pub fn create_director(
-        &self,
-        segments: u32,
-        scripts: Vec<String>,
-        project_id: String,
-        tier: String,
-    ) -> String {
-        self.create_inner(segments, scripts, Some(project_id), Some(tier), None, None)
-    }
-
-    /// [`create_director`](Self::create_director) with the project's engine named: `"h3"` for
-    /// minimax-h3, `"ltx25"` for the ComfyUI LTX-2.5 plugin. See [`LtxJob::engine`] for why this
-    /// has to be recorded rather than re-derived from the project on reattach.
+    /// The engine has to be recorded at CREATE time rather than derived later: via
+    /// [`LtxJob::clip_ext`] it picks the container the clip and every partial are written under.
     ///
     /// `shot_offset` marks a PARTIAL render — see [`LtxJob::director_shot_offset`].
     pub fn create_director_on(
@@ -485,25 +346,6 @@ impl LtxJobStore {
         tier: String,
         engine: Option<String>,
         shot_offset: Option<i32>,
-    ) -> String {
-        self.create_inner(
-            segments,
-            scripts,
-            Some(project_id),
-            Some(tier),
-            engine,
-            shot_offset,
-        )
-    }
-
-    fn create_inner(
-        &self,
-        segments: u32,
-        scripts: Vec<String>,
-        director_project_id: Option<String>,
-        director_tier: Option<String>,
-        engine: Option<String>,
-        director_shot_offset: Option<i32>,
     ) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         let now = Self::now();
@@ -519,16 +361,14 @@ impl LtxJobStore {
             cancel_requested: false,
             partials: Vec::new(),
             delivery_warnings: Vec::new(),
-            director_project_id,
-            director_tier,
+            director_project_id: Some(project_id),
+            director_tier: Some(tier),
             engine: engine.filter(|e| !e.is_empty()),
-            director_shot_offset,
-            // The engine's answer, not a guess: filled in from the first poll that echoes a plan.
+            director_shot_offset: shot_offset,
             job_is_partial: false,
-            renders_window: false,
             // Filled in at enqueue, once the chain request has resolved its seed.
             seed: None,
-            // H3 only, and unknown until the engine has accepted the job / started stepping.
+            // Unknown until the engine has accepted the job / started stepping.
             // `None` reads as "unknown", never as zero — a progress bar drawn from step 0 of 0
             // would show a queued render as finished.
             total_eta_seconds: None,
@@ -720,6 +560,17 @@ mod tests {
         (LtxJobStore::open(dir.clone()), dir)
     }
 
+    fn create(jobs: &LtxJobStore, segments: u32) -> String {
+        jobs.create_director_on(
+            segments,
+            vec!["a".into()],
+            "p1".into(),
+            "final".into(),
+            Some(ENGINE_H3.to_string()),
+            None,
+        )
+    }
+
     /// 🔴 The whole reason this method exists. A row cancelled while it was still QUEUED never
     /// enters the adapter's run path, which is the only thing that writes a terminal state onto the
     /// record — so without this the record says `queued` for the life of the process, is never
@@ -729,7 +580,7 @@ mod tests {
     #[test]
     fn a_queue_cancel_retires_the_record_it_points_at() {
         let (jobs, dir) = store();
-        let id = jobs.create(3, vec!["a".into()]);
+        let id = create(&jobs, 3);
         jobs.update(&id, |j| j.queue_job_id = Some("q-1".into()));
 
         assert_eq!(
@@ -752,14 +603,14 @@ mod tests {
     #[test]
     fn nothing_else_is_touched_and_a_told_record_keeps_its_own_account() {
         let (jobs, dir) = store();
-        let untouched = jobs.create(1, vec!["a".into()]);
+        let untouched = create(&jobs, 1);
         assert_eq!(jobs.cancel_by_queue_id("q-nothing", "cancelled"), None);
         assert_eq!(
             jobs.get(&untouched).expect("record").state,
             VideoJobState::Queued
         );
 
-        let told = jobs.create(1, vec!["a".into()]);
+        let told = create(&jobs, 1);
         jobs.update(&told, |j| {
             j.queue_job_id = Some("q-2".into());
             j.state = VideoJobState::Failed;

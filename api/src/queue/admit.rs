@@ -92,7 +92,7 @@ pub struct AdmitContext<'a> {
 /// fixed and the *price* lives in `gpu_engine_config.peak_mb`, which is DB-editable.
 pub fn service_of(kind: JobKind) -> ServiceKind {
     match kind {
-        // Relip shares ltx25's engine and therefore its VRAM claim and its lane.
+        // Nothing runs these any more; a stored row still has to answer.
         JobKind::Ltx25 | JobKind::LtxRelip => ServiceKind::Ltx,
         JobKind::H3 => ServiceKind::MinimaxH3,
         // 🔴 music3 and upscale are comfy-api plugins with no budget line of their
@@ -596,7 +596,7 @@ mod tests {
         assert!(reservation(&head, 4 * 3_600_000, 300_000, &gate).is_none());
     }
 
-    /// Every kind maps to a VRAM claim, and the four comfy plugins share H3's —
+    /// Every kind maps to a VRAM claim, and the comfy plugins share H3's —
     /// that is the process whose weights are actually resident.
     #[test]
     fn the_comfy_plugins_share_one_budget_line() {

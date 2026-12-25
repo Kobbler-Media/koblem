@@ -105,40 +105,6 @@ pub fn catalogue() -> &'static [ToolDef] {
             required_when: &[],
         },
         ToolDef {
-            tool: Tool::MakeVideo,
-            description: "Render a short video clip from a text prompt. Takes minutes, not \
-                          seconds.",
-            engines: &[EngineOption {
-                // The id the model emits — not the gate's budget line (LTX-2.5 queues as
-                // `minimax_h3`).
-                id: "ltx",
-                service: Some(ServiceKind::Ltx),
-                blurb: "ltx (LTX-2.5) — renders the picture with synchronised audio. Describe ONE \
-                        continuous shot: what is in frame, what moves, how the camera moves.",
-            }],
-            extra_properties: || {
-                json!({
-                    "prompt": {
-                        "type": "string",
-                        "description": "One continuous shot: subject, motion, camera move, setting \
-                                        and light.",
-                    },
-                    "seconds": {
-                        "type": "number",
-                        "description": "Clip length in seconds (2-8). Defaults to 4. Longer costs \
-                                        proportionally more time.",
-                    },
-                    "aspect": {
-                        "type": "string",
-                        "enum": ["landscape", "portrait", "square"],
-                        "description": "Frame shape. Defaults to landscape.",
-                    },
-                })
-            },
-            required: &["prompt"],
-            required_when: &[],
-        },
-        ToolDef {
             tool: Tool::MakeMusic,
             description: "Compose a piece of music or a sound bed.",
             engines: &[

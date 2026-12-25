@@ -11,9 +11,8 @@ pub struct Config {
     /// URL of a SECOND llama-server instance hosting gemma-3-12b-it (+ the gemma
     /// vision mmproj) used as the "auto-director" planning LLM. Optional — when
     /// unset the auto-director falls back to the main `llama_server_url` (Qwen)
-    /// so the `/plan` endpoint still works. Gemma is preferred because it is the
-    /// LTX text encoder (speaks the LTX prompt space) AND a VLM (accepts the
-    /// reference frames). From `DIRECTOR_LLM_SERVICE_URL`.
+    /// so the `/plan` endpoint still works. Gemma is preferred because it is a VLM
+    /// (accepts the reference frames). From `DIRECTOR_LLM_SERVICE_URL`.
     pub director_llm_url: Option<String>,
     /// Beefy mode's targets, `main` first. Empty → the feature is not deployed
     /// here and the routes answer 501. See `beefy.rs`.
@@ -69,10 +68,10 @@ pub struct Config {
     /// /music3/v1/generate`, poll `GET /music3/v1/jobs/{id}`). DB settings override this. Empty ⇒
     /// the Music 3 tab reports "not configured".
     ///
-    /// 🔴 Defaults to the SAME host as `minimax_h3_url` and `ltx25_url`, and that is not a
-    /// copy-paste: `h3`, `ltx25` and `music3` are three plugins mounted on ONE comfy-api process in
-    /// front of ONE ComfyUI, told apart by route prefix rather than by port. It is its own variable
-    /// so Music 3 can be split onto another host later without touching the other two.
+    /// 🔴 Defaults to the SAME host as `minimax_h3_url`, and that is not a copy-paste: `h3`,
+    /// `upscale` and `music3` are plugins mounted on ONE comfy-api process in front of ONE ComfyUI,
+    /// told apart by route prefix rather than by port. It is its own variable so Music 3 can be
+    /// split onto another host later without touching the others.
     ///
     /// 🔴 What it does NOT do: any form of audio conditioning. The DAV VAE cannot encode
     /// (ComfyUI's `sd.py` installs a `_no_encode`), so there is no a2a, inpaint, continuation,
@@ -87,7 +86,7 @@ pub struct Config {
     /// changed within the day — LTX-2.5's own upsampler replaced SeedVR2 on measurements. The
     /// route names what the caller wants, not what happens to be answering.
     ///
-    /// 🔴 The FOURTH plugin on the same comfy-api process as `h3`, `ltx25` and `music3` — one
+    /// 🔴 Another plugin on the same comfy-api process as `h3` and `music3` — one
     /// ComfyUI, one single-slot queue, told apart by route prefix rather than by port. Its own
     /// variable for the same reason Music 3 has one: so it can be split onto another host later.
     ///
@@ -128,31 +127,6 @@ pub struct Config {
     /// Images page. DB settings override this. Optional — the Krea2 tab reports
     /// "not configured" when unset. TEXT-TO-IMAGE ONLY (no edit model).
     pub krea2_url: Option<String>,
-    /// LTX-2.5 base URL — the `comfy-api` shim's `ltx25` plugin, and the only LTX engine. It
-    /// speaks the wire the retired C++ `ltx-video` service defined (multipart
-    /// `POST /ltx/v1/generate`, poll `GET /sdcpp/v1/jobs/{id}`, `/segments/{n}`, `/media`,
-    /// `/cancel`, `GET /sdapi/v1/loras`) on a ComfyUI runtime instead of the sd.cpp fork. DB
-    /// settings override this. Empty ⇒ the video tab and every LTX Director project are disabled.
-    ///
-    /// 🔴 Defaults to the SAME host as `minimax_h3_url`, and that is not a
-    /// copy-paste: `h3` and `ltx25` are two plugins mounted on ONE comfy-api
-    /// process in front of ONE ComfyUI (see that service's README, "Two plugins,
-    /// one ComfyUI"). They are told apart by route prefix, not by port. It is its
-    /// own variable so the two can be split later without touching H3.
-    ///
-    /// 🔴 What it does NOT deliver, and what the 2.3 request document therefore
-    /// carries fields for that go nowhere: no v2v/control frames, no Prompt Relay
-    /// beats and no DiT variants — and the container is **mp4**, because ComfyUI
-    /// v0.32.0's only audio-carrying save node is `SaveVideo`.
-    ///
-    /// ⚠️ It DOES keep a latent bank now (kobbler `6ca0b6f2`), so `resume_job_id`,
-    /// `segments[i].bank_job_id` and `retake_from` are honoured — but only when
-    /// `COMFY_API_LTX_BANK_DIR` is set on that container, and they are a 501
-    /// naming the variable when it is not. That is a deployment fact rather than
-    /// a capability, which is why it is asked live (`LtxVideoProps::bank_enabled`)
-    /// instead of being decided here. What it still does not do is re-pin the
-    /// shots after a retake — the tail is restored as it was.
-    pub ltx25_url: Option<String>,
     /// MiniMax-H3 joint audio+video base URL — the `kobbler-h3-wangp` shim (a WanGP
     /// runtime, NOT the sd.cpp fork every other engine here is). Its own contract:
     /// `/h3/v1/generate` takes a `generations[]` list, and poll / media / per-generation
@@ -207,17 +181,10 @@ pub struct Config {
     pub h3_writer_song_audio: bool,
 }
 
-/// Same container as MiniMax-H3 today (`comfy-api`, which mounts the `h3` and
-/// `ltx25` plugins on one ComfyUI) — but reached by its own name so the two can
-/// split. Defaulted rather than left unset because the deployment that has an
-/// LTX-2.5 to talk to is exactly the one already running comfy-api for H3; set
-/// `LTX25_SERVICE_URL=` (empty) to take the engine off the menu.
-const DEFAULT_LTX25_SERVICE_URL: &str = "http://comfy-api:8190";
-
-/// Same container as LTX-2.5 and MiniMax-H3 today (`comfy-api`, which mounts the `h3`, `ltx25` and
-/// `music3` plugins on one ComfyUI) — but reached by its own name so they can split. Defaulted for
-/// the same reason as LTX-2.5: the deployment with a Music 3 to talk to is exactly the one already
-/// running comfy-api. Set `MUSIC3_SERVICE_URL=` (empty) to take the tab off the menu.
+/// Same container as MiniMax-H3 today (`comfy-api`, which mounts the `h3`, `upscale` and `music3`
+/// plugins on one ComfyUI) — but reached by its own name so they can split. Defaulted rather than
+/// left unset because the deployment with a Music 3 to talk to is exactly the one already running
+/// comfy-api. Set `MUSIC3_SERVICE_URL=` (empty) to take the tab off the menu.
 const DEFAULT_MUSIC3_SERVICE_URL: &str = "http://comfy-api:8190";
 /// 🔴 Must match the bind mount in BOTH compose files — kobbler's root `docker-compose.yml` mounts
 /// it read-write here and `docker/comfyui/compose.yml` mounts the same host directory read-only at
@@ -229,7 +196,7 @@ const DEFAULT_QUEUE_FILES_DIR: &str = "/var/lib/koblem/queue-files";
 
 /// The longcat-rig service, which runs by default under compose on loopback :8102 and is reached
 /// from koblem by its compose service name. Defaulted rather than left unset for the same reason
-/// as LTX-2.5: the deployment that has a rig engine to talk to is the one already running it.
+/// as Music 3: the deployment that has a rig engine to talk to is the one already running it.
 /// Set `PIXAL3D_SERVICE_URL=` (empty) to take the tab off the menu.
 const DEFAULT_PIXAL3D_SERVICE_URL: &str = "http://longcat-rig:8102";
 
@@ -429,11 +396,6 @@ impl Config {
             krea2_url: std::env::var("KREA2_SERVICE_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),
-            ltx25_url: Some(
-                std::env::var("LTX25_SERVICE_URL")
-                    .unwrap_or_else(|_| DEFAULT_LTX25_SERVICE_URL.to_string()),
-            )
-            .filter(|s| !s.trim().is_empty()),
             minimax_h3_url: std::env::var("MINIMAX_H3_SERVICE_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),

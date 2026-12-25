@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn no_history_admits_it_knows_nothing() {
         let e = Estimator::new(vec![]);
-        let got = e.whole(&job("a", JobKind::Ltx25, "ltx25/anything", Some(3)));
+        let got = e.whole(&job("a", JobKind::Krea2, "krea2/anything", Some(3)));
         assert_eq!(
             got,
             Estimate {

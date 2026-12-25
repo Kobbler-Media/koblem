@@ -148,8 +148,6 @@ fn video_job_sidecar_fields_round_trip() {
     .unwrap();
     assert_eq!(job.state, VideoJobState::Rendering);
     assert_eq!(job.partials[0].segment_index, 1);
-    // Non-terminal + a server id is NOT resumable.
-    assert!(!job.resumable(true));
     assert_eq!(
         job.created_at(),
         Some(time::OffsetDateTime::from_unix_timestamp(10).unwrap())
@@ -159,12 +157,9 @@ fn video_job_sidecar_fields_round_trip() {
 /// The sidecar's `engine` tag is what a restart has to read back to know which service owns a
 /// render, so the three values it can hold are pinned here alongside the two things they decide.
 ///
-/// 🔴 `clip_ext` is not cosmetic. Both live engines are mp4 — the H3 shim delivers x265, and
-/// `ltx25` has no choice because ComfyUI v0.32.0's only audio-carrying save node is `SaveVideo`,
-/// whose format enum is `["auto","mp4"]` (`SaveWEBM` takes images and has no audio input at all).
-/// mp4 bytes under a `.webm` name break the first `ffmpeg -c copy` concat that rebuilds a cut, at
-/// a point with nothing to say about where the wrong name came from. The untagged `webm` reading
-/// is the sd.cpp fork's: any sidecar the retired C++ `ltx-video` or LTX-2B engines left on disk.
+/// 🔴 `clip_ext` is not cosmetic: mp4 bytes under a `.webm` name break the first `ffmpeg -c copy`
+/// concat that rebuilds a cut, at a point with nothing to say about where the wrong name came from.
+/// The untagged `webm` reading is the sd.cpp fork's: any sidecar a retired LTX engine left on disk.
 #[test]
 fn job_engine_tag_decides_the_container() {
     let job = |engine: Value| -> crate::ltx_jobs::LtxJob {
@@ -190,70 +185,8 @@ fn job_engine_tag_decides_the_container() {
     assert_eq!(job(json!("ltx")).clip_ext(), "webm");
     assert_eq!(job(json!("h3")).clip_ext(), "mp4");
     assert_eq!(job(json!("ltx25")).clip_ext(), "mp4");
-    assert!(job(json!("ltx25")).is_comfy_ltx());
     assert!(!job(json!("ltx25")).is_h3());
-    assert!(!job(json!("h3")).is_comfy_ltx());
-}
-
-/// Every LTX engine banks latents; H3 does not, so only H3's jobs are never resumable — and the
-/// DEPLOYMENT has a veto on top of that.
-///
-/// 🔴 The failure this pins is not a 501. Offering "resume" for an engine with no bank means
-/// re-rendering the whole timeline at full cost and reporting it to the user as a resume. `ltx25`
-/// was on that side of the line until kobbler `6ca0b6f2` gave it a real per-segment bank, and the
-/// assertion moved with the engine rather than the engine being special-cased.
-///
-/// 🔴 `bank_live` is the half the job record cannot know: 2.5's bank is a directory an operator
-/// configures. This value rides the wire as `VideoJobStatus.resumable` and the `kob` CLI prints
-/// "resume with --resume-job-id" off it, so an unqualified `true` hands the user a command that
-/// cannot work.
-#[test]
-fn only_the_banked_engine_is_resumable() {
-    let failed = |engine: Value| -> crate::ltx_jobs::LtxJob {
-        serde_json::from_value(json!({
-            "state": "failed",
-            "server_job_id": "srv-9",
-            "engine": engine,
-            "segments": 2,
-            "scripts": ["a"],
-            "gate_wait_ms": 0,
-            "render_ms": 0,
-            "error": null,
-            "content_type": null,
-            "created": 10,
-            "updated": 11,
-        }))
-        .unwrap()
-    };
-    assert!(failed(Value::Null).resumable(true));
-    assert!(failed(json!("ltx")).resumable(true));
-    assert!(!failed(json!("h3")).resumable(true));
-    assert!(failed(json!("ltx25")).resumable(true));
-    assert!(failed(Value::Null).banks_latents());
-    assert!(failed(json!("ltx25")).banks_latents());
-    assert!(!failed(json!("h3")).banks_latents());
-
-    // A deployment with no bank directory. The engine implements resume fully and answers 501 to
-    // it, so a job of ANY engine is unresumable there — including an untagged legacy one.
-    assert!(!failed(json!("ltx25")).resumable(false));
-    assert!(!failed(json!("ltx")).resumable(false));
-
-    // A bank is only reachable once the engine has minted a job id, and only from a terminal
-    // failure — the two conditions the engine tag is ANDed with, unchanged.
-    let no_server_id: crate::ltx_jobs::LtxJob = serde_json::from_value(json!({
-        "state": "failed",
-        "server_job_id": null,
-        "segments": 1,
-        "scripts": ["a"],
-        "gate_wait_ms": 0,
-        "render_ms": 0,
-        "error": null,
-        "content_type": null,
-        "created": 10,
-        "updated": 11,
-    }))
-    .unwrap();
-    assert!(!no_server_id.resumable(true));
+    assert!(job(json!("h3")).is_h3());
 }
 
 /// A koblem predating `created_at` still parses in a client built after it — the field is

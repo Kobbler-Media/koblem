@@ -1,4 +1,4 @@
-//! Vision-in-the-loop dailies review for the LTX Director.
+//! Vision-in-the-loop dailies review for the Director.
 //!
 //! `/review` reads the *prompts* — a script supervisor. This reads the FOOTAGE: frames are sampled
 //! out of each rendered shot, handed to the vision LLM alongside the prompt (and the shot's Prompt
@@ -202,7 +202,7 @@ async fn run_critique(
     // The saved timeline is where the beats live — the render request carries them, and a beat's
     // window is what makes "did it land?" measurable rather than a vibe.
     //
-    // Empty on H3, and correctly so: that engine has no beat conditioning, and its own within-take
+    // Only an old LTX project has any. H3 has no beat conditioning, and its own within-take
     // timing lives in the `[Shot N] At MM:SS.mmm` markers inside the brief the judge already reads.
     let beats_by_shot = load_beats(&state, &project_id).await;
     // Does a take here hold more than one cut? A property of the ENGINE, read once — see the system
@@ -262,7 +262,7 @@ async fn run_critique(
                 project = %project_id, tier, shot = shot.shot_index, score, attempt = attempts,
                 "critic: shot failed, re-rolling as a new take"
             );
-            // Re-roll with a fresh PER-SHOT seed so the other shots' banked latents are untouched.
+            // Re-roll with a fresh PER-SHOT seed so the other shots keep theirs.
             let Some(job_id) = retake_shot(&state, &project_id, tier, shot.shot_index).await else {
                 break;
             };
@@ -396,7 +396,7 @@ async fn judge_shot(
     }
 
     let duration = probe_duration(&path).await.unwrap_or(0.0);
-    // 🔴 "one continuous shot" is an LTX fact, not a universal one, and asserting it on H3 would
+    // 🔴 "one continuous shot" is true of a stored LTX take only, and asserting it on H3 would
     // make the critic mark the render's own cuts as defects. An H3 take is a GENERATION: the brief
     // it is judged against carries `[Shot N] At MM:SS.mmm` markers and the model renders those cuts
     // itself, so a change of framing at one of those times is the brief being MET.
@@ -548,22 +548,8 @@ async fn probe_duration(path: &std::path::Path) -> Option<f64> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
-/// Re-roll one shot with a fresh seed. Returns the koblem job id.
-///
-/// The seed is applied to the DISPATCHED request only — the saved document is not touched.
-///
-/// It used to be persisted, "so the timeline and the take agree". That was the wrong place for the
-/// agreement and it cost more than it bought: the write bumped the version, so an overnight run
-/// disarmed an open editor's autosave once per re-roll (the one server-side write that broke the
-/// rule the version column was added for), and a critic that lost the CAS rendered a seed the
-/// document then disagreed with anyway. A take's provenance belongs on the TAKE — `job.seed` is
-/// recorded on the row the harvest writes — while the timeline stays the author's.
-///
-/// Both the chain seed and the shot's own are set: a per-segment seed overrides the chain one for
-/// that shot, so setting only the chain seed would re-roll a seeded shot to the identical take.
-///
-/// `tier` is threaded all the way through: a proxy re-roll must resume the PROXY chain's bank and
-/// render at the proxy geometry, or it is neither cheap nor a take of the thing being judged.
+/// Re-roll one GENERATION with a fresh seed. Returns the koblem job id, or `None` for a project
+/// saved for LTX, which nothing can render any more.
 async fn retake_shot(
     state: &AppState,
     project_id: &str,
@@ -571,125 +557,14 @@ async fn retake_shot(
     shot_index: i32,
 ) -> Option<String> {
     let project = repo::get(&state.db, project_id).await.ok().flatten()?;
-    // 🔴 The two engines re-roll different UNITS, and the index means different things in each.
-    // On LTX a take is one segment, and `shot_index` is a prompt-filtered segment index. On H3 a
-    // take is one GENERATION — which may hold several cuts — and `shot_index` is already the
-    // generation index (`LtxJob::director_shot_offset`). Poking `/request/segments` below on an H3
-    // document finds no such key and returns `None`, which reads as "the critic declined to
-    // re-roll" and is exactly the silence this branch removes.
-    let engine = super::ltx_director::project_engine(&project.timeline);
-    if engine == super::ltx_director::ENGINE_H3 {
-        return super::ltx_director::critic_retake_h3(
-            state,
-            project_id,
-            tier,
-            shot_index.max(0) as usize,
-        )
-        .await;
-    }
-    // 🔴 A DECLINE, not an error — the critic runs unattended and a re-roll this deployment cannot
-    // make must not fail the review. LTX-2.5 answers 501 to `retake_from` with
-    // `COMFY_API_LTX_BANK_DIR` unset, and without this an overnight dailies pass dispatches one
-    // doomed job per low-scoring shot and waits out each one's queue. Cached on the client, so a
-    // twelve-shot review asks once.
-    // 🔴 The same gate every other resume/retake dispatch takes, not a second reading of half of it.
-    // `bank_live()` alone says nothing about whether a base URL is even set, which let the critic
-    // queue a retake against a service that is not configured. The refusal body is dropped — the
-    // critic declines rather than answering — but the question has to be the one `bank_gate` asks
-    // or the three dispatch sites drift again.
-    if super::ltx_director::bank_gate(state, engine)
-        .await
-        .is_some()
-    {
-        tracing::info!(
-            project = %project_id, shot = shot_index, engine,
-            "critic: skipping auto-retake — this deployment has no reachable latent bank to splice \
-             a single shot into"
-        );
+    if super::ltx_director::project_engine(&project.timeline) != super::ltx_director::ENGINE_H3 {
         return None;
     }
-    let mut timeline = project.timeline.clone();
-    let segments = timeline
-        .pointer_mut("/request/segments")
-        .and_then(Value::as_array_mut)?;
-
-    // `shot_index` is prompt-FILTERED (that is what the engine and the render store use); the
-    // timeline's segments are raw. Walk to the raw index of the Nth non-empty shot.
-    let mut filtered = 0i32;
-    let mut raw = None;
-    for (i, seg) in segments.iter().enumerate() {
-        let prompt = seg
-            .get("prompt")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        if prompt.is_empty() {
-            continue;
-        }
-        if filtered == shot_index {
-            raw = Some(i);
-            break;
-        }
-        filtered += 1;
-    }
-    let raw = raw?;
-    // A fresh seed from the clock. rem_euclid, not abs(): abs() panics on i64::MIN, and a seed is
-    // not worth a reachable panic.
-    let seed =
-        (time::OffsetDateTime::now_utc().unix_timestamp_nanos() as i64).rem_euclid(2_000_000_000);
-    segments[raw]["seed"] = json!(seed);
-    let mut request_val = timeline.get("request").cloned()?;
-    request_val["seed"] = json!(seed);
-
-    let resume_job_id = super::ltx_director::resolve_resume_job_id_for_tier(
-        state,
-        project_id,
-        &project.metadata,
-        tier,
-        engine,
-        None,
-    )
-    .await
-    .ok()?;
-    let prepared = match super::ltx_director::prepare_retake(
-        state,
-        super::ltx_director::RetakeDispatch {
-            project_id,
-            timeline: &timeline,
-            request_val,
-            resume_job_id: &resume_job_id,
-            segment: raw,
-            tier,
-            engine,
-            proxy_overrides: project.metadata.get("proxy_render"),
-        },
-    )
-    .await
-    {
-        Ok(prepared) => prepared,
-        Err(message) => {
-            warn!(project = %project_id, shot = shot_index, message = %message, "critic: retake dispatch failed");
-            return None;
-        }
-    };
-    // 🔴 `EnvKey`: koblem itself, not a person. It also means the re-roll enqueues at band 0 rather
-    // than behind the night's queue — the critic blocks on this job before it judges the next shot,
-    // so parking it behind an unrelated cut would stall the review it is part of.
-    super::ltx_director::spawn_retake(
-        state,
-        &crate::auth::Principal::EnvKey,
-        // The critic has no request to read a pin or a band off — it IS koblem.
-        crate::routes::queue::QueueOptions::default(),
-        prepared,
-    )
-        .await
-        .inspect_err(
-            |message| warn!(project = %project_id, shot = shot_index, %message, "critic: retake dispatch failed"),
-        )
-        .ok()
+    // `shot_index` is already the generation index (`LtxJob::director_shot_offset`).
+    super::ltx_director::critic_retake_h3(state, project_id, tier, shot_index.max(0) as usize).await
 }
 
-/// Block until a koblem LTX job reaches a terminal state. True iff it completed. This is what keeps
+/// Block until a koblem render reaches a terminal state. True iff it completed. This is what keeps
 /// the critic to one GPU job at a time — the next shot is not even judged until this render is done.
 async fn await_job(state: &AppState, job_id: &str) -> bool {
     let deadline = tokio::time::Instant::now() + RETAKE_TIMEOUT;

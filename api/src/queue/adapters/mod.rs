@@ -8,8 +8,6 @@
 pub mod flux2;
 pub mod h3;
 pub mod krea2;
-pub mod ltx25;
-pub mod ltx_relip;
 pub mod music3;
 pub mod pixal3d_motion;
 pub mod pixal3d_rig;

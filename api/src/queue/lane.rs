@@ -1,7 +1,7 @@
 //! Lanes: the second admission axis, independent of VRAM.
 //!
-//! 🔴 VRAM is not the only resource. `upscale`, `music3`, `h3` and `ltx25` are
-//! four plugins on ONE comfy-api process in front of ONE ComfyUI with a
+//! 🔴 VRAM is not the only resource. `upscale`, `music3` and `h3` are
+//! three plugins on ONE comfy-api process in front of ONE ComfyUI with a
 //! single-slot worker — they cannot render at once at any VRAM. Before this they
 //! were all made `acquire_for_minimax_h3()`, i.e. a *budget line* abused to mean
 //! *mutex*.
@@ -20,12 +20,12 @@ use std::collections::HashMap;
 use koblem_client::types::JobKind;
 
 /// An exclusive backend slot. The identity is the deployment, not the kind:
-/// four kinds share `ComfyApi`, two share `LongcatRig`, and each sd.cpp
+/// the comfy kinds share `ComfyApi`, two share `LongcatRig`, and each sd.cpp
 /// deployment is its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lane {
-    /// One process, one ComfyUI, one worker — behind `ltx25`, `h3`, `music3`
-    /// and `upscale`.
+    /// One process, one ComfyUI, one worker — behind `h3`, `music3` and
+    /// `upscale`.
     ComfyApi,
     /// `pixal3d` rig + motion. 🔴 Advisory only: the service has its own FIFO and
     /// admits work koblem cannot see, which is why the gate deliberately excludes
@@ -125,17 +125,12 @@ impl LaneCensus {
 mod tests {
     use super::*;
 
-    /// The four comfy plugins are ONE lane. This is the assertion that stops the
+    /// The comfy plugins are ONE lane. This is the assertion that stops the
     /// queue admitting an upscale and an H3 render at once, which would serialise
     /// invisibly inside ComfyUI while koblem held two VRAM reservations.
     #[test]
-    fn the_four_comfy_plugins_share_one_slot() {
-        for k in [
-            JobKind::Ltx25,
-            JobKind::H3,
-            JobKind::Music3,
-            JobKind::Upscale,
-        ] {
+    fn the_comfy_plugins_share_one_slot() {
+        for k in [JobKind::H3, JobKind::Music3, JobKind::Upscale] {
             assert_eq!(Lane::of(k), Lane::ComfyApi, "{}", k.as_str());
         }
         let mut census = LaneCensus::default();

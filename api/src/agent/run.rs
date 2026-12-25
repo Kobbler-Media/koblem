@@ -49,7 +49,7 @@ const MAX_ROUNDS: usize = 6;
 /// minutes to arrive at the same failure.
 const MAX_FAILURES_PER_TOOL: usize = 2;
 /// Calls the model may make in ONE round. `MAX_ROUNDS` bounds the conversation,
-/// not the width of a single reply: fifteen `make_video` calls in one round used
+/// not the width of a single reply: fifteen `make_music` calls in one round used
 /// to run all fifteen sequentially without the failure counter ever tripping.
 const MAX_CALLS_PER_ROUND: usize = 4;
 /// How often the turn re-reads its own `cancel_requested`.
@@ -571,7 +571,7 @@ mod tests {
         (0..n)
             .map(|i| ToolCall {
                 id: format!("c{i}"),
-                name: "make_video".to_string(),
+                name: "make_music".to_string(),
                 arguments: "{}".to_string(),
             })
             .collect()

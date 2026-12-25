@@ -14,39 +14,12 @@
 //!
 //! # Why not `#[serde(deny_unknown_fields)]`
 //!
-//! `LtxVideoGenerateRequest` is also the shape of the `request` document a saved Director timeline
-//! carries, and `routes/ltx_director.rs` re-parses that STORED document on every run and retake. A
-//! `deny_unknown_fields` on the type would reject documents saved by an older build — a worse bug
-//! than the one being fixed. The strictness therefore lives at the HTTP boundary only: the
-//! internal re-parse keeps plain `serde_json::from_value` and is unaffected.
-
-use std::path::Path;
+//! Several of these types are also the shape of a STORED document that gets re-parsed later, and a
+//! `deny_unknown_fields` on the type would reject one saved by an older build — a worse bug than the
+//! one being fixed. The strictness therefore lives at the HTTP boundary only.
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-
-/// The render-submit parse: unknown-field rejection, and every `asset:<hash>` becomes a
-/// `part:<name>` marker and its bytes come back alongside, to be attached to the engine request as
-/// binary parts (§3).
-///
-/// The typed request's media fields therefore hold ~20-byte markers rather than megabytes of
-/// base64, all the way from here to the multipart form — no artifact is ever a JSON string on this
-/// path, and one asset used across ten shots is one upload.
-///
-/// A ref the store lost still fails here, naming the hashes ([`missing_refs_message`]) — the
-/// property §3 says must be preserved exactly, because the engine's answer to an unusable image is
-/// a body-less 400 that names nothing.
-pub async fn stage_asset_json_strict<T: DeserializeOwned>(
-    dir: &Path,
-    raw: &[u8],
-    endpoint: &str,
-) -> Result<(T, crate::director_assets::StagedParts), String> {
-    let mut value: Value = serde_json::from_slice(raw).map_err(|e| format!("bad json: {e}"))?;
-    let staged = crate::director_assets::stage_refs(dir, &mut value, "a_")
-        .await
-        .map_err(|missing| crate::director_assets::missing_refs_message(&missing))?;
-    Ok((from_value_strict(value, endpoint)?, staged))
-}
 
 /// Deserialize `value` as `T`, failing when it carries any field `T` does not have — at any depth,
 /// so a foreign per-segment key is caught as well as a foreign top-level one.
@@ -173,37 +146,10 @@ impl<'de> serde::Deserializer<'de> for FieldProbe {
     }
 }
 
-/// Bodies for the per-route rejection tests, built from the real request types so a rename cannot
-/// leave the tests asserting against a shape no client sends.
-#[cfg(test)]
-pub(crate) mod test_bodies {
-    use koblem_client::types::{LtxImageSource, LtxSegment, LtxVideoGenerateRequest};
-
-    /// An i2v LTX submit, as `kob video generate` sends it.
-    pub(crate) fn ltx() -> Vec<u8> {
-        serde_json::to_vec(&LtxVideoGenerateRequest {
-            segments: vec![LtxSegment {
-                prompt: "a woman turns to camera".to_string(),
-                seconds: Some(4.0),
-                ..Default::default()
-            }],
-            image_source: LtxImageSource::Upload,
-            steps: Some(8),
-            ..Default::default()
-        })
-        .expect("serialize")
-    }
-
-    /// No `asset:<hash>` ref appears in the body, so no store is read.
-    pub(crate) fn no_assets_dir() -> &'static std::path::Path {
-        std::path::Path::new("/nonexistent-koblem-asset-store")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use koblem_client::types::{ImageGenerateRequest, LtxVideoGenerateRequest};
+    use koblem_client::types::ImageGenerateRequest;
     use serde_json::json;
 
     #[test]
@@ -211,7 +157,6 @@ mod tests {
         let image = accepted_fields::<ImageGenerateRequest>();
         assert!(image.contains(&"init_image"), "{image:?}");
         assert!(!image.contains(&"image_source"), "{image:?}");
-        assert!(accepted_fields::<LtxVideoGenerateRequest>().contains(&"image_source"));
     }
 
     /// The whole point of the rejection: the message must say which key was wrong AND what the
@@ -228,13 +173,25 @@ mod tests {
         assert!(msg.contains("expected `reference_images`"), "{msg}");
     }
 
+    #[derive(Debug, serde::Deserialize)]
+    #[allow(dead_code)]
+    struct Nested {
+        segments: Vec<Segment>,
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    #[allow(dead_code)]
+    struct Segment {
+        prompt: String,
+    }
+
     #[test]
     fn a_foreign_field_is_caught_inside_a_segment_too() {
-        let msg = from_value_strict::<LtxVideoGenerateRequest>(
+        let msg = from_value_strict::<Nested>(
             json!({"segments": [{"prompt": "a", "init_image": "x"}]}),
-            "ltx-video /generate",
+            "nested /generate",
         )
-        .expect_err("an image-endpoint key is not an LTX segment field");
+        .expect_err("an image-endpoint key is not a segment field");
         assert!(msg.contains("segments.0.init_image"), "{msg}");
     }
 
@@ -244,7 +201,7 @@ mod tests {
             json!({"prompt": "a", "hires_chain": []}),
             "images /generate",
         )
-        .expect_err("hires_chain is LTX-only");
+        .expect_err("hires_chain is not an image field");
         assert!(msg.contains("unknown field `hires_chain`"), "{msg}");
         assert!(!msg.contains("expected"), "{msg}");
     }

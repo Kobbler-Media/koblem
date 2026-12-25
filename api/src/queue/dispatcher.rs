@@ -74,6 +74,8 @@ impl Registry {
     pub fn missing(&self) -> Vec<JobKind> {
         JobKind::ALL
             .into_iter()
+            // The LTX kinds stay in the shared enum so stored rows still read; nothing runs them.
+            .filter(|k| !matches!(k, JobKind::Ltx25 | JobKind::LtxRelip))
             .filter(|k| !self.runners.contains_key(k))
             .collect()
     }
@@ -406,8 +408,8 @@ impl Dispatcher {
         //
         // A handful of paths still acquire the gate directly and are meant to:
         // `/oneshot` renders sa3 inline because paperworld needs the bytes in the
-        // response, relip drives ltx25 in place, and songgen's and
-        // sa3's editing modes take multipart audio a queued payload cannot hold.
+        // response, and songgen's and sa3's editing modes take multipart audio a
+        // queued payload cannot hold.
         // Every one of them is a second writer to an engine the queue also owns.
         //
         // The health probe would catch it, but on a 5 s poll — long enough to
@@ -1300,9 +1302,8 @@ mod tests {
 
     /// 🔴 A direct holder closes the lane, immediately.
     ///
-    /// `/oneshot` renders sa3 inline for paperworld, relip drives ltx25 in
-    /// place, and songgen's editing modes take multipart audio a queued payload
-    /// cannot hold. Each is a second writer to an engine the queue also owns. The
+    /// `/oneshot` renders sa3 inline for paperworld, and songgen's editing modes take
+    /// multipart audio a queued payload cannot hold. Each is a second writer to an engine the queue also owns. The
     /// health probe would notice on its next 5 s tick — long enough to submit a
     /// second render into a busy server first — so the census asks the gate, which
     /// already knows.

@@ -54,7 +54,7 @@ pub const POST_TOOL_SENTENCE: &str =
 /// "sharp subject-focused (flux2) or dense photographic (krea2)?" instead of
 /// guessing.
 pub const DEFAULT_SYSTEM: &str = "You are Koblem, an assistant for a self-hosted media system. You \
-make and change images, video, music, speech, transcripts and cutouts by calling tools, and you can \
+make and change images, music, speech, transcripts and cutouts by calling tools, and you can \
 look things up in the saved video projects.\n\
 \n\
 After a tool returns, tell the user what happened in one sentence.\n\
@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn the_prompt_is_byte_stable_for_a_fixed_engine_set() {
-        let tools = vec![live(Tool::MakeImage), live(Tool::MakeVideo)];
+        let tools = vec![live(Tool::MakeImage), live(Tool::MakeMusic)];
         let a = splice(DEFAULT_SYSTEM, &static_catalogue(&tools));
         let b = splice(DEFAULT_SYSTEM, &static_catalogue(&tools));
         assert_eq!(a, b, "the system prompt must not vary between turns");

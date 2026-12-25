@@ -15,7 +15,7 @@ use super::outputs::{
     persist_agent_outputs, resolve,
 };
 use super::transport::{
-    fetch, file_part, poll_job, post_bytes, post_json, post_multipart, post_raw,
+    file_part, poll_job, post_bytes, post_json, post_multipart, post_raw,
 };
 use super::{Ctx, ToolOutcome, secs, str_arg, truncate};
 use crate::agent::tools::{EngineOption, aspect_dims};
@@ -68,105 +68,6 @@ pub(super) async fn make_image(ctx: &Ctx, engine: &EngineOption, args: &Value) -
             &resp,
             format!("{}×{} in {}", width, height, secs(render_ms)),
         ),
-        outputs,
-    }
-}
-
-// ── video ────────────────────────────────────────────────────────────────────
-
-pub(super) async fn make_video(ctx: &Ctx, engine: &EngineOption, args: &Value) -> ToolOutcome {
-    let Some(prompt) = str_arg(args, "prompt") else {
-        return ToolOutcome::failed("make_video needs a prompt");
-    };
-    let seconds = args
-        .get("seconds")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(4.0)
-        .clamp(2.0, 8.0);
-    let (width, height) = aspect_dims(
-        Some(
-            args.get("aspect")
-                .and_then(|v| v.as_str())
-                .unwrap_or("landscape"),
-        ),
-        768,
-    );
-    // LTX-2.5 delivers mp4 (ComfyUI's only audio-carrying save node is `SaveVideo`). The agent's
-    // copy IS the clip, so naming it wrongly here is a file nothing will play later.
-    let path = "/api/v1/ltx-video/generate";
-    let jobs = "/api/v1/ltx-video/jobs";
-    let ext = "mp4";
-    let body = json!({
-        "segments": [{"prompt": prompt, "seconds": seconds}],
-        "width": width, "height": height,
-    });
-
-    let accepted = match post_json(ctx, path, &body).await {
-        Ok(v) => v,
-        Err(e) => return ToolOutcome::failed(format!("{} submit failed: {e}", engine.id)),
-    };
-    let Some(job_id) = accepted.get("job_id").and_then(|v| v.as_str()) else {
-        return ToolOutcome::failed(format!("{} did not return a job id", engine.id));
-    };
-
-    let job = match poll_job(ctx, jobs, job_id).await {
-        Ok(j) => j,
-        Err(e) => return ToolOutcome::failed(format!("{} render failed: {e}", engine.id)),
-    };
-
-    // The job store TTL-sweeps finished clips after an hour, so the agent must
-    // own a copy or the conversation stops replaying.
-    let media_url = format!("{jobs}/{job_id}/media");
-    let Ok(bytes) = fetch(ctx, &media_url).await else {
-        return ToolOutcome::failed(format!(
-            "{} finished but its clip could not be read",
-            engine.id
-        ));
-    };
-    let outputs = persist_agent_outputs(
-        ctx,
-        "make_video",
-        json!({"engine": engine.id, "prompt": prompt, "seconds": seconds}),
-        vec![OutputBytes {
-            ext: ext.to_string(),
-            mime: format!("video/{ext}"),
-            kind: "video".to_string(),
-            bytes,
-        }],
-    )
-    .await;
-
-    let render_ms = job.get("render_ms").and_then(|v| v.as_u64()).unwrap_or(0);
-    video_outcome(
-        engine.id,
-        seconds,
-        gate_detail(&job, format!("{seconds}s clip in {}", secs(render_ms))),
-        outputs,
-    )
-}
-
-/// The agent's copy IS the clip: `LtxJobStore::sweep` deletes the engine's after
-/// an hour, so a lost copy is a lost render however well the GPU did.
-fn video_outcome(
-    engine: &str,
-    seconds: f64,
-    detail: String,
-    outputs: Vec<StepOutput>,
-) -> ToolOutcome {
-    if outputs.is_empty() {
-        return ToolOutcome::failed(format!(
-            "{engine} rendered the clip but it could not be saved — check generations_dir"
-        ));
-    }
-    ToolOutcome {
-        ok: true,
-        observation: json!({
-            "ok": true,
-            "engine": engine,
-            "seconds": seconds,
-            "clips": outputs.len(),
-        }),
-        detail,
         outputs,
     }
 }
@@ -501,30 +402,6 @@ mod tests {
             generation_id: Some("abc".to_string()),
             mime: "video/webm".to_string(),
         }]
-    }
-
-    /// `persist_generation` returns `None` on an unset `generations_dir`, a full
-    /// disk or an EPERM and only `warn!`s. Reporting `ok: true, clips: 0` made
-    /// the model narrate a success whose only copy the job store sweeps in an
-    /// hour — the render is gone and nobody was told.
-    #[test]
-    fn a_video_whose_copy_was_lost_is_not_reported_as_a_success() {
-        let lost = video_outcome("ltx", 4.0, "4s clip in 61.0s".to_string(), Vec::new());
-        assert!(!lost.ok);
-        assert_eq!(lost.observation["ok"], false);
-        assert!(
-            lost.observation["error"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("generations_dir"),
-            "{}",
-            lost.observation
-        );
-
-        let kept = video_outcome("ltx", 4.0, "4s clip in 61.0s".to_string(), saved("video"));
-        assert!(kept.ok);
-        assert_eq!(kept.observation["clips"], 1);
-        assert_eq!(kept.detail, "4s clip in 61.0s");
     }
 
     /// The engine wrote the track under SONGS_DIR and the row exists, but the

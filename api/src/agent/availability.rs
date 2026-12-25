@@ -60,14 +60,9 @@ async fn engine_live(state: &AppState, kind: ServiceKind) -> bool {
     if !state.gpu.is_service_enabled(kind) {
         return false;
     }
-    // ⚠️ `ServiceKind::Ltx` is the CATALOGUE key for the LTX tool, not the budget line the render
-    // takes — LTX-2.5 queues as `minimax_h3`, sharing one comfy-api process with H3. So the gate's
-    // per-service switch for `Ltx` hides the tool from the model without stopping a render
-    // dispatched another way, and disabling `minimax_h3` stops the render without hiding the tool.
     let configured = match kind {
         ServiceKind::Krea2 => state.krea2.is_configured(),
         ServiceKind::Flux => state.flux2.is_configured(),
-        ServiceKind::Ltx => state.ltx25.is_configured(),
         ServiceKind::Music => state.music.is_configured(),
         ServiceKind::Sa3 => state.sa3.is_configured(),
         ServiceKind::Songgen => state.songgen.is_configured(),
@@ -91,7 +86,6 @@ async fn healthy(state: &AppState, kind: ServiceKind) -> bool {
     match kind {
         ServiceKind::Krea2 => state.krea2.healthy().await,
         ServiceKind::Flux => state.flux2.healthy().await,
-        ServiceKind::Ltx => state.ltx25.healthy().await,
         ServiceKind::Music => state.music.healthy().await,
         ServiceKind::Sa3 => state.sa3.healthy().await,
         ServiceKind::Songgen => state.songgen.healthy().await,

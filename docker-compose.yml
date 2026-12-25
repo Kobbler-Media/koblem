@@ -74,7 +74,7 @@ services:
     volumes:
       - koblem-samples:/var/lib/koblem/gpu_samples
       - koblem-songs:/var/lib/koblem/songs
-      # The job stores, and they have to outlive the container. LTX-2.5 and
+      # The job stores, and they have to outlive the container. MiniMax-H3 and
       # Music 3 each persist an in-flight render as an atomic per-job sidecar so
       # a restart RE-ADOPTS it rather than orphaning it. An orphan keeps burning
       # the card, its output is never collected, and the TTL sweeper eventually

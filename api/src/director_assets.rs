@@ -244,22 +244,6 @@ impl StagedParts {
     pub fn bytes(&self, name: &str) -> Option<&Bytes> {
         self.entries.iter().find(|(n, _)| n == name).map(|(_, b)| b)
     }
-
-    /// The parts a document actually uses, in traversal order: `(name, bytes)` for every `part:`
-    /// marker still present in `value`, deduplicated.
-    ///
-    /// This is the upload list, and it is derived from the FINAL document rather than from what
-    /// was staged — the two differ. A route may stage a whole saved timeline and then send the
-    /// engine a subset of it (a retake sends one shot's chain), and shipping the assets of shots
-    /// that are not in the request would put megabytes on the wire for nothing.
-    pub fn used_by(&self, value: &Value) -> Vec<(String, Bytes)> {
-        let mut names = Vec::new();
-        collect_part_names(value, &mut names);
-        names
-            .into_iter()
-            .filter_map(|name| self.bytes(&name).map(|bytes| (name, bytes.clone())))
-            .collect()
-    }
 }
 
 fn collect_part_names(value: &Value, out: &mut Vec<String>) {
@@ -277,53 +261,14 @@ fn collect_part_names(value: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// The media parts of ONE engine submit: what will be attached, and the markers the document
-/// holds in their place.
-///
-/// Two sources feed it, and they are different in kind:
-///
-/// * assets [`stage_refs`] pulled out of the caller's document, which arrive already named;
-/// * bytes koblem produced itself on the way to the engine — an upload it resolved, a control
-///   frame it decoded — which used to be base64-encoded straight into the request.
-///
-/// Both end up as binary parts, deduplicated by CONTENT: the same picture used as the opener and
-/// again as shot 4's scene image is one upload, and a retake presents byte-identical conditioning
-/// by construction because the name is derived from the bytes rather than from a position.
+/// The media parts of ONE engine submit: the assets [`stage_refs`] pulled out of the caller's
+/// document, minus any the finished request no longer names.
 #[derive(Debug, Default)]
 pub struct PartUploads {
     entries: Vec<(String, Bytes)>,
 }
 
 impl PartUploads {
-    /// Add every staged asset the FINISHED document still references.
-    ///
-    /// Called last, once the request is fully built, because what the engine is being sent is not
-    /// always what the caller staged: a retake stages a whole saved timeline and submits one
-    /// shot's chain, and uploading the other shots' stills would put megabytes on the wire for
-    /// nothing.
-    pub fn extend_from_document(&mut self, value: &Value, staged: &StagedParts) {
-        for (name, bytes) in staged.used_by(value) {
-            if !self.entries.iter().any(|(n, _)| *n == name) {
-                self.entries.push((name, bytes));
-            }
-        }
-    }
-
-    /// Add bytes koblem itself produced and return the `part:<name>` marker to put in the
-    /// document in their place.
-    ///
-    /// Named `a_<first 16 hex of the sha256>`, which is also the shape the engine verifies on
-    /// receipt (§9.3) — so a truncated upload is a 400 naming the part rather than a subtly wrong
-    /// render. Adding the same bytes twice returns the same marker and uploads once.
-    pub fn add(&mut self, bytes: Bytes) -> String {
-        let hash = hash_bytes(&bytes);
-        let name = format!("a_{}", &hash[..16]);
-        if !self.entries.iter().any(|(n, _)| *n == name) {
-            self.entries.push((name.clone(), bytes));
-        }
-        format!("{PART_PREFIX}{name}")
-    }
-
     /// Take over everything a parse staged, whether or not the request ends up using it.
     ///
     /// Pair with [`retain_used_by`](Self::retain_used_by) once the request is built: absorbing
@@ -389,7 +334,7 @@ pub fn inline_parts(value: &mut Value, parts: &[(String, Bytes)]) {
 /// Names are `<prefix><n>` over DISTINCT assets in traversal order — deterministic, since
 /// `serde_json::Map` is a `BTreeMap` here (no `preserve_order`) and arrays keep their index. The
 /// same document therefore stages to the same names on every run, which is what lets a retake
-/// present byte-identical conditioning to the LTX bank. `prefix` exists because the engines
+/// present byte-identical conditioning. `prefix` exists because the engines
 /// disagree: H3's contract
 /// documents `ref_<n>` and its shim keeps a legacy alias keyed on that prefix
 /// (`docker/h3-wangp/app/main.py:388-391`).
@@ -419,7 +364,7 @@ pub async fn stage_refs(
     // audio — a reconstruction of the song rather than the song, audible as the tail "going funny".
     //
     // ⚠️ Lifted at the TOP LEVEL only, and by removing rather than by matching the key inside
-    // `stage_walk`: this function also serves the LTX paths, and a key named `soundtrack` nested
+    // `stage_walk`: this function also serves the image paths, and a key named `soundtrack` nested
     // somewhere that DOES need staging must keep being staged.
     let delivery_soundtrack = value
         .as_object_mut()
@@ -844,7 +789,7 @@ mod tests {
     }
 
     /// Names must not move when the document does not, or a retake would present different
-    /// conditioning inputs to the LTX bank than the render it is redoing.
+    /// conditioning inputs than the render it is redoing.
     #[tokio::test]
     async fn stage_refs_names_are_stable_across_repeat_runs() {
         let dir = std::env::temp_dir().join(format!("koblem-assets-{}", uuid::Uuid::now_v7()));
@@ -881,7 +826,6 @@ mod tests {
         // Files whose job is to build a request for a GPU engine. Anything here that expands a
         // ref has put an artifact into a JSON string.
         const SUBMIT_PATHS: &[&str] = &[
-            "routes/ltx_video.rs",
             "routes/ltx_director.rs",
             "routes/minimax_h3.rs",
             "routes/images.rs",
@@ -910,7 +854,7 @@ mod tests {
                     assert!(
                         !code.contains(expander),
                         "{file} calls `{expander}` — a render submit must STAGE refs into `part:` \
-                         markers (`stage_refs` / `stage_asset_json_strict`), or capture them into \
+                         markers (`stage_refs`), or capture them into \
                          the store (`capture_ref` / `capture_bytes`), \
                          not expand them to base64.\n  {line}"
                     );

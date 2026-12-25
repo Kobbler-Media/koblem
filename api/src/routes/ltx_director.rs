@@ -1,18 +1,16 @@
 //! Director 2 — saved, editable, re-runnable video-shot timelines.
 //!
-//! The `/ltx-director` web editor is a timeline over the SAME LTX chain render
-//! the `/ltx-video` page drives. This module adds two things on top of that
-//! render path:
+//! The name is historical: LTX is gone, and every render here is MiniMax-H3's.
 //!
 //!   1. Project persistence (`director_projects` table): CRUD over an opaque
 //!      timeline doc so an in-progress "directed" music video can be saved,
 //!      reopened, edited, and re-run.
-//!   2. A `/run` endpoint that compiles a saved timeline into an
-//!      [`LtxVideoGenerateRequest`] + inline assets and ENQUEUES it on the global
-//!      GPU queue (job lands in the shared `state.ltx_jobs` store, so the existing
-//!      `/api/v1/ltx-video/jobs/{id}` polling covers it unchanged). 🔴 A cut is ONE
-//!      job — `segments`, `generations_done` and `partials[]` all live on one row —
-//!      so it is one enqueue however many shots it holds. Retakes are their own jobs.
+//!   2. A `/run` endpoint that packs a saved timeline into H3 generations and
+//!      ENQUEUES it on the global GPU queue (job lands in the shared
+//!      `state.ltx_jobs` store, polled at `/api/v1/ltx-video/jobs/{id}`). 🔴 A cut
+//!      is ONE job — `segments`, `generations_done` and `partials[]` all live on
+//!      one row — so it is one enqueue however many shots it holds. Retakes are
+//!      their own jobs.
 //!   3. A `/transcribe` endpoint that word-aligns an audio track (Parakeet STT,
 //!      `timestamp_granularity=word`) so the editor can snap cuts/keyframes to
 //!      lyric onsets.
@@ -20,7 +18,7 @@
 //! The persisted timeline doc shape (frontend-authored, JSONB):
 //! ```json
 //! {
-//!   "request": { ...LtxVideoGenerateRequest... },   // compiled render spec
+//!   "request": { ... },                             // compiled render spec
 //!   "assets": {
 //!     "opener_image_b64": "<base64|data-uri|null>",
 //!     "audio_b64":        "<base64|null>",
@@ -41,8 +39,7 @@ use axum::{
 use base64::Engine as _;
 use bytes::Bytes;
 use koblem_client::types::{
-    H3_CONTINUATION_FROM_PREV, H3ContinuationMode, LtxAudioSource, LtxBeat, LtxCastMember,
-    LtxImageSource, LtxRuntimeLora, LtxSegment, LtxVideoGenerateRequest, StoryContext,
+    H3_CONTINUATION_FROM_PREV, H3ContinuationMode, LtxCastMember, StoryContext,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -566,26 +563,23 @@ fn active_job_json(job_id: &str, job: &crate::ltx_jobs::LtxJob, pending_harvest:
         "seed": job.seed,
         "partials": job.partials,
         // Which engine is rendering. A client adopting a render started on another device cannot
-        // read this off the project (the project may have been switched since), and the two
-        // engines offer different controls mid-flight — LTX can be resumed from its bank, H3
-        // cannot.
+        // read this off the project (the project may have been switched since).
         "engine": job.engine_name(),
         // Present only on a PARTIAL render (an H3 generation retake): the project unit its one take
-        // belongs to. Absent = the job's indices are already the project's. ⚠️ The UNIT is
-        // per-engine — a shot on LTX, a GENERATION on H3.
+        // belongs to. Absent = the job's indices are already the project's. The unit is a
+        // GENERATION.
         "shot_offset": job.director_shot_offset,
         // 🔴 The same question the status body answers, asked the same way — an adopting client
         // predicts this at DISPATCH and a client that reloaded never dispatched anything, so
         // without it the tab attaches with "this is the whole cut" until the first poll corrects
-        // it. `shot_offset` alone is only H3's half: an LTX-2.5 resume is a fragment with no shift.
+        // it.
         "job_is_partial": job.delivers_fragment(),
         // What a client adopting a render started elsewhere counts elapsed time from.
         "created_at": job.created_at()
             .and_then(|t| t.format(&time::format_description::well_known::Rfc3339).ok()),
     });
-    // H3 only: the numeric progress WanGP surfaces and the LTX stack has never had. Inserted only
-    // when present, matching `VideoJobStatus`: on an LTX render the keys are ABSENT, and absence
-    // means "this engine does not report progress" — which an explicit null does not say.
+    // The numeric progress, inserted only when present, matching `VideoJobStatus`: absence means
+    // "nothing reported yet", which an explicit null does not say.
     let obj = out.as_object_mut().expect("json! built an object");
     let mut put = |key: &str, v: Value| {
         if !v.is_null() {
@@ -620,142 +614,6 @@ fn decode_b64(s: &str) -> Option<Bytes> {
         .map(Bytes::from)
 }
 
-/// Everything [`decode_assets`] could not turn into bytes, kept apart by KIND.
-///
-/// Both kinds fail the render and for the same reason — a scene image or keyframe pin that quietly
-/// resolves to nothing changes what comes out, i2v degrading to t2v with a 200 and no note — but
-/// they are fixed in different places. A lost ref is re-attached in the editor; an undecodable
-/// field means the bytes never survived the edge, and pointing that one at the asset store is how
-/// the H3 soundtrack bug burned a day.
-#[derive(Default)]
-struct AssetFaults {
-    /// Hashes the store no longer holds, deduplicated, document order.
-    missing: Vec<String>,
-    /// One line per field that held something which is neither a ref nor base64. There is no hash
-    /// to name, so the FIELD is named instead, with what was actually in it.
-    unusable: Vec<String>,
-}
-
-impl AssetFaults {
-    fn is_empty(&self) -> bool {
-        self.missing.is_empty() && self.unusable.is_empty()
-    }
-
-    /// The 400 body. `missing_refs_message` still owns the wording for lost refs — it is shared with
-    /// every other route that rejects on one, and the two lists read as one sentence.
-    fn message(&self) -> String {
-        let mut parts = Vec::new();
-        if !self.missing.is_empty() {
-            parts.push(director_assets::missing_refs_message(&self.missing));
-        }
-        if !self.unusable.is_empty() {
-            parts.push(format!(
-                "unusable asset field(s): {}",
-                self.unusable.join("; ")
-            ));
-        }
-        parts.join(" — ")
-    }
-
-    /// Matched exhaustively on purpose: a wildcard would silently file a future fault kind under
-    /// "unusable", which is exactly the collapse this whole change exists to undo.
-    fn note(&mut self, field: &str, fault: director_assets::MediaFault) {
-        match &fault {
-            director_assets::MediaFault::Missing(hash) => {
-                if !self.missing.contains(hash) {
-                    self.missing.push(hash.clone());
-                }
-            }
-            director_assets::MediaFault::Undecodable { .. } => {
-                self.unusable.push(format!("{field}: {fault}"));
-            }
-        }
-    }
-}
-
-/// Resolve one `assets` field — an `asset:<hash>` ref or literal base64 — to bytes, recording
-/// whichever way it failed. `None` here means the field was absent or blank, and nothing else.
-async fn asset_bytes(
-    dir: &std::path::Path,
-    assets: &Value,
-    key: &str,
-    faults: &mut AssetFaults,
-) -> Option<Bytes> {
-    let s = assets.get(key).and_then(Value::as_str)?;
-    match director_assets::resolve_media(dir, s).await {
-        Ok(b) => b,
-        Err(fault) => {
-            faults.note(key, fault);
-            None
-        }
-    }
-}
-
-/// The same, for a per-shot array. Slots stay aligned to the RAW segment index, so a null / absent
-/// / unusable entry is `None` rather than dropped — and the index is carried into the fault, since
-/// "one of the scene images" is not an answer the author can act on.
-async fn asset_bytes_arr(
-    dir: &std::path::Path,
-    assets: &Value,
-    key: &str,
-    faults: &mut AssetFaults,
-) -> Vec<Option<Bytes>> {
-    let Some(arr) = assets.get(key).and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut out = Vec::with_capacity(arr.len());
-    for (i, v) in arr.iter().enumerate() {
-        let resolved = match v.as_str() {
-            Some(s) => match director_assets::resolve_media(dir, s).await {
-                Ok(b) => b,
-                Err(fault) => {
-                    faults.note(&format!("{key}[{i}]"), fault);
-                    None
-                }
-            },
-            None => None,
-        };
-        out.push(resolved);
-    }
-    out
-}
-
-/// Resolve a timeline's inline `assets` object into the byte parts the compile expects:
-/// `(opener_image, voice/mixed audio, bgm, per-shot scene images, per-shot v2v source clips)`.
-/// `seg_images_b64` / `seg_v2v_b64` stay aligned to the RAW segment list (the compile re-aligns
-/// through its empty-prompt filter). A `v2v_source = prior_render` shot needs NO bytes here — it
-/// resolves server-side from the referenced job's banked latent.
-///
-/// `Err` is the finished 400 body naming everything that would not resolve, which the caller must
-/// reject on: a keyframe pin or scene image that silently went missing changes what comes out (i2v
-/// quietly degrades to t2v). It covers lost refs AND fields whose payload will not decode — the
-/// second used to be indistinguishable from "no asset attached" and so travelled on as a `None`.
-type RenderAssets = (
-    Option<Bytes>,
-    Option<Bytes>,
-    Option<Bytes>,
-    Vec<Option<Bytes>>,
-    Vec<Option<Bytes>>,
-);
-async fn decode_assets(dir: &std::path::Path, assets: &Value) -> Result<RenderAssets, String> {
-    let mut faults = AssetFaults::default();
-    let image_part = asset_bytes(dir, assets, "opener_image_b64", &mut faults).await;
-    let audio_part = asset_bytes(dir, assets, "audio_b64", &mut faults).await;
-    let bgm_part = asset_bytes(dir, assets, "bgm_b64", &mut faults).await;
-    let seg_image_parts = asset_bytes_arr(dir, assets, "seg_images_b64", &mut faults).await;
-    let seg_v2v_parts = asset_bytes_arr(dir, assets, "seg_v2v_b64", &mut faults).await;
-    if !faults.is_empty() {
-        return Err(faults.message());
-    }
-    Ok((
-        image_part,
-        audio_part,
-        bgm_part,
-        seg_image_parts,
-        seg_v2v_parts,
-    ))
-}
-
 #[derive(Deserialize)]
 struct TierQuery {
     /// `final` (default) or `proxy`.
@@ -782,36 +640,25 @@ fn tier_or_final(tier: Option<&str>) -> Option<&'static str> {
 
 // ─── Which engine a project renders on ────────────────────────────────────────
 
-/// The Director's engines: `ltx25` is LTX-2.5 on ComfyUI and `h3` is MiniMax-H3 (joint
-/// audio+video, no bank, no CFG/variants).
-///
-/// 🔴 [`ENGINE_LTX`] is a THIRD value that is only ever READ. It names the retired C++ `ltx-video`
-/// service (LTX-2.3), and three stores still hold it with three different lifetimes: job sidecars
-/// (1 h TTL), `director_projects.timeline.engine` (permanent) and `director_shot_renders.engine`
-/// (permanent, `0039`). Nothing produces it as a render target any more, and nothing may map it
-/// onto `ltx25`: the two services keep separate job stores, so a 2.3 job id handed to 2.5 is a 404
-/// after the full queue wait. The engine-filtered render queries are what keep those rows out of a
-/// resume — a project resolves as `ltx25` now, and an `'ltx'` row simply does not match.
-///
-/// 🔴 `ltx25` is LTX-SHAPED, and every `== ENGINE_H3` branch in this file is therefore correct
-/// for it unchanged: it takes the LTX request document, the LTX prompt conventions, the LTX
-/// compiled timeline, and — since kobbler `6ca0b6f2` — the three latent-bank fields
-/// (`resume_job_id`, `segments[i].bank_job_id`, `retake_from`). Its retake does not splice the
-/// tail back, so the job's `/media` is the rendered window alone (`LtxJob::job_is_partial`).
+/// The Director renders on `h3`, MiniMax-H3 (joint audio+video). The other two are only ever READ:
+/// `ltx25` is LTX-2.5 and `ltx` the C++ LTX-2.3 service before it, both gone, and three stores still
+/// hold them — job sidecars (1 h TTL), `director_projects.timeline.engine` and
+/// `director_shot_renders.engine` (both permanent).
 pub(crate) const ENGINE_LTX: &str = "ltx";
 pub(crate) const ENGINE_H3: &str = "h3";
 pub(crate) const ENGINE_LTX25: &str = "ltx25";
+
+/// Why an LTX project will not render. It still opens, and its takes still play.
+const LTX_PROJECT_REFUSAL: &str = "this project was made for LTX, which koblem no longer runs — open \
+     it in the Director and save it to move it to MiniMax-H3";
 
 /// The engine a saved timeline renders on.
 ///
 /// Stored TOP-LEVEL in the timeline doc, next to `model` — it is render state, not editor state,
 /// and a doc that lost it would compile its shots for an engine that refuses half of them.
 ///
-/// Absent — or the retired `ltx` — is `ltx25`, the only LTX there is. The owner confirmed on
-/// 2026-08-14 that no Director project was left on LTX-2.3, so this opens such a document on 2.5
-/// rather than on a service that would refuse every render. It is a reading of the DOCUMENT only:
-/// it never rewrites a stored `'ltx'`, and the render rows that carry one stay unreachable from a
-/// project that now resolves as `ltx25`, which is what stops a 2.3 bank id being resumed.
+/// Absent — or the older `ltx` — reads as `ltx25`, i.e. a project from before the move to H3. It is
+/// a reading of the DOCUMENT only: it never rewrites a stored value.
 ///
 /// H3 projects live in `director_projects` like every other project, deliberately and not
 /// incidentally: the asset sweep scans `director_projects.timeline::text` for the `asset:<hash>`
@@ -828,117 +675,29 @@ pub(crate) fn project_engine(timeline: &Value) -> &'static str {
     }
 }
 
-/// The engine a WRITING request is for, from its optional `engine` field.
-///
-/// The LLM endpoints are stateless — they never load the project — so the editor states which
-/// engine the prompts are being written for on each call. Anything that is not `h3` is `ltx25`:
-/// LTX-2.5 is the only LTX engine, so an absent, legacy or unrecognised value has exactly one
-/// service it could mean. Only H3 has to be named, and it is the naming that matters — an H3
-/// prompt rendered on LTX carries an audio block and inline negatives into a model that has a
-/// separate audio sheet and a negative field.
-pub(crate) fn request_engine(engine: Option<&str>) -> &'static str {
-    match engine.map(str::trim) {
-        Some(ENGINE_H3) => ENGINE_H3,
-        _ => ENGINE_LTX25,
-    }
-}
-
-/// True when a writing request is for MiniMax-H3.
-///
-/// ⚠️ `ltx25` is deliberately NOT h3. The prompt craft, the reply shape and the compiled document
-/// are LTX's — 2.5 is a checkpoint of the LTX family reached over the LTX wire, not a second
-/// prompt space. Every writing route branches h3-vs-not, so this one predicate keeps LTX-2.5 on
-/// the LTX arm without a second set of prompts.
-pub(crate) fn is_h3(engine: Option<&str>) -> bool {
-    request_engine(engine) == ENGINE_H3
-}
-
-/// The SERVER'S half of the resume/retake gate: can this engine reach a latent bank right now?
-///
-/// 🔴 The browser is gated on `resumeAvailable(engine, props.bank_enabled)` and gets this right.
-/// NOTHING ELSE WAS. `is_configured()` only says a URL is set, so a configured LTX-2.5 with
-/// `COMFY_API_LTX_BANK_DIR` unset passed straight through, queued, and 501'd after the wait — and
-/// the unattended critic dispatches one of those per low-scoring shot of a dailies review, at
-/// night, with nobody reading the log. A refusal that arrives before the queue is the only kind
-/// worth having.
-///
-/// `Some(response)` is the refusal, `None` means go ahead. The answer is cached on the client
-/// (`LtxVideoClient::bank_live`), so a twelve-shot review costs one probe.
-pub(crate) async fn bank_gate(state: &AppState, engine: &str) -> Option<Response> {
-    let client = &state.ltx25;
-    if !client.is_configured() {
-        return Some(err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &format!("{engine} service not configured"),
-        ));
-    }
-    if client.bank_live().await {
-        return None;
-    }
-    Some(err(
-        StatusCode::SERVICE_UNAVAILABLE,
-        &format!(
-            "{engine} banks a latent per shot, but this deployment has no bank directory \
-             (COMFY_API_LTX_BANK_DIR) — with it unset the engine answers 501 to a resume and to a \
-             single-shot retake. Render the tier again instead. The same answer comes back when \
-             the engine is unreachable, since one that cannot be asked cannot be resumed from."
-        ),
-    ))
-}
-
-/// Impose LTX-2.5's delivery limits on a request the SAVED DOCUMENT supplied. Both callers
-/// (`/run` and the retake) have already sent an H3 project down its own path, so this is reached
-/// only for LTX.
-///
-/// 🔴 The document stores what the author asked for, which is not always what the engine about to
-/// render can do — and the two server paths that dispatch from a saved timeline read the ladder
-/// straight out of it. `dims_are_target` makes the base pass `target ÷ the profile's factor`, and
-/// LTX-2.5 declines the refine that would put it back for any shot carrying an opening frame,
-/// keyframes or character references. So a High ×2 project renders 960×544 and delivers it as 1080p.
-///
-/// The editor's own dispatch does this in `compile.ts::compileForDelivery`; this is the same rule
-/// for the callers that never see the editor — including the unattended critic's auto-retakes.
-fn apply_engine_delivery_limits(req: &mut LtxVideoGenerateRequest) {
-    req.profile = Some(koblem_client::types::LtxQualityProfile::Standard);
-    req.upscaler_ratio = Some(koblem_client::types::LtxUpscalerRatio::None);
-    req.hires_chain = None;
-}
-
 /// `DELETE /…/job?id=` against the engine that actually holds the job dir.
 ///
 /// 🔴 The routing key is which engine BANKED the chain, never which one the project renders on now.
-/// Both callers used to pass the latter, so a project that changed engine asked the new service to
-/// drop dirs it had never heard of, while the engine that held them was never asked at all.
-/// `director_shot_renders.engine` (`0039`) is what makes the difference sayable.
-///
-/// ⚠️ A chain banked as `'ltx'` names a dir in the retired C++ service, which is not deployed —
-/// the call lands on `ltx25` with an id it has never held and 404s. That is the honest outcome and
-/// it is left alone deliberately: cleanup is best-effort, and the alternative (treating an `'ltx'`
-/// id as an `ltx25` one anywhere) is precisely the mapping that must never exist.
+/// A chain an LTX engine banked names a dir in a service that is no longer there, so there is nobody
+/// to ask.
 async fn drop_engine_job(
     state: &AppState,
     engine: &str,
     job: &str,
 ) -> std::result::Result<(), String> {
-    match request_engine(Some(engine)) {
-        ENGINE_H3 => state
-            .minimax_h3
-            .delete_job(job)
-            .await
-            .map_err(|e| e.to_string()),
-        // No latent chain on ltx25 — its job dir holds staged references and the per-segment mp4s —
-        // and the shim's own `JobStore` sweeps it `COMFY_API_JOB_TTL` after the job finishes.
-        // Asked anyway: the dir is the project's, and tidying it early is free.
-        _ => state.ltx25.delete_job(job).await.map_err(|e| e.to_string()),
+    if engine != ENGINE_H3 {
+        return Ok(());
     }
+    state
+        .minimax_h3
+        .delete_job(job)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // ─── Packing the timeline into H3 generations ─────────────────────────────────
 //
-// 🔴 This is the load-bearing difference between the two engines and the reason the H3 paths below
-// do not read like the LTX ones.
-//
-// **LTX's unit is a segment = one render. H3's unit is a GENERATION — up to 15.083 s containing
+// **The unit is a GENERATION — up to 15.083 s containing
 // 1-N shots**, where a shot boundary is `[Shot N] At MM:SS.mmm` inside ONE prompt and the model
 // renders the cut itself. `<scenetrans>` audio continuity across a cut exists ONLY within a
 // generation, and cross-shot identity is carried by prose ("the captain from Shot 1").
@@ -985,7 +744,7 @@ struct H3TimelineClip {
     /// 🔴 Start a NEW generation at this clip, accepting the seam. Same field the editor's own
     /// packer (`web/src/lib/director/h3-generations.ts`) reads.
     ///
-    /// Deliberately NOT `new_scene`. On LTX `new_scene` means "render this fresh instead of
+    /// Deliberately NOT `new_scene`. On LTX `new_scene` meant "render this fresh instead of
     /// continuing the previous shot's motion" — i.e. a cut — and on H3 a cut is free INSIDE a
     /// generation and better there. Reusing it would split a generation at every cut, which is
     /// precisely the chaining-for-a-cut mistake, paid once per cut in lost `<scenetrans>`.
@@ -1189,7 +948,7 @@ fn authored_generations(timeline: &Value, clips: &[H3TimelineClip]) -> Option<H3
         //
         // ⚠️ The override test is the generation's own list being NON-EMPTY. An empty list means
         // "inherit", not "no LoRAs" — clearing the set is not representable on the wire, on either
-        // engine. Same rule as `effectiveLoras` on the LTX side.
+        // engine.
         let gen_loras: Vec<&str> = g
             .get("loras")
             .and_then(Value::as_array)
@@ -1315,7 +1074,7 @@ fn pack_clips_into_generations(
 ) -> Result<H3Packing, String> {
     use koblem_client::types::{H3_MAX_FRAMES, H3_MIN_FRAMES, h3_seconds_from_frames};
 
-    // Empty-prompt clips are filtered exactly as the LTX path filters empty segments, so the
+    // Empty-prompt clips are filtered, so the
     // rendered indices are the ones the Director's persisted rows use.
     let rendered: Vec<&H3TimelineClip> = clips
         .iter()
@@ -1472,8 +1231,7 @@ fn pack_clips_into_generations(
 
 /// Steps an H3 preview renders at when neither the editor nor a recorded geometry says otherwise.
 ///
-/// 8 against the RUNBOOK's 20, i.e. ~2x cheaper — not the ~20x that a quarter-resolution canvas
-/// bought on LTX. See [`apply_h3_preview_steps`] for why that trade is the only one on offer here.
+/// 8 against the RUNBOOK's 20, i.e. ~2x cheaper. See [`apply_h3_preview_steps`] for why that trade is the only one on offer here.
 const H3_DEFAULT_PREVIEW_STEPS: u64 = 8;
 
 /// The step count an H3 PREVIEW render uses, in precedence order.
@@ -1503,8 +1261,7 @@ fn h3_preview_steps(project: &repo::DirectorProjectRow) -> u64 {
 
 /// Bring an H3 request down to its PREVIEW tier — which changes the step count and nothing else.
 ///
-/// 🔴 Deliberately not [`apply_proxy_geometry`], and deliberately not a smaller canvas either. LTX's
-/// proxy tier is a quarter-resolution pass; on H3 that makes the preview **non-predictive of the
+/// 🔴 Deliberately not a smaller canvas: that makes the preview **non-predictive of the
 /// render it is previewing**, which is the one thing a preview is for:
 ///
 /// - `pipeline.py:360-363` draws the initial noise as
@@ -1870,7 +1627,7 @@ async fn h3_finish_request(
     ),
     String,
 > {
-    // Same edge as the LTX path, but STAGED rather than expanded: H3 takes its references as
+    // STAGED rather than expanded: H3 takes its references as
     // multipart parts, so a ref becomes a `part:<name>` marker and its bytes come back beside the
     // document. Expanding to base64 here — which is what this used to do — meant `build_references`
     // immediately decoded the string back to the bytes we had just read off disk, and an
@@ -2023,9 +1780,7 @@ async fn h3_chain_for(
     Ok((chain, save_clip))
 }
 
-/// `POST …/projects/{id}/run` for an H3 project. The LTX path's shape, minus everything H3 has no
-/// concept of: no audio parts (it takes no audio input), no resume, no critique recursion guard on
-/// a bank that does not exist.
+/// `POST …/projects/{id}/run` for an H3 project.
 ///
 /// ⚠️ The job's `segments` count and its `scripts` list are per GENERATION, not per shot — the
 /// timeline's shots were packed by [`h3_request_for`] and a generation may hold several. Everything
@@ -2180,10 +1935,8 @@ async fn run_project_h3(
 /// `GET …/projects/{id}/render-plan?tier=final|proxy` — what a run would render, and what a full
 /// one would destroy. Read-only; the editor asks before showing the Render all choice.
 ///
-/// 🔴 Answers `{"supported": false}` for an LTX project rather than 404 or an error. LTX has its own
-/// resume machinery (a banked prefix and a splice) that this does not model, and inventing a
-/// staleness answer for it would be a confident wrong one. The editor falls back to today's
-/// behaviour on `supported: false`, which is the correct behaviour for that engine.
+/// 🔴 Answers `{"supported": false}` for a project saved for LTX rather than 404 or an error: it has
+/// no generations to plan, and it still has to open.
 async fn render_plan(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2204,9 +1957,6 @@ async fn render_plan(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "load failed");
         }
     };
-    // H3-only: the render plan describes the PACKING of clips into generations, and LTX does not
-    // pack — a shot is a render. Echo the project's own engine rather than a literal, so a client
-    // can tell "not supported here" from "you asked about the wrong project".
     let engine = project_engine(&project.timeline);
     if engine != ENGINE_H3 {
         return Json(json!({ "supported": false, "engine": engine, "tier": tier })).into_response();
@@ -2260,9 +2010,6 @@ async fn run_project(
         }
     };
 
-    // Load BEFORE probing an engine: which one this project renders on is a property of the saved
-    // document, so checking ltx-video's health first would 503 an H3 project on an engine it never
-    // intended to use.
     let project = match repo::get(&state.db, &id).await {
         Ok(Some(p)) => p,
         Ok(None) => return err(StatusCode::NOT_FOUND, "project not found"),
@@ -2271,263 +2018,37 @@ async fn run_project(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "load failed");
         }
     };
-    let engine = project_engine(&project.timeline);
-    if engine == ENGINE_H3 {
-        return run_project_h3(state, &headers, id, tier, project, stale_only).await;
+    if project_engine(&project.timeline) != ENGINE_H3 {
+        return err(StatusCode::BAD_REQUEST, LTX_PROJECT_REFUSAL);
     }
-    // 🔴 Refused rather than ignored on LTX. That engine reaches the same goal a different way — a
-    // banked prefix and an end-pinned splice — which this models nothing of, so honouring the
-    // parameter would mean guessing and ignoring it would mean silently running the destructive
-    // full render the caller was explicitly trying to avoid.
-    if stale_only {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "`scope=stale` is only supported on MiniMax-H3 projects — an LTX project resumes from \
-             its banked prefix instead, via the retake path",
-        );
-    }
-    // Is the LTX engine there at all. Asked after the H3 branch above, for the reason that branch
-    // loads the project first: a project renders on the engine its document names, and probing the
-    // other one would 503 a render that was never going to touch it.
-    if !state.ltx25.is_configured() {
-        return err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &format!("{engine} service not configured"),
-        );
-    }
-
-    // The timeline must carry a compiled `request`. The editor produces it on
-    // save; we deserialize it into the same wire type the /generate path uses.
-    let Some(req_val) = project.timeline.get("request") else {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "project timeline has no 'request' to render",
-        );
-    };
-    // The saved doc holds `asset:<hash>` references, not bytes — resolve them to the inline base64
-    // the render path expects. Same edge as `AssetJson`, reached from storage instead of a request.
-    let mut req_val = req_val.clone();
-    // The saved request is always the FINAL-tier one. A proxy run is only cheap if it is brought
-    // down to the proxy geometry first — otherwise "preview" silently costs a full render.
-    if tier == "proxy" {
-        let geometry = project
-            .metadata
-            .get("proxy_render")
-            .filter(|v| v.is_object())
-            .cloned()
-            .unwrap_or_else(default_proxy_geometry);
-        let Some(request) = req_val.as_object_mut() else {
-            return err(
-                StatusCode::BAD_REQUEST,
-                "invalid render request in timeline",
-            );
-        };
-        apply_proxy_geometry(request, &geometry);
-        // Record what this tier is actually rendered at, so a later proxy RETAKE can reproduce it
-        // (same reason the /ltx-video proxy path records it). Best-effort.
-        if let Err(e) =
-            repo::patch_metadata(&state.db, &id, &json!({ "proxy_render": geometry })).await
-        {
-            warn!(error = %e, project = %id, "director run: proxy geometry stamp failed");
-        }
-    }
-    // STAGED, not expanded: each `asset:<hash>` becomes a `part:<name>` marker and its bytes ride
-    // to the engine as a binary part (§3). A saved timeline is where the biggest documents live —
-    // stills, keyframe pins and character sheets across every shot — and this is the path that
-    // used to inline all of them on every run.
-    let staged =
-        match director_assets::stage_refs(state.director_assets_dir.as_ref(), &mut req_val, "a_")
-            .await
-        {
-            Ok(staged) => staged,
-            Err(missing) => {
-                warn!(project = %id, missing = ?missing, "director run: unresolved asset refs");
-                return err(
-                    StatusCode::BAD_REQUEST,
-                    &director_assets::missing_refs_message(&missing),
-                );
-            }
-        };
-    let mut gen_req: LtxVideoGenerateRequest = match serde_json::from_value(req_val) {
-        Ok(r) => r,
-        Err(e) => {
-            warn!(error = %e, "director run: bad request doc");
-            return err(
-                StatusCode::BAD_REQUEST,
-                "invalid render request in timeline",
-            );
-        }
-    };
-    apply_engine_delivery_limits(&mut gen_req);
-
-    let prompts: Vec<String> = gen_req
-        .segments
-        .iter()
-        .map(|s| s.prompt.trim().to_string())
-        .filter(|p| !p.is_empty())
-        .collect();
-    if prompts.is_empty() {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "at least one segment prompt is required",
-        );
-    }
-
-    // Decode inline assets → the byte parts the compile expects. seg_images_b64
-    // is aligned to the RAW segment list (the compile re-aligns through the
-    // empty-prompt filter itself).
-    let assets = project.timeline.get("assets").cloned().unwrap_or(json!({}));
-    let (image_part, audio_part, bgm_part, seg_image_parts, seg_v2v_parts) =
-        match decode_assets(state.director_assets_dir.as_ref(), &assets).await {
-            Ok(parts) => parts,
-            Err(faults) => {
-                warn!(project = %id, faults = %faults, "director run: unusable assets");
-                return err(StatusCode::BAD_REQUEST, &faults);
-            }
-        };
-
-    let who = match super::queue::principal_of(&state, &headers).await {
-        Ok(p) => p,
-        Err(resp) => return resp,
-    };
-    // Tag the job with this project + tier so the render's output is harvested into the owned store
-    // (and re-harvested on a restart-reattach, since the tag persists in the sidecar) — and with
-    // the ENGINE, which is what picks the client for the submit, the poll, the cancel and the
-    // reattach, and the container the clip is written under.
-    let job_id = state.ltx_jobs.create_director_on(
-        prompts.len() as u32,
-        prompts,
-        id.clone(),
-        tier.into(),
-        Some(engine.to_string()),
-        None,
-    );
-
-    // Stamp the job onto the project so the editor can reconnect to the render
-    // after a reload (best-effort; a failed stamp doesn't block the render).
-    if tier == "final"
-        && let Err(e) = repo::patch_metadata(
-            &state.db,
-            &id,
-            &json!({ "last_job_id": job_id, "last_run_at": now_rfc3339() }),
-        )
-        .await
-    {
-        warn!(error = %e, "director run: metadata stamp failed");
-    }
-
-    let save_clip = gen_req.save_clip;
-    let compiled = match super::ltx_video::compile_ltx_chain(
-        &state,
-        gen_req,
-        &staged,
-        image_part,
-        audio_part,
-        bgm_part,
-        seg_image_parts,
-        seg_v2v_parts,
-        // No multipart parts on this path: a saved timeline carries each shot's audio inline as
-        // `segments[i].audio_b64`, which the compile decodes itself.
-        Vec::new(),
-        None,
-    )
-    .await
-    {
-        Ok(c) => c,
-        Err(msg) => return err(StatusCode::BAD_REQUEST, &msg),
-    };
-
-    // 🔴 ONE ENQUEUE for the whole cut. `job.segments`, `generations_done` and `partials[]` all live
-    // on this one record, so a per-shot enqueue would give the editor N renders of one shot each and
-    // nothing that adds up to the cut. A fresh full run replaces the whole persisted set FOR ITS
-    // TIER (wipe = true).
-    let job_id = match super::ltx_video::enqueue_ltx(
-        &state,
-        &who,
-        compiled,
-        super::ltx_video::LtxDispatch {
-            job_id,
-            director_project_id: Some(id),
-            director_tier: Some(tier.to_string()),
-            director_shot_offset: None,
-            director_wipe: true,
-            // A `/run` IS a full run, so it always offers the project's `timeline.critique` setting
-            // the chance to fire; the retake path deliberately does not, or the critic's own
-            // re-rolls would recurse.
-            director_critique: true,
-            save_clip,
-        },
-        crate::routes::queue::QueueOptions::from_headers(&headers),
-    )
-    .await
-    {
-        Ok(job_id) => job_id,
-        Err((code, msg)) => return err(code, &msg),
-    };
-
-    (
-        StatusCode::ACCEPTED,
-        Json(json!({ "job_id": job_id, "status": "queued", "tier": tier })),
-    )
-        .into_response()
-}
-
-/// The proxy tier's fallback geometry: what the editor's own "preview this shot" uses. Only reached
-/// when a project has never had a proxy render recorded — without it a client that cannot compile
-/// its own request (a narrow/mobile one driving `/run?tier=proxy`) could never START a cheap
-/// preview, only retake one that already existed.
-fn default_proxy_geometry() -> Value {
-    json!({
-        "width": 512,
-        "height": 288,
-        "steps": 8,
-        "profile": "standard",
-        "upscaler_ratio": "none",
-    })
-}
-
-/// Overlay a recorded proxy geometry onto a final-tier request. The upscale chain is dropped
-/// outright: it is the final tier's, and it would reintroduce exactly the cost the proxy tier
-/// exists to avoid.
-fn apply_proxy_geometry(request: &mut serde_json::Map<String, Value>, geometry: &Value) {
-    if let Some(overrides) = geometry.as_object() {
-        for (key, value) in overrides {
-            if !value.is_null() {
-                request.insert(key.clone(), value.clone());
-            }
-        }
-    }
-    request.insert("hires_chain".into(), Value::Null);
-    request.insert("dims_are_target".into(), Value::Bool(false));
+    run_project_h3(state, &headers, id, tier, project, stale_only).await
 }
 
 // ─── Segment-level retake ─────────────────────────────────────────────────────
 
-/// Body for `POST …/projects/{id}/retake`. Re-render ONE shot of a rendered timeline without
-/// re-rendering the whole thing, reloading the banked prefix from the prior render's job dir.
+/// Body for `POST …/projects/{id}/retake`. Re-render the generation holding ONE shot of a rendered
+/// timeline without re-rendering the whole thing.
 #[derive(Deserialize)]
 struct RetakePayload {
-    /// RAW index into the timeline's `request.segments` array — the shot to retake (as the
-    /// editor sees it, before the empty-prompt filter).
+    /// RAW index into the timeline's `clips` array — the shot to retake, as the editor sees it.
     segment: usize,
     /// New prompt for that shot. Absent ⇒ keep the saved prompt.
     #[serde(default)]
     prompt: Option<String>,
-    /// New global seed (the LTX chain seed is global; overriding it re-seeds the retaken shot).
-    /// Pass a fresh value (or `-1` for random) to get a different take with the same prompt.
+    /// New seed for the shot's generation. Pass a fresh value (or `-1` for random) to get a
+    /// different take with the same prompt.
     #[serde(default)]
     seed: Option<i64>,
-    /// New scene image for the shot (bare or data-URI base64) — makes it a fresh i2v scene-cut.
-    /// An empty string CLEARS any existing image (the shot reverts to a continuation). Absent ⇒
-    /// leave the shot's image untouched.
+    /// New opening frame for the shot (bare or data-URI base64). An empty string CLEARS any existing
+    /// image. Absent ⇒ leave it untouched.
     #[serde(default)]
     image_b64: Option<String>,
-    /// The banked render to retake from — the ltx-video-server job id (`resume_job_id`/
-    /// `server_job_id` from a job status). Absent ⇒ derived from the project's last render.
+    /// Refused when set: H3 has no banked prefix to splice, and an older client that still sends one
+    /// must not believe it resumed something.
     #[serde(default)]
     resume_job_id: Option<String>,
     /// Write the prompt/seed/image overrides back into the saved timeline so retakes stack
-    /// (default true). The transient `resume_job_id` is never persisted.
+    /// (default true).
     #[serde(default = "default_true")]
     persist: bool,
     /// Which render stream to re-roll: `final` (default) or `proxy`, the cheap preview tier.
@@ -2539,15 +2060,10 @@ const fn default_true() -> bool {
     true
 }
 
-/// `POST /api/v1/ltx-director/projects/{id}/retake` — re-render a single shot of a previously
-/// rendered timeline, reloading the banked prefix `[0, segment)` from the prior render's artifact
-/// dir instead of re-rendering it. Returns 202 + `{job_id}`; poll via the shared
+/// `POST /api/v1/ltx-director/projects/{id}/retake` — re-render the generation holding one shot of a
+/// previously rendered timeline. Returns 202 + `{job_id}`; poll via the shared
 /// `GET /api/v1/ltx-video/jobs/{job_id}`. The overrides (prompt/seed/image) are, by default,
 /// persisted back into the saved timeline so iterative retakes accumulate.
-///
-/// Works for ANY shot, not just the last. LTX-2.5 restores the tail as it was and does not re-pin
-/// it (`retake.splices_tail: false`), so the join after the retaken shot can drift until the next
-/// hard cut and the job delivers that shot alone rather than a fresh cut.
 async fn retake_segment(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2569,221 +2085,10 @@ async fn retake_segment(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "load failed");
         }
     };
-    let engine = project_engine(&project.timeline);
-    if engine == ENGINE_H3 {
-        return retake_segment_h3(state, &headers, id, tier, body, project).await;
+    if project_engine(&project.timeline) != ENGINE_H3 {
+        return err(StatusCode::BAD_REQUEST, LTX_PROJECT_REFUSAL);
     }
-    // ⚠️ LTX-2.5 reaches this path now — kobbler `6ca0b6f2` gave it a real per-segment bank, so
-    // `resume_job_id`, `segments[i].bank_job_id` and `retake_from` are honoured rather than 501'd.
-    // What it does NOT do is splice: shot `k` re-renders against the banked prefix and the shots
-    // after it are restored as they were, not re-pinned to the new take (`retake.splices_tail:
-    // false`). The consequence downstream is that this job's `/media` is shot `k` alone rather than
-    // a fresh cut — see `LtxJob::job_is_partial`, which is what stops the harvest filing it.
-    if let Some(resp) = bank_gate(&state, engine).await {
-        return resp;
-    }
-
-    // Work on a mutable copy of the timeline so overrides can be applied + (optionally) persisted.
-    let mut timeline = project.timeline.clone();
-    let Some(request) = timeline.get_mut("request").filter(|r| r.is_object()) else {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "project timeline has no 'request' to retake",
-        );
-    };
-
-    // The shot must exist and, after any override, carry a non-empty prompt (empty shots aren't
-    // rendered / banked, so there's nothing to retake).
-    let Some(segs) = request.get_mut("segments").and_then(Value::as_array_mut) else {
-        return err(StatusCode::BAD_REQUEST, "timeline request has no segments");
-    };
-    if body.segment >= segs.len() {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "segment index out of range for this timeline",
-        );
-    }
-    let seg = &mut segs[body.segment];
-    if let Some(p) = &body.prompt {
-        seg["prompt"] = json!(p);
-    }
-    let prompt_now = seg
-        .get("prompt")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if prompt_now.is_empty() {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "the retaken shot has no prompt — set one to retake it",
-        );
-    }
-    // Scene image override: a non-empty image makes the shot a fresh i2v scene-cut (image source =
-    // upload, backed by the inline seg_images_b64 slot); an empty string clears it back to a
-    // continuation. The compile resolves the bytes only when the shot's image source is `upload`.
-    if let Some(img) = &body.image_b64 {
-        if img.trim().is_empty() {
-            seg["image"] = Value::Null;
-        } else {
-            seg["image"] = json!({ "kind": "upload" });
-        }
-    }
-    // Seed is a top-level chain param, not per-segment.
-    if let Some(s) = body.seed {
-        request["seed"] = json!(s);
-    }
-    // Own the mutated request so the `&mut timeline` borrow held via `request` ends here — the
-    // assets edit below needs its own mutable borrow of `timeline`. `timeline["request"]` keeps
-    // the same mutations for persistence.
-    let request_val = request.clone();
-
-    // Mirror the scene image into the inline assets array (aligned to RAW segment index), growing
-    // it with nulls as needed. This is what decode_assets → the compile reads for the bytes.
-    if let Some(img) = &body.image_b64 {
-        let assets = timeline
-            .as_object_mut()
-            .and_then(|o| {
-                o.entry("assets")
-                    .or_insert_with(|| json!({}))
-                    .as_object_mut()
-            })
-            .expect("assets is an object");
-        let arr = assets
-            .entry("seg_images_b64")
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .expect("seg_images_b64 is an array");
-        if arr.len() <= body.segment {
-            arr.resize(body.segment + 1, Value::Null);
-        }
-        arr[body.segment] = if img.trim().is_empty() {
-            Value::Null
-        } else {
-            json!(img)
-        };
-    }
-
-    // Resolve the banked render to retake from: explicit body id (checked against this project +
-    // tier) → that TIER's own banked latents → (final only) the project's stamped server job id.
-    // Without one there's no banked prefix to reload, so a retake can't be dispatched.
-    let resume_job_id = match resolve_resume_job_id_for_tier(
-        &state,
-        &id,
-        &project.metadata,
-        tier,
-        engine,
-        body.resume_job_id.as_deref(),
-    )
-    .await
-    {
-        Ok(resume) => resume,
-        Err(message) => return err(StatusCode::BAD_REQUEST, &message),
-    };
-
-    let who = match super::queue::principal_of(&state, &headers).await {
-        Ok(p) => p,
-        Err(resp) => return resp,
-    };
-    // Compile and validate BEFORE anything is written or dispatched, so a request that cannot render
-    // leaves the project exactly as it was.
-    let prepared = match prepare_retake(
-        &state,
-        RetakeDispatch {
-            project_id: &id,
-            timeline: &timeline,
-            request_val,
-            resume_job_id: &resume_job_id,
-            segment: body.segment,
-            tier,
-            engine,
-            proxy_overrides: project.metadata.get("proxy_render"),
-        },
-    )
-    .await
-    {
-        Ok(prepared) => prepared,
-        Err(message) => return err(StatusCode::BAD_REQUEST, &message),
-    };
-
-    // Persist the content overrides back into the saved timeline (default) so retakes stack. This
-    // happens BEFORE the dispatch and its outcome DECIDES the dispatch: the render is compiled from
-    // the overrides, so a conflict means the saved timeline is not the one about to be rendered.
-    // Answering 202 with the live version (which is what this did) handed the caller a valid token
-    // for a document it does not have — its next autosave then passed the CAS and blind-overwrote
-    // the peer, which is the exact lost update the CAS exists to prevent. Conflict is now a 409 with
-    // nothing dispatched: the client reconciles and asks again.
-    let mut version = project.version;
-    if body.persist {
-        match repo::update(
-            &state.db,
-            &id,
-            &project.name,
-            &timeline,
-            &project.metadata,
-            project.version,
-        )
-        .await
-        {
-            Ok(outcome) => match retake_may_dispatch(&outcome) {
-                Some(current) => version = current,
-                None => return update_response(outcome),
-            },
-            Err(e) => {
-                warn!(error = %e, "director retake: persist failed");
-                return err(StatusCode::INTERNAL_SERVER_ERROR, "persist failed");
-            }
-        }
-    }
-
-    let job_id = match spawn_retake(
-        &state,
-        &who,
-        crate::routes::queue::QueueOptions::from_headers(&headers),
-        prepared,
-    )
-    .await
-    {
-        Ok(job_id) => job_id,
-        Err(message) => return err(StatusCode::BAD_REQUEST, &message),
-    };
-
-    // Stamp the render onto the project so a following retake can resolve its banked dir + the
-    // editor can reconnect after a reload. Server-owned keys, so this goes through `patch_metadata`
-    // whether or not the timeline was persisted: it must not move the version (the editor authored
-    // nothing) and it must not be droppable by the next client PUT. The `last_*` stamps describe the
-    // FINAL chain only — pointing them at a proxy chain would make a later final retake resume from
-    // low-res latents.
-    let stamp = if tier == "final" {
-        json!({
-            "last_job_id": job_id,
-            "last_run_at": now_rfc3339(),
-            "last_server_job_id": resume_job_id,
-            // Which store that id lives in. Without it the stamp is an opaque string that outlives
-            // the engine picker, and `resolve_resume_job_id_for_tier` would hand it to whichever
-            // engine the project is on now — see `0039`.
-            "last_server_engine": engine,
-            "last_retake_segment": body.segment,
-        })
-    } else {
-        json!({ "last_run_at": now_rfc3339() })
-    };
-    if let Err(e) = repo::patch_metadata(&state.db, &id, &stamp).await {
-        warn!(error = %e, "director retake: metadata stamp failed");
-    }
-
-    (
-        StatusCode::ACCEPTED,
-        Json(json!({
-            "job_id": job_id,
-            "status": "queued",
-            "tier": tier,
-            "retake_segment": body.segment,
-            "resume_job_id": resume_job_id,
-            "version": version,
-        })),
-    )
-        .into_response()
+    retake_segment_h3(state, &headers, id, tier, body, project).await
 }
 
 /// `POST …/projects/{id}/retake` for an H3 project — re-render the GENERATION containing the
@@ -2796,10 +2101,8 @@ async fn retake_segment(
 /// `<scenetrans>`, loses the prose identity carry between shots, and adds a seam that is never
 /// frame-exact. So the caller names a shot and the generation holding it is what re-renders.
 ///
-/// Structurally different from the LTX retake in the other direction too. LTX reloads the banked
-/// prefix `[0, k)`, re-renders shot `k` and splices the banked tail back end-pinned; there is no
-/// splice here, so `resume_job_id` is a category error rather than an unsupported option, and
-/// nothing downstream of the retaken generation is touched or invalidated.
+/// Nothing downstream of the retaken generation is touched or invalidated, and there is no splice,
+/// so `resume_job_id` is a category error rather than an unsupported option.
 ///
 /// The job is tagged with `shot_offset = g` so the harvest files its `seg_0` as project unit `g`
 /// rather than 0, and skips the stitched-cut take (a one-generation "timeline" is not the project's
@@ -2832,7 +2135,7 @@ async fn retake_segment_h3(
         );
     }
 
-    // Apply the overrides to a mutable copy, exactly as the LTX path does, so retakes stack.
+    // Apply the overrides to a mutable copy, so retakes stack.
     //
     // The overrides land on the TIMELINE CLIP, not on the compiled request: the clip is what the
     // packer reads, and a per-generation prompt is composed from the clips it packed. Writing to a
@@ -2869,8 +2172,7 @@ async fn retake_segment_h3(
         );
     }
     // An image override is the shot's opening frame (`fl2va`'s first keyframe), stored inline on
-    // the clip — there is no `assets.seg_images_b64` sidecar array to keep in step, as there is on
-    // LTX. An empty string clears it back to `t2va`.
+    // the clip. An empty string clears it back to `t2va`.
     //
     // ⚠️ On H3 this is a property of the GENERATION, not of the shot: FL2VA's `frame_index` accepts
     // only `[0]`, `[-1]` and `[0,-1]`, so an opener pins t=0 of the whole render. Setting one on a
@@ -2896,8 +2198,7 @@ async fn retake_segment_h3(
         request.remove("generations");
     }
 
-    // Persist BEFORE dispatch, and let the CAS outcome decide whether to dispatch — same rule as the
-    // LTX path: the render is compiled from these overrides, so a conflict means the saved timeline
+    // Persist BEFORE dispatch, and let the CAS outcome decide whether to dispatch: the render is compiled from these overrides, so a conflict means the saved timeline
     // is not the one about to render.
     let mut version = project.version;
     if body.persist {
@@ -2983,7 +2284,7 @@ async fn retake_segment_h3(
             // start (no continuation in the doc, or nothing banked to pin to — `dropped` says
             // which). NOT a resume: the pin is conditioning, never a spliced prefix.
             "continuation_from": continuation_from,
-            // Constant null, and present on purpose: an LTX-shaped client parses this response
+            // Constant null, and present on purpose: an older client parses this response
             // unchanged, and there is no banked prefix to splice here.
             "resume_job_id": Value::Null,
             "version": version,
@@ -3487,334 +2788,6 @@ fn retake_may_dispatch(outcome: &repo::UpdateOutcome) -> Option<i64> {
     }
 }
 
-/// Whether a caller-supplied `resume_job_id` may be used for this project + tier.
-///
-/// The body value used to be trusted verbatim, short-circuiting before any check: a proxy retake
-/// could be pointed at the FINAL chain's bank (appending low-res latents onto high-res ones — the
-/// exact failure the tier split exists to prevent) or at another project's latents entirely. An id
-/// is acceptable only if this project banked it in THIS tier ON THIS ENGINE, or if it is the engine
-/// chain of a job the store still holds for this project + tier + engine — which is the window
-/// between a render finishing and its harvest recording the row, i.e. exactly when the editor
-/// retakes the shot it just watched. The engine half is `0039`: the editor persists its resume
-/// target in the saved document, so a project switched to another engine keeps quoting the previous
-/// one's id until something refuses it.
-fn explicit_resume_allowed(
-    explicit: &str,
-    banked: &[String],
-    jobs: &[(String, crate::ltx_jobs::LtxJob)],
-    project_id: &str,
-    tier: &str,
-    engine: &str,
-) -> bool {
-    banked.iter().any(|id| id == explicit)
-        || jobs.iter().any(|(_, j)| {
-            j.director_project_id.as_deref() == Some(project_id)
-                && j.director_tier.as_deref() == Some(tier)
-                && j.engine_name() == engine
-                && j.server_job_id.as_deref() == Some(explicit)
-        })
-}
-
-/// The banked render a retake reloads its prefix from: a (validated) explicit id → the chain THIS
-/// TIER'S FIRST SHOT was banked out of → that tier's newest banked chain → for `final` only, the
-/// project's server-stamped chain. `Err` carries the 400 the caller owes the client.
-///
-/// 🔴 Shot 0's chain rather than the newest one, and it is the same rule the client applies in
-/// `web/src/lib/director/renders.ts::bankedResumeTarget`: the engine composes `"<job>:<segment>"`
-/// and walks from segment 0, so an id whose bank starts at shot 5 — which is what a continue mints
-/// — answers a 400 to the next resume. The retake path survives a wrong pick here because
-/// [`restore_selected_takes`] names every shot's own bank, but a prefix shot whose row predates the
-/// `latent_job_id` column has no entry there and falls through to this id.
-///
-/// The proxy tier is a SEPARATE chain with its own banked latents at its own resolution, so for
-/// anything but `final` the authoritative source is the `latent_job_id` recorded on that tier's own
-/// takes, and the `last_*` stamps (which only ever describe the final chain) are not consulted.
-pub(crate) async fn resolve_resume_job_id_for_tier(
-    state: &AppState,
-    project_id: &str,
-    metadata: &Value,
-    tier: &str,
-    engine: &str,
-    explicit: Option<&str>,
-) -> std::result::Result<String, String> {
-    // Every chain THIS ENGINE banked in this tier, newest first. It is the ACCEPTANCE set for an
-    // explicit id, and the fallback when shot 0 cannot answer.
-    //
-    // 🔴 Engine-scoped, and that is the whole of `0039`, which now carries the WHOLE of the
-    // LTX-2.3 retirement with it. Rows banked as `'ltx'` name latents in a service that no longer
-    // exists; a project resolves as `ltx25`, so those rows do not match here and cannot be adopted
-    // as a chain. Handing one over instead is not a warning — the engine takes the id, queues, and
-    // 404s after the full wait. Nothing anywhere may rewrite a stored `'ltx'` into `'ltx25'`.
-    let banked: Vec<String> =
-        repo_renders::latent_chains_by_project_tier(&state.db, project_id, tier)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|c| c.is(engine))
-            .map(|c| c.id)
-            .collect();
-    if let Some(explicit) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
-        if explicit_resume_allowed(
-            explicit,
-            &banked,
-            &state.ltx_jobs.list(),
-            project_id,
-            tier,
-            engine,
-        ) {
-            return Ok(explicit.to_string());
-        }
-        return Err(format!(
-            "resume_job_id is not a banked {tier}-tier {engine} render of this project"
-        ));
-    }
-    if let Ok(Some(id)) =
-        repo_renders::first_shot_latent_job_id(&state.db, project_id, tier, engine).await
-    {
-        return Ok(id);
-    }
-    // Shot 0 predates the `latent_job_id` column (or was never banked). The newest chain THIS
-    // ENGINE banked is the only thing left to name — it may start past shot 0 and be refused, which
-    // is a better answer than a chain from a store that is not there.
-    if let Some(id) = banked.into_iter().next() {
-        return Ok(id);
-    }
-    // The last resort: a stamp left by an earlier retake, which predates the render rows on a
-    // project that has only ever retaken. It carries `last_server_engine` for the same reason the
-    // rows carry `engine` — the stamp outlives the engine it was made on, and a stamp that cannot
-    // name its own engine is not evidence about this one.
-    if tier == "final"
-        && let Some(id) = metadata
-            .get("last_server_job_id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .filter(|_| metadata.get("last_server_engine").and_then(Value::as_str) == Some(engine))
-            .map(String::from)
-            .or_else(|| {
-                metadata
-                    .get("last_job_id")
-                    .and_then(Value::as_str)
-                    .and_then(|jid| state.ltx_jobs.get(jid))
-                    .filter(|j| j.engine_name() == engine)
-                    .and_then(|j| j.server_job_id)
-            })
-    {
-        return Ok(id);
-    }
-    Err("no banked render to retake from — run the project first".into())
-}
-
-/// Compile an (already-mutated) timeline request into the wire type + its asset bytes, validating
-/// everything the render needs. Shared by the retake endpoint and the vision critic's auto-retake so
-/// there is exactly one description of what a retake dispatch is.
-///
-/// Separate from [`spawn_retake`] on purpose: preparing is the only step that can fail, so a caller
-/// can validate, then take its conditional write, then dispatch — and a rejected write leaves
-/// nothing rendering and nothing half-persisted.
-///
-/// `resume_job_id` is per-dispatch and deliberately not written back into the saved request — a
-/// later `/run` must remain a fresh full render.
-///
-/// `tier` decides BOTH which tier the result is harvested into and how the request is shaped: the
-/// saved timeline request is always the final-tier one, so a proxy retake has to be brought back
-/// down to the proxy geometry that tier was actually rendered at (recorded as `proxy_render` on the
-/// project when a proxy render is submitted). Without that a "cheap preview re-roll" would silently
-/// cost a full-resolution render AND land in the wrong tier.
-pub(crate) struct RetakeDispatch<'a> {
-    pub project_id: &'a str,
-    pub timeline: &'a Value,
-    pub request_val: Value,
-    pub resume_job_id: &'a str,
-    pub segment: usize,
-    pub tier: &'a str,
-    /// Which LTX engine renders it (`ltx` or `ltx25`). Recorded on the JOB, because it picks the
-    /// client that submits, polls, cancels and re-attaches, and the container every file is named
-    /// with. Both engines bank, and both take the same three request fields; they differ in whether
-    /// the tail is re-pinned, which is a fact about the OUTPUT and lands via `job_is_partial`.
-    pub engine: &'a str,
-    pub proxy_overrides: Option<&'a Value>,
-}
-
-/// A retake that has passed every check and is ready to be handed to the renderer.
-pub(crate) struct PreparedRetake {
-    project_id: String,
-    tier: String,
-    segment: usize,
-    engine: String,
-    gen_req: LtxVideoGenerateRequest,
-    /// Bytes behind the `part:<name>` markers in `gen_req` (§3).
-    staged: director_assets::StagedParts,
-    prompts: Vec<String>,
-    parts: RenderAssets,
-}
-
-pub(crate) async fn prepare_retake(
-    state: &AppState,
-    d: RetakeDispatch<'_>,
-) -> std::result::Result<PreparedRetake, String> {
-    let RetakeDispatch {
-        project_id,
-        timeline,
-        mut request_val,
-        resume_job_id,
-        segment,
-        tier,
-        engine,
-        proxy_overrides,
-    } = d;
-    if tier != "final" {
-        let Some(overrides) = proxy_overrides.filter(|v| v.is_object()) else {
-            return Err(format!(
-                "no recorded {tier}-tier render geometry for this project — render that tier once first"
-            ));
-        };
-        let Some(request) = request_val.as_object_mut() else {
-            return Err("invalid render request in timeline".into());
-        };
-        apply_proxy_geometry(request, overrides);
-    }
-    // Staged rather than expanded (§3, §4.3): part names derive from the CONTENT HASH, so a
-    // retake presents byte-identical conditioning inputs to the bank by construction, and a
-    // character reference used across ten shots is one upload instead of ten base64 copies.
-    let staged = match director_assets::stage_refs(
-        state.director_assets_dir.as_ref(),
-        &mut request_val,
-        "a_",
-    )
-    .await
-    {
-        Ok(staged) => staged,
-        Err(missing) => {
-            warn!(project = %project_id, missing = ?missing, "director retake: unresolved asset refs");
-            return Err(director_assets::missing_refs_message(&missing));
-        }
-    };
-    let mut gen_req: LtxVideoGenerateRequest = match serde_json::from_value(request_val) {
-        Ok(r) => r,
-        Err(e) => {
-            warn!(error = %e, "director retake: bad request doc");
-            return Err("invalid render request in timeline".into());
-        }
-    };
-    gen_req.resume_job_id = Some(resume_job_id.to_string());
-    apply_engine_delivery_limits(&mut gen_req);
-
-    restore_selected_takes(
-        state,
-        project_id,
-        tier,
-        engine,
-        &mut gen_req.segments,
-        Some(segment),
-    )
-    .await;
-
-    let prompts: Vec<String> = gen_req
-        .segments
-        .iter()
-        .map(|s| s.prompt.trim().to_string())
-        .filter(|p| !p.is_empty())
-        .collect();
-    if prompts.is_empty() {
-        return Err("at least one segment prompt is required".into());
-    }
-
-    // Decode the inline assets from the mutated timeline (so a new scene image is picked up).
-    let assets = timeline.get("assets").cloned().unwrap_or(json!({}));
-    let parts = match decode_assets(state.director_assets_dir.as_ref(), &assets).await {
-        Ok(parts) => parts,
-        Err(faults) => {
-            warn!(project = %project_id, faults = %faults, "director retake: unusable assets");
-            return Err(faults);
-        }
-    };
-
-    Ok(PreparedRetake {
-        project_id: project_id.to_string(),
-        tier: tier.to_string(),
-        segment,
-        engine: engine.to_string(),
-        gen_req,
-        staged,
-        prompts,
-        parts,
-    })
-}
-
-/// Register a Director job for a prepared retake and put it on the queue. Returns the koblem job id.
-///
-/// A retake is its OWN job, correctly — one shot re-rendered against the banked prefix — where a
-/// full run stays one enqueue for the whole cut.
-pub(crate) async fn spawn_retake(
-    state: &AppState,
-    who: &crate::auth::Principal,
-    opts: crate::routes::queue::QueueOptions,
-    prepared: PreparedRetake,
-) -> Result<String, String> {
-    let PreparedRetake {
-        project_id,
-        tier,
-        segment,
-        engine,
-        gen_req,
-        staged,
-        prompts,
-        parts,
-    } = prepared;
-    let (image_part, audio_part, bgm_part, seg_image_parts, seg_v2v_parts) = parts;
-
-    // No shot offset on LTX: a retake keeps the caller's own segment numbering, so its takes file
-    // at their own index. Whether the OUTPUT is the whole timeline is the engine's to report — it
-    // is not, since 2.5 does not splice the tail back — see `job_is_partial`.
-    let job_id = state.ltx_jobs.create_director_on(
-        prompts.len() as u32,
-        prompts,
-        project_id.clone(),
-        tier.clone(),
-        Some(engine),
-        None,
-    );
-    let save_clip = gen_req.save_clip;
-    let compiled = super::ltx_video::compile_ltx_chain(
-        state,
-        gen_req,
-        &staged,
-        image_part,
-        audio_part,
-        bgm_part,
-        seg_image_parts,
-        seg_v2v_parts,
-        // No multipart parts on this path: a saved timeline carries each shot's audio inline as
-        // `segments[i].audio_b64`, which the compile decodes itself.
-        Vec::new(),
-        Some(segment as u32),
-    )
-    .await?;
-
-    // A retake adds a take to one shot + a new stitched cut — keep every other shot's persisted
-    // takes (wipe = false). And no critique: the critic's own re-rolls come through here, so
-    // chaining a review off one would recurse.
-    super::ltx_video::enqueue_ltx(
-        state,
-        who,
-        compiled,
-        super::ltx_video::LtxDispatch {
-            job_id,
-            director_project_id: Some(project_id),
-            director_tier: Some(tier),
-            director_shot_offset: None,
-            director_wipe: false,
-            director_critique: false,
-            save_clip,
-        },
-        // 🔴 Stays `default()` where `/run` reads the caller's `X-Queue-*`: this helper is shared
-        // with the critic's auto-retake, which has no request and no headers to read.
-        opts,
-    )
-    .await
-    .map_err(|(_, msg)| msg)
-}
-
 /// Current time as an RFC3339 string (best-effort; used only for a UI hint).
 fn now_rfc3339() -> String {
     time::OffsetDateTime::now_utc()
@@ -3839,11 +2812,9 @@ pub(crate) fn project_render_dir(state: &AppState, project_id: &str) -> Option<s
 
 /// The container extension a persisted take is written with, from its recorded MIME.
 ///
-/// 🔴 Two engines, two containers: ltx-video delivers VP9-in-webm, the MiniMax-H3 shim delivers
-/// **x265-in-mp4** (`H3_OUTPUT_CODEC=libx265_8`, CRF 8 — WanGP's own `libx264_8` default is CRF 23
-/// and too lossy for a master). This is not a naming preference: **webm cannot carry HEVC**, so an
-/// H3 take under a `.webm` name breaks `rebuild_cut`'s `ffmpeg -c copy` concat with a mux error
-/// that says nothing about where the wrong name came from.
+/// 🔴 The MiniMax-H3 shim delivers **x265-in-mp4** (`H3_OUTPUT_CODEC=libx265_8`), and **webm cannot
+/// carry HEVC**, so an H3 take under a `.webm` name breaks `rebuild_cut`'s `ffmpeg -c copy` concat
+/// with a mux error that says nothing about where the wrong name came from. Old LTX takes are webm.
 ///
 /// Keyed off the MIME rather than the engine so a row read back from `director_shot_renders` — long
 /// after its job left the store — still knows what it is.
@@ -3855,8 +2826,7 @@ fn container_ext(content_type: &str) -> &'static str {
     }
 }
 
-/// The two persisted render tiers. `proxy` = cheap preview stream (small/few-steps, with audio +
-/// LoRAs); `final` = full-res. Anything else is rejected so a bad `tier` can't spawn phantom rows.
+/// The two persisted render tiers. `proxy` = cheap preview stream; `final` = full-res. Anything else is rejected so a bad `tier` can't spawn phantom rows.
 pub(crate) fn normalize_tier(tier: &str) -> Option<&'static str> {
     match tier {
         "proxy" => Some("proxy"),
@@ -3904,110 +2874,16 @@ struct HarvestScope {
     wipe: bool,
 }
 
-/// 🔴 Point each shot this render RESTORES at the take the USER PICKED, rather than at whatever the
-/// single `resume_job_id` bank happens to hold.
+/// 🔴 Two separate questions, and one flag answering both is what went wrong before.
 ///
-/// This is the reported bug: "pick a take → render again → it forgot the one I picked". One
-/// `resume_job_id` names one bank and that bank is the LAST roll of every shot, so selecting an
-/// older take gave a correct video immediately and then silently lost it on the next retake of any
-/// other shot. The engine composes the key itself from `"<job id>:<index>"` and 400s on one it
-/// cannot resolve, so `by_shot` carries JOB ids and no key is ever minted here.
+/// Are the bytes at `/media` the project's cut? Not on a retake, which renders project unit `k` as its
+/// own unit 0 and says so with an OFFSET, and not on a full render whose concatenation failed, where
+/// `/media` is unit 0 alone ([`LtxJob::delivers_fragment`]).
 ///
-/// 🔴 TWO INDEX SPACES. `by_shot` is keyed by the PROMPT-FILTERED index (empty-prompt shots are
-/// never rendered or banked), which is also the engine's own numbering; `segments` is RAW. Walking
-/// both together is what keeps them aligned — indexing the raw array by a filtered index attaches a
-/// take to the wrong shot on any project with a blank shot in it.
-///
-/// The retaken shot is left alone: it is re-rendered, so it has no take to restore. Shots whose
-/// selected take predates the `latent_job_id` column — or was banked by an engine other than the one
-/// now rendering (`0039`) — are absent from `by_shot` and keep the chain default rather than being
-/// guessed at.
-///
-/// ⚠️ A RETAKE marks the prefix only, and nothing after the retaken shot. The field names the take
-/// a shot this request does not render is RESTORED from; LTX-2.5 renders one shot and restores only
-/// [0, k), so its tail is not restored — it is left alone. Naming a take there is a claim the engine
-/// answers with a warning saying that take is "replaced", which is not what happens either. A
-/// CONTINUE marks everything banked, because every one of those shots really is restored.
-///
-/// 🔴 `retake: None` is that continue, and it is the reason this is not retake-only. A continue
-/// names one `resume_job_id`, and that id resolves only the segments THAT job banked: a chain of
-/// continues leaves shots 0-4 in job A's bank and 5-6 in job B's, and no single id addresses both
-/// — the bank is a flat `"<job>:<segment>"` store with no aliasing, so the second continue 400s on
-/// a missing segment 0. Naming each shot's own bank makes the chain length irrelevant, and restores
-/// the picked take on a continue rather than only on a retake.
-fn apply_selected_takes(
-    segments: &mut [koblem_client::types::LtxSegment],
-    by_shot: &std::collections::HashMap<i32, String>,
-    retaken_raw: Option<usize>,
-) {
-    let restores_tail = retaken_raw.is_none();
-    let mut filtered = 0i32;
-    let mut past_retake = false;
-    for (raw, seg) in segments.iter_mut().enumerate() {
-        if seg.prompt.trim().is_empty() {
-            continue;
-        }
-        if Some(raw) == retaken_raw {
-            past_retake = true;
-        } else if (restores_tail || !past_retake)
-            && let Some(bank) = by_shot.get(&filtered)
-        {
-            seg.bank_job_id = Some(bank.clone());
-        }
-        filtered += 1;
-    }
-}
-
-/// Point every shot a resuming render RESTORES at the take the user picked, from the project's own
-/// rows. The one entry point for both dispatch shapes — [`prepare_retake`] and the Director's
-/// continue through `/ltx-video/generate` — so the two cannot drift into two answers for "which
-/// banked take is this shot".
-///
-/// Only ever called alongside a `resume_job_id`: the engine 400s on a `bank_job_id` in a request
-/// that resumes nothing, because a caller sending one has picked a specific take and rendering a
-/// fresh roll instead is the exact failure the field exists to prevent.
-pub(crate) async fn restore_selected_takes(
-    state: &AppState,
-    project_id: &str,
-    tier: &str,
-    engine: &str,
-    segments: &mut [koblem_client::types::LtxSegment],
-    retake: Option<usize>,
-) {
-    match repo_renders::selected_bank_ids(&state.db, project_id, tier, engine).await {
-        Ok(banks) => apply_selected_takes(segments, &banks.into_iter().collect(), retake),
-        Err(e) => {
-            // Not fatal: without per-shot banks the render degrades to the old single-bank
-            // behaviour, which is what every retake did before this. Worth a line, though —
-            // it means the take the user picked may not be the one that comes back.
-            warn!(error = %e, project = %project_id, tier,
-                  "director resume: could not read per-shot take selection; \
-                   falling back to the single resume bank");
-        }
-    }
-}
-
-/// 🔴 THE TWO ENGINES SAY "PARTIAL" DIFFERENTLY, AND ONLY ONE OF THEM SHIFTS.
-///
-/// H3's retake renders project unit `k` as its own unit 0, so an OFFSET is what makes it partial
-/// there. `ltx25` does not shift — a resume or a retake keeps the caller's own segment numbering, so
-/// its takes file at their own index — but `/media` is still only the shots inside the window, and
-/// the engine says so in `result.job_is_partial`. Reading the offset alone would file that fragment
-/// as the project's stitched cut, replacing a good full cut with the two shots a resume re-rendered.
-/// [`LtxJob::delivers_fragment`] is the one place the two are put together, so the status body a
-/// watching client adopts and this harvest cannot answer differently.
-///
-/// The same flag is set by a FULL render whose concatenation failed, where `/media` is unit 0 alone.
-/// Same consequence for the CUT — those bytes are not it — and the opposite one for the SWAP.
-///
-/// 🔴 A windowed render must never swap: the wipe drops every row this job did not write, and such a
-/// job holds a take for the window only, so a resume with `wipe` would delete precisely the shots it
-/// restored from the bank. A full render whose stitch died is not that: it rendered every shot, and
-/// refusing it the swap leaves the PREVIOUS render's trailing rows in place — on a timeline that got
-/// shorter, `selected_shots` then rebuilds an over-long cut out of shots the author deleted. Reading
-/// one flag for both questions is what produced that, and [`LtxJob::renders_subrange`] is the one
-/// that answers this one. The caller passes `wipe` from the dispatch it made; the engine's own
-/// account of what it rendered is what may take it away.
+/// May this harvest drop the rows it did not write? Never on a retake, which holds a take for one unit
+/// only. But a full render whose stitch died rendered every shot, and refusing it the swap leaves the
+/// PREVIOUS render's trailing rows in place — on a timeline that got shorter, `selected_shots` then
+/// rebuilds an over-long cut out of shots the author deleted ([`LtxJob::renders_subrange`]).
 fn harvest_scope(job: &crate::ltx_jobs::LtxJob, requested_wipe: bool) -> HarvestScope {
     HarvestScope {
         shot_offset: job.director_shot_offset.unwrap_or(0),
@@ -4070,12 +2946,8 @@ pub(crate) async fn harvest_director_renders(
         Vec::new()
     };
 
-    // The fallback follows the ENGINE, not a constant: the H3 shim delivers x265-in-mp4 and ltx25
-    // delivers h264-in-mp4 (ComfyUI's only audio-carrying save node is `SaveVideo`, whose format
-    // enum is `["auto","mp4"]`), and webm cannot carry either — so a webm fallback on one of those
-    // jobs would name every take wrongly and only fail later, at the `ffmpeg -c copy` concat that
-    // rebuilds the cut. One source of truth: `LtxJob::clip_ext`, the same function the job store
-    // named the files with.
+    // One source of truth for the fallback: `LtxJob::clip_ext`, the same function the job store named
+    // the files with.
     let content_type = job
         .content_type
         .clone()
@@ -4142,19 +3014,16 @@ pub(crate) async fn harvest_director_renders(
             .get(p.segment_index as usize)
             .map(String::as_str)
             .unwrap_or("");
-        // This unit's latent-bank key, as the poll body reported it (`generations[].bank_key` on H3,
-        // `segments[].bank_key` on ltx25 → `LtxJob::bank_keys`). Matched on the JOB's own unit
+        // This unit's latent-bank key, as the poll body reported it (`generations[].bank_key` →
+        // `LtxJob::bank_keys`). Matched on the JOB's own unit
         // index, the same space `segment_index` is in — `shot_offset` maps into project space and
         // must not be applied here, or an H3 retake (offset = its generation) would look up a key
         // its one-generation job never had.
         //
-        // Stored so a later render can name THIS take rather than whichever was rolled last. On H3
-        // it is what a retake of the next generation pins `continuation.from` to; without it the
+        // Stored so a later render can name THIS take rather than whichever was rolled last. It
+        // is what a retake of the next generation pins `continuation.from` to; without it the
         // retake's `"prev"` resolves against a job holding one generation, i.e. nothing (see
-        // `h3_single_generation_chain`). On ltx25 the key is `"<engine job id>:<segment index>"` and
-        // the shim composes it itself from `segments[i].bank_job_id` — so what a resume or a retake
-        // actually sends is the JOB half, `latent_job_id`, and this row is the record that the
-        // engine really did bank this shot. Absent on the C++ LTX engine, which banks by job dir.
+        // `h3_single_generation_chain`).
         let bank_key = job
             .bank_keys
             .iter()
@@ -4232,8 +3101,6 @@ pub(crate) async fn harvest_director_renders(
     //
     // Written unconditionally, empty list included: the empty write is what CLEARS a previous run's
     // banner, and a stamp that only ever appeared would leave a fixed problem on screen forever.
-    // An LTX job has no delivery warnings and so clears it too, which is correct — the banner
-    // describes the last render of this project, whatever engine ran it.
     if let Err(e) = repo::patch_metadata(
         &state.db,
         &project_id,
@@ -4300,13 +3167,8 @@ pub(crate) async fn harvest_director_renders(
         if kept.iter().any(|k| k.id == chain.id) || latent_job_id == Some(chain.id.as_str()) {
             continue;
         }
-        // Same intent on every engine, different route and different stakes. The C++ LTX engine
-        // drops a banked latent chain from its never-swept persist store. On H3 and ltx25 the job
-        // dir holds staged references and the per-unit clips, so this is housekeeping — neither
-        // engine's LATENT bank is reachable by job id, and both bound theirs by bytes with their own
-        // newest-first-keep sweep. Routed by the engine that BANKED the chain, not by the one now
-        // harvesting: a wipe after an engine switch replaces the previous engine's rows, and asking
-        // the new container about them is a 404 that leaves the old dirs behind.
+        // Housekeeping: the job dir holds staged references and the per-unit clips. Routed by the
+        // engine that BANKED the chain, since a wipe can replace rows an LTX render left behind.
         let owner = chain.engine.as_deref().unwrap_or_else(|| job.engine_name());
         if let Err(e) = drop_engine_job(&state, owner, &chain.id).await {
             warn!(error = %e, project = %project_id, tier, job = %chain.id, engine = owner, "director harvest: engine job cleanup failed");
@@ -5021,8 +3883,8 @@ async fn select_take(
 /// sequence of the per-shot clips it delivered (each already trimmed of its continuation overlap),
 /// so joining the selected takes reproduces it.
 ///
-/// 🔴 That "already trimmed" is a property of how the takes were FETCHED, not of the takes. On LTX
-/// the engine trims each window itself. On H3 the per-generation route serves the UNTRIMMED render
+/// 🔴 That "already trimmed" is a property of how the takes were FETCHED, not of the takes. The
+/// per-generation route serves the UNTRIMMED render
 /// by default — deliberately, because the latent bank and the pixel tail must see every frame — and
 /// with the overlay anchor on (the locked continuation method) a continuation's frame 0 is a
 /// reproduction of the previous generation's LAST frame. Stream-copying those files together
@@ -5032,7 +3894,7 @@ async fn select_take(
 /// join-safe. Do not "optimise" that query away.
 ///
 /// What it deliberately does NOT do is re-render —
-/// picking an older take cannot rewind the engine's banked latents, and LTX is not bit-reproducible
+/// picking an older take cannot rewind the engine, which is not bit-reproducible
 /// from a seed anyway, so a "re-render the chosen take" button would quietly hand back a
 /// different clip.
 async fn rebuild_cut(
@@ -5471,32 +4333,19 @@ struct LyricWord {
 struct RefImage {
     /// Bare or `data:`-prefixed base64.
     image_b64: String,
-    #[serde(default)]
-    label: Option<String>,
 }
 
 /// `POST /api/v1/ltx-director/plan` body. Everything except `brief`/`ref_images`
-/// is optional; sensible LTX defaults fill the rest.
+/// is optional; sensible defaults fill the rest.
 #[derive(Debug, Deserialize)]
 struct PlanRequest {
     #[serde(default)]
     brief: String,
     #[serde(default)]
-    fps: Option<u32>,
-    #[serde(default)]
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
-    /// Base DiT variant. Left to the caller; the auto-director never selects the
-    /// `lipdub` variant — dialogue/singing uses native LTX joint-AV, not relip.
-    #[serde(default)]
-    model: Option<String>,
-    /// Runtime LoRAs to apply on top of `model`, each at its own strength. Passed straight
-    /// through to the compiled render spec. Empty → none. Unlike `model`, these are tunable
-    /// per render, at the cost of VRAM and sampling time per adapter.
-    #[serde(default)]
-    loras: Vec<LtxRuntimeLora>,
-    /// "none" | "voice" | "bgm" | "mixed". Drives the compiled `audio_source`.
+    /// "none" | "voice" | "bgm" | "mixed". Anything but "none" asks for word alignment.
     #[serde(default)]
     audio_kind: Option<String>,
     /// Song/voice track (bare or data-URI base64). When present and `lyrics` is
@@ -5506,12 +4355,6 @@ struct PlanRequest {
     /// Pre-aligned word timings (skip STT if supplied).
     #[serde(default)]
     lyrics: Vec<LyricWord>,
-    /// May the planner place Prompt Relay beats inside shots? `None`/true = yes. `false` = plan
-    /// every shot as one continuous action, for a project that wants plain single-prompt shots or
-    /// where the planner has been too beat-happy. Only governs what the model may SUGGEST — beats
-    /// already on the timeline are never touched by planning.
-    #[serde(default)]
-    beats: Option<bool>,
     /// Reference images fed to the VLM director + used as i2v scene frames.
     #[serde(default)]
     ref_images: Vec<RefImage>,
@@ -5534,13 +4377,7 @@ struct PlanRequest {
     /// verbatim into every shot they appear in. Empty ⇒ byte-identical to before.
     #[serde(default)]
     cast: Vec<LtxCastMember>,
-    /// Which engine these shots will render on — `"ltx"` (default) or `"h3"`. Governs the PROMPT
-    /// CONVENTIONS the planner is given, nothing else: H3 packs shots into GENERATIONS and cuts
-    /// freely inside one, LTX composes continuations with beats. See `routes::h3_prompting`.
-    #[serde(default)]
-    engine: Option<String>,
-    /// H3 only: the project's omni references, IN ORDER, so the planner can name the ones each shot
-    /// is about. Ignored on LTX (whose identity refs cannot be addressed by name at all).
+    /// The project's omni references, IN ORDER, so the planner can name the ones each shot is about.
     #[serde(default)]
     h3_references: Vec<crate::routes::h3_prompting::H3RefBrief>,
 }
@@ -5555,23 +4392,19 @@ struct LlmShot {
     #[serde(default)]
     seconds: Option<f64>,
     /// What the planner writes per shot, which the per-shot Draft path later expands into the full
-    /// prompt. On LTX a terse one-liner; on H3 the render's whole shooting script, which the H3
-    /// schema calls `description` — see `h3_prompting::director_system_prompt` for why the
-    /// one-liner was retired there.
+    /// prompt: the render's whole shooting script, which the H3 schema calls `description`.
     #[serde(default, alias = "description")]
     idea: String,
-    /// H3 only: the one plain sentence the timeline shows for the render. The `idea` is now far too
+    /// The one plain sentence the timeline shows for the render. The `idea` is now far too
     /// long to scan, so the planner writes the label alongside it.
     #[serde(default)]
     gist: Option<String>,
-    /// H3 only: what this shot SOUNDS like, in a few words.
+    /// What this shot SOUNDS like, in a few words.
     ///
-    /// H3 generates the soundtrack per shot from noise, so audio is a per-shot authoring decision
-    /// with no LTX equivalent — on LTX the track is supplied once for the whole timeline and the
-    /// planner has nothing to say about it. Captured at plan time (rather than left to the
-    /// expansion pass) because it is a CONTINUITY decision: whether the score carries across a cut
-    /// is only visible when you can see the neighbouring shots, which is the planner's view and not
-    /// the per-shot writer's.
+    /// H3 generates the soundtrack per shot from noise, so audio is a per-shot authoring decision.
+    /// Captured at plan time (rather than left to the expansion pass) because it is a CONTINUITY
+    /// decision: whether the score carries across a cut is only visible when you can see the
+    /// neighbouring shots, which is the planner's view and not the per-shot writer's.
     #[serde(default)]
     audio: Option<String>,
     #[serde(default)]
@@ -5579,55 +4412,17 @@ struct LlmShot {
     /// Index into `ref_images` this shot renders from (i2v), or null (t2v).
     #[serde(default)]
     ref_image: Option<usize>,
-    /// Hard cut: this shot opens a NEW scene instead of flowing out of the previous shot's final
-    /// frame. Drives the clip's `new_scene` → the segment's `scene_cut`, and tells the Draft path
-    /// whether the shot BEFORE it must end on a continuation point.
-    #[serde(default)]
-    new_scene: Option<bool>,
-    /// Prompt Relay beats INSIDE this one continuous shot — emitted for a shot that contains a
-    /// distinct MOMENT rather than one continuous action. A single beat is kept and is the most
-    /// reliable shape there is; a shot with none renders as one prompt on the engine's
-    /// byte-identical null-mask path, which is still most shots.
-    #[serde(default)]
-    beats: Vec<LlmBeat>,
-}
-
-/// One beat the director placed inside a shot. `start_word` indexes the same transcript lane the
-/// shot cuts use, so a beat can land on a word onset for free; `seconds` is a plain
-/// offset-within-shot and is the right choice whenever there is no transcript, or the moment does
-/// not correspond to anything being said. Neither is privileged — a beat is an action at a time,
-/// not a caption on a word.
-#[derive(Debug, Deserialize)]
-struct LlmBeat {
-    #[serde(default)]
-    start_word: Option<usize>,
-    #[serde(default)]
-    seconds: Option<f64>,
-    /// The beat clause — what CHANGES at this moment. Never the setting; the shot prompt owns that.
-    #[serde(default)]
-    idea: String,
 }
 
 /// One chunk of the director's reply: the shots for this window plus a rolling recap the next
 /// window continues from (see [`run_director_llm`]).
 #[derive(Debug, Deserialize)]
 struct LlmChunk {
-    /// `renders` on H3, where a planned entry is a whole render.
+    /// `renders` in the reply contract: a planned entry is a whole render.
     #[serde(default, alias = "renders")]
     shots: Vec<LlmShot>,
     #[serde(default)]
     summary: Option<String>,
-}
-
-/// Convert a shot duration (seconds) to a VAE-valid LTX frame count: `8k+1`,
-/// floored at 9. Mirrors `ltx_video::frames_from_seconds` (kept local to avoid a
-/// cross-module pub leak). Used to derive a representative uniform
-/// `segment_frames` for the compiled render (per-clip variable frames are the
-/// GPU-gated follow-up; per-clip `seconds` is preserved for when it lands).
-fn frames_from_seconds(seconds: f64, fps: u32) -> u32 {
-    let raw = (seconds * fps as f64).round().max(1.0) as i64;
-    let k = (((raw - 1) as f64) / 8.0).round().max(1.0) as i64;
-    (k * 8 + 1) as u32
 }
 
 // 🔴 These used to be re-derived here — a second copy of the frame grid, the fps and the snap
@@ -5692,9 +4487,7 @@ fn partition_ranges(len: usize, n: usize) -> Vec<(usize, usize)> {
 /// visuals track what is sung/said when. The returned doc is drop-in for
 /// `POST /projects` (save) → `/projects/{id}/run` (render).
 ///
-/// Audio is native LTX joint-AV: dialogue/singing shots rely on LTX generating
-/// the audio + lipsync from its joint latent — the planner never routes through
-/// the `lipdub`/relip path (that was a Wan-VACE crutch for an audio-less model).
+/// H3 generates its own dialogue and soundtrack in the same denoise as the picture.
 async fn plan(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -5709,34 +4502,10 @@ async fn plan(
         return err(StatusCode::BAD_REQUEST, "brief or ref_images is required");
     }
 
-    // Which engine's PROMPT CONVENTIONS this plan is written for, and which engine the emitted doc
-    // says it is for. Both matter: the second is what stops auto-directing an H3 project from
-    // handing back a document that reads as LTX (the editor rebuilds its whole state from this doc,
-    // so an absent `engine` silently moves the project onto the other engine).
-    let engine = request_engine(req.engine.as_deref());
-    let h3 = engine == ENGINE_H3;
-    // 24 is not H3's default, it is its only value — the frame grid, the 4x temporal VAE and the
-    // 40 Hz audio latent rate are all defined at it, and the engine 400s anything else.
-    let fps = if h3 {
-        H3_FPS
-    } else {
-        req.fps.unwrap_or(24).clamp(8, 60)
-    };
     let width = req.width.unwrap_or(1280);
     let height = req.height.unwrap_or(704);
     let max_shots = req.max_shots.unwrap_or(16).clamp(1, 64) as usize;
     let story = req.story.clone().unwrap_or_default();
-    // 🔴 Taken from the request on BOTH engines. This used to be forced to "none" on H3, on the
-    // reasoning that H3 refuses every audio INPUT field — and the force did far more than it
-    // claimed. `audio_kind` is what gates the STT word-alignment below, so zeroing it here did not
-    // merely decline to send a track: it deleted the LYRIC LANE, and with it every shot cut that
-    // would have snapped to a word onset. An H3 music video planned this way cut on nothing.
-    //
-    // The premise was wrong anyway. H3 does take supplied audio — as a numbered `<Audio N>` omni
-    // reference, per generation (`minimax_h3_handler.validate_generative_settings` accepts
-    // `audio_prompt_type="A"`/`"AB"`). What it refuses is the LTX-shaped `audio_source` field, and
-    // that is handled where it belongs: the H3 branch below replaces the compiled request wholesale
-    // rather than sending a subset of the LTX one, so `audio_source` never reaches the engine.
     let audio_kind = req
         .audio_kind
         .as_deref()
@@ -5790,10 +4559,6 @@ async fn plan(
             ref_images: &req.ref_images,
             cast: &req.cast,
             max_shots,
-            // Prompt Relay is an LTX conditioning layout; the H3 route refuses `beats` outright, so
-            // a planner allowed to place them would produce a timeline that 400s at submit.
-            allow_beats: !h3 && req.beats.unwrap_or(true),
-            engine,
             h3_references: &req.h3_references,
         },
     )
@@ -5806,13 +4571,12 @@ async fn plan(
     //    shot starts at its word's onset and runs until the next shot's onset
     //    (last shot → end of the last word); without lyrics, use the LLM's own
     //    `seconds` (or an even split of target_seconds).
-    let mut durations = resolve_durations(&shots, &lyrics, req.target_seconds, fps);
-    // 🔴 On H3 a planned entry is a RENDER. With no transcript, an entry that forgot its length
-    // takes the full budget rather than the 4 s LTX fallback (the bug that made every render 4 s),
-    // and nothing leaves here outside what one generation can render. With a transcript the length
-    // is the gap between onsets, which the planner chose; it is kept, and the editor flags a
-    // render that runs over.
-    if h3 && lyrics.is_empty() {
+    let mut durations = resolve_durations(&shots, &lyrics, req.target_seconds);
+    // 🔴 A planned entry is a RENDER. With no transcript, an entry that forgot its length takes the
+    // full budget, and nothing leaves here outside what one generation can render. With a transcript
+    // the length is the gap between onsets, which the planner chose; it is kept, and the editor flags
+    // a render that runs over.
+    if lyrics.is_empty() {
         use crate::routes::h3_prompting::{MAX_GENERATION_SECONDS, MIN_GENERATION_SECONDS};
         for (d, shot) in durations.iter_mut().zip(&shots) {
             let want = shot.seconds.unwrap_or(MAX_GENERATION_SECONDS);
@@ -5820,9 +4584,8 @@ async fn plan(
         }
     }
 
-    // 4. Build clips + the compiled render request + inline assets.
+    // 4. Build the clips + inline assets.
     let mut clips: Vec<Value> = Vec::with_capacity(shots.len());
-    let mut segments: Vec<LtxSegment> = Vec::with_capacity(shots.len());
     let mut seg_images_b64: Vec<Value> = Vec::with_capacity(shots.len());
 
     // Stage 1 output: structure + a light idea per shot. `prompt` stays EMPTY — the per-shot Draft
@@ -5850,71 +4613,11 @@ async fn plan(
                 .await,
             );
         }
-        // An i2v shot already renders fresh from its own frame, so the flag is only meaningful on a
-        // plain t2v cut — and never on shot 0, which has nothing to continue from.
-        //
-        // On H3 it is unconditionally true past shot 0: shots share no latent state, so every
-        // boundary IS a hard cut whatever the planner said. Recording it as anything else would
-        // have the editor draw a continuation the render cannot produce.
-        let new_scene = if h3 {
-            i > 0
-        } else {
-            shot.new_scene.unwrap_or(false) && !is_i2v && i > 0
-        };
-
         let seg_image_val = match &image_b64 {
             Some(b) => Value::String(b.clone()),
             None => Value::Null,
         };
         let mode = if is_i2v { "i2v" } else { "t2v" };
-
-        // Prompt Relay beats. A beat's time comes from the transcript lane when the planner named a
-        // word, and from its own `seconds` otherwise — there is no requirement for the shot to have
-        // any transcript at all. Either way it ends up as an offset INSIDE this shot, which is what
-        // both the editor and the render compiler want.
-        //
-        // A SINGLE beat is kept. It used to be discarded as "nearly inert, its Voronoi cell is the
-        // whole shot" — true of the engine as it was, and fixed 2026-07-28 by capping the cell
-        // radius. A lone beat is now the cleanest case there is: GPU-measured, one beat at 4.0s of a
-        // 5s shot put its action exactly on 4.0s against a model that otherwise showed it from
-        // frame zero. Dropping it here would have thrown away the strongest configuration.
-        let shot_onset = shot.start_word.and_then(|w| lyrics.get(w)).map(|w| w.start);
-        let mut shot_beats: Vec<Value> = Vec::new();
-        for beat in shot.beats.iter().take(4) {
-            let text = beat.idea.trim();
-            if text.is_empty() {
-                continue;
-            }
-            let word = beat.start_word.and_then(|w| lyrics.get(w));
-            let offset = match (word.map(|w| w.start), shot_onset) {
-                (Some(absolute), Some(base)) => absolute - base,
-                _ => match beat.seconds {
-                    Some(s) => s,
-                    None => continue,
-                },
-            };
-            if !offset.is_finite() {
-                continue;
-            }
-            let mut value = json!({
-                "seconds": offset.clamp(0.0, (seconds - 0.1).max(0.0)),
-                "text": text,
-            });
-            if let Some(w) = word {
-                value["label"] = json!(w.text.trim());
-            }
-            shot_beats.push(value);
-        }
-        shot_beats.truncate(3);
-        let seg_beats: Vec<LtxBeat> = shot_beats
-            .iter()
-            .map(|b| LtxBeat {
-                seconds: b["seconds"].as_f64().unwrap_or(0.0),
-                text: b["text"].as_str().unwrap_or_default().to_string(),
-                strength: None,
-                window: None,
-            })
-            .collect();
 
         synopsis_list.push_str(&format!(
             "Shot {} [{mode} · {seconds:.0}s]: {idea}\n",
@@ -5928,8 +4631,8 @@ async fn plan(
             "seconds": seconds,
             "image_b64": image_b64,
             "keyframes": [],
-            "new_scene": new_scene,
-            "beats": shot_beats,
+            // Shots share no latent state, so every planned boundary is a hard cut.
+            "new_scene": i > 0,
         });
         if let Some(g) = shot
             .gist
@@ -5940,94 +4643,37 @@ async fn plan(
             clip["gist"] = json!(g);
         }
         // The shot's audio intent, carried onto the clip so the per-shot writer expands the sound
-        // the planner heard rather than inventing its own. H3 only — on LTX the field has no
-        // meaning and is omitted so an LTX doc stays byte-identical.
-        if h3
-            && let Some(a) = shot
-                .audio
-                .as_deref()
-                .map(str::trim)
-                .filter(|a| !a.is_empty())
+        // the planner heard rather than inventing its own.
+        if let Some(a) = shot
+            .audio
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
         {
             clip["h3_audio"] = json!(a);
         }
         clips.push(clip);
-        segments.push(LtxSegment {
-            prompt: String::new(),
-            seconds: Some(seconds),
-            image: is_i2v.then_some(LtxImageSource::Upload),
-            keyframes: None,
-            scene_cut: new_scene.then_some(true),
-            beats: (!seg_beats.is_empty()).then_some(seg_beats),
-            ..Default::default()
-        });
         seg_images_b64.push(seg_image_val);
     }
 
-    // Representative uniform segment_frames (median shot) — the run compiler emits
-    // one global frame count today; per-clip `seconds` is retained for the
-    // variable-frame follow-up.
+    // The editor derives its default shot length from this number (median shot).
     let mut sorted = durations.clone();
     sorted.sort_by(|a, b| a.total_cmp(b));
     let median = sorted[sorted.len() / 2];
-    // Each engine has its own VAE-valid grid — LTX `8k+1`, H3 `17n+5` — and the editor derives its
-    // default shot length from this number, so snapping to the wrong one puts every shot's UI
-    // duration a fraction out from what renders.
-    let segment_frames = if h3 {
-        h3_frames_from_seconds(median)
-    } else {
-        frames_from_seconds(median, fps)
-    };
+    let segment_frames = h3_frames_from_seconds(median);
 
-    let audio_source = match audio_kind.as_str() {
-        "voice" => LtxAudioSource::VoiceUpload,
-        "mixed" => LtxAudioSource::MixedUpload,
-        "bgm" => LtxAudioSource::BgmUpload,
-        _ => LtxAudioSource::None,
-    };
-
-    let request = LtxVideoGenerateRequest {
-        segments,
-        model: req.model.clone().filter(|m| !m.trim().is_empty()),
-        loras: req.loras.clone(),
-        // Director dims are the OUTPUT target; the profile sizes its base pass down from here.
-        width: Some(width),
-        height: Some(height),
-        dims_are_target: Some(true),
-        fps: Some(fps),
-        segment_frames: Some(segment_frames),
-        audio_source,
-        save_clip: true,
-        ..Default::default()
-    };
-    let mut request_val = match serde_json::to_value(&request) {
-        Ok(v) => v,
-        Err(e) => {
-            warn!(error = %e, "auto-director: failed to serialize compiled request");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "compile failed");
-        }
-    };
-    // H3 takes a different request, not a subset of this one: it has no `cfg_scale`, no `model`, no
-    // audio INPUT, no `fps` but 24 — and, since the WanGP contract, no `segments` either. Its unit
-    // is a GENERATION holding 1-N shots.
-    //
-    // What this emits is deliberately EMPTY of generations. The plan's job is the timeline
-    // (`clips`), and packing shots into generations is a function of their durations and the 15 s
-    // budget, which `h3_request_for` does at render time from those same clips — after the user has
-    // edited them, which is the only moment the packing is actually correct. Emitting a packing
-    // here would be emitting one computed from durations the user is about to change, and the
-    // editor would then have to know to throw it away.
-    //
-    // The canvas IS emitted, because it is a project setting rather than a derived one.
-    if h3 {
-        request_val = json!({
-            "generations": [],
-            "width": width,
-            "height": height,
-            "fps": H3_FPS,
-            "save_clip": true,
-        });
-    }
+    // Deliberately EMPTY of generations. The plan's job is the timeline (`clips`), and packing shots
+    // into generations is a function of their durations and the 15 s budget, which `h3_request_for`
+    // does at render time from those same clips — after the user has edited them, which is the only
+    // moment the packing is actually correct. The canvas IS emitted, because it is a project setting
+    // rather than a derived one.
+    let request_val = json!({
+        "generations": [],
+        "width": width,
+        "height": height,
+        "fps": H3_FPS,
+        "save_clip": true,
+    });
 
     // Route the resolved audio into the compiled assets by role — as a ref, since a whole song
     // inlined into the emitted doc is the single biggest thing the asset store took out of it.
@@ -6057,32 +4703,20 @@ async fn plan(
         }
     }
     let lyrics_val = serde_json::to_value(&lyrics).unwrap_or_else(|_| Value::Array(vec![]));
-    // 🔴 NO ENGINE HAS DiT VARIANTS ANY MORE. H3 and LTX-2.5 each ship one transformer and refuse a
-    // `model` that is not "" or "base", so a plan names none — and must not carry one across from a
-    // document written when LTX-2.3 offered a picker. The failure is invisible from the editor:
-    // 2.5's props answer `variants: []`, which HIDES the picker (`SettingsSheet` renders it only
-    // when `variants.length > 1`) while the stale value stays in the saved timeline and is still
-    // sent at submit, so the project 400s on every render with a field the user cannot see, let
-    // alone clear. Observed 2026-08-13 on a project moved from 2.3 to 2.5 carrying
-    // `model: "audioreactive"`.
-    let doc_model: Option<String> = None;
     let timeline = json!({
         // v2: width/height are the OUTPUT target (see `dims_are_target`).
         "version": 2,
-        // Which engine this plan was written FOR. Load-bearing, not decorative: the editor rebuilds
-        // its entire state from this document, so a plan that omitted it would move an H3 project
-        // onto LTX the moment the user accepted it — taking with it a shot list cut for hard cuts
-        // and prompts carrying inline negatives and audio blocks.
+        // Load-bearing, not decorative: the editor rebuilds its entire state from this document, and
+        // a plan without it would read back as an old LTX project.
         //
         // `h3_references` is deliberately NOT emitted here: the planner is handed reference briefs
         // (kind + label) and never the pixels, so it cannot reconstruct the roster. The editor
         // re-attaches its own on commit, exactly as it already does for `characters`.
-        "engine": engine,
-        "fps": fps,
+        "engine": ENGINE_H3,
+        "fps": H3_FPS,
         "segment_frames": segment_frames,
         "width": width,
         "height": height,
-        "model": doc_model,
         "audio_kind": if audio_kind.is_empty() { "none" } else { audio_kind.as_str() },
         "clips": clips,
         "lyrics": lyrics_val,
@@ -6123,8 +4757,6 @@ struct SummaryShot {
     #[serde(default)]
     prompt: String,
     #[serde(default)]
-    mode: Option<String>,
-    #[serde(default)]
     seconds: Option<f64>,
 }
 
@@ -6134,15 +4766,6 @@ struct SummarizeRequest {
     shots: Vec<SummaryShot>,
     #[serde(default)]
     story: Option<StoryContext>,
-    /// `"ltx"` (default) or `"h3"`.
-    ///
-    /// 🔴 It only decides ONE thing here — whether the per-shot line carries a `mode` tag — and that
-    /// one thing was wrong on H3. The tag prints the clip's stored `mode`, which on an H3 project is
-    /// a field nothing renders from: `t2v` there reads to the model as "this shot builds its scene
-    /// from scratch", which is exactly backwards for a cut in the middle of a generation. See
-    /// [`number_shots_for`] for the same fact from the other side.
-    #[serde(default)]
-    engine: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -6177,7 +4800,6 @@ async fn summarize(
         return err(StatusCode::BAD_REQUEST, "no shots to summarise");
     }
 
-    let h3 = request_engine(req.engine.as_deref()) == ENGINE_H3;
     let mut shot_list = String::new();
     for (i, s) in shots.iter().enumerate() {
         let body = if s.prompt.trim().is_empty() {
@@ -6185,17 +4807,12 @@ async fn summarize(
         } else {
             s.prompt.trim()
         };
-        // No `mode` on H3 — see `SummarizeRequest::engine`. The length still earns its place on both
-        // engines: a synopsis of a 2-second shot and of a 15-second one are different paragraphs.
-        let tag = match (h3, s.seconds) {
-            (true, Some(v)) => format!(" [~{v:.0}s]"),
-            (true, None) => String::new(),
-            (false, secs) => {
-                let mode = s.mode.as_deref().unwrap_or("t2v");
-                let secs = secs.map(|v| format!(" (~{v:.0}s)")).unwrap_or_default();
-                format!(" [{mode}{secs}]")
-            }
-        };
+        // No `mode` tag: `t2v` reads to the model as "this shot builds its scene from scratch", which
+        // is backwards for a cut in the middle of a generation.
+        let tag = s
+            .seconds
+            .map(|v| format!(" [~{v:.0}s]"))
+            .unwrap_or_default();
         shot_list.push_str(&format!("Shot {}{tag}: {body}\n", i + 1));
     }
 
@@ -6270,15 +4887,9 @@ struct ShotIn {
     #[serde(default)]
     prompt: String,
     #[serde(default)]
-    mode: Option<String>,
-    #[serde(default)]
     seconds: Option<f64>,
     #[serde(default)]
     gist: Option<String>,
-    /// Hard cut: this shot renders FRESH from its own prompt instead of continuing the previous
-    /// shot's final frame. Drives whether the PREVIOUS shot is told to set up a continuation.
-    #[serde(default)]
-    new_scene: Option<bool>,
 }
 
 impl ShotIn {
@@ -6299,23 +4910,6 @@ impl ShotIn {
         }
         self.idea.as_deref().unwrap_or("").trim()
     }
-    /// True when this shot renders FRESH rather than continuing the previous shot's final frame:
-    /// an explicit hard cut, or an i2v/v2v shot that starts from its own image / source clip. This
-    /// mirrors the render path's scene classification (`ltx_video.rs` `seg_specs`/`scene_cut`).
-    fn starts_fresh(&self) -> bool {
-        self.new_scene.unwrap_or(false)
-            || matches!(
-                self.mode.as_deref(),
-                Some("i2v" | "v2v" | "v2v_edit" | "v2v_restyle")
-            )
-    }
-}
-
-/// Whether the shot at `i` closes its scene — nothing continues out of its final frame. `last`
-/// answers that for the final shot of the list, which the caller owns: for a whole timeline it
-/// closes, but `/extend` is about to append to it, so there it continues.
-fn closes_scene(shots: &[&ShotIn], i: usize, last: bool) -> bool {
-    shots.get(i + 1).map_or(last, |next| next.starts_fresh())
 }
 
 /// Per-request shot ids for the LLM. The model never sees a clip's full uuid — it echoes a short
@@ -6460,74 +5054,28 @@ impl<'a> IdResolver<'a> {
     }
 }
 
-/// Render shots as a numbered block for the LLM: `Shot N (id t0k3n) [t2v · 6s · CONTINUES]: body`.
-/// The ordinal is there so the model can reason and talk about order; the `id` is the ONLY thing it
-/// may echo to name a shot. `tokens` is None for paths that return no per-shot results (they need
-/// the list purely as context). `last_closes` — see [`closes_scene`].
+/// Render shots as a numbered block for the LLM: `Shot N (id t0k3n) [6s]: body`. The ordinal is there
+/// so the model can reason and talk about order; the `id` is the ONLY thing it may echo to name a
+/// shot. `tokens` is None for paths that return no per-shot results (they need the list purely as
+/// context).
 ///
-/// 🔴 **Every caller passes its request's engine, and none may hard-code one.** There
-/// used to be a one-line `number_shots` wrapper that did exactly that, and `/gist-shots` and
-/// `/title` both reached for it because it was the shorter name — which listed every H3 script under
-/// LTX's tags, silently, on a path that returns text nobody diffs. The wrapper is gone so the choice
-/// has to be made at each call site.
-///
-/// The tag differs because the FACT differs. On LTX a shot is `carried` or fresh and either
-/// CONTINUES into the next or CLOSES its scene, and the writer's job depends on which. On H3 the
-/// `carried` mode does not exist — a listing that told an H3 writer a shot was `carried` would be
-/// inviting it to write "she keeps walking" against a render that opens on noise.
-///
-/// 🔴 The H3 line used to carry a constant ` · CUT` flag, from the era when every shot was its own
-/// render. Shots now live inside a generation and the cut between them is ordinary, so the flag
-/// said nothing while implying an independence that is false — see
-/// `h3_prompting::GENERATION_BOUNDARY_FACTS`. Only the length is left.
-fn number_shots_for(
-    engine: &str,
-    shots: &[&ShotIn],
-    tokens: Option<&ShotTokens>,
-    last_closes: bool,
-) -> String {
-    if engine == ENGINE_H3 {
-        let mut out = String::new();
-        for (i, s) in shots.iter().enumerate() {
-            let id = tokens
-                .map(|t| format!(" (id {})", t.token(i)))
-                .unwrap_or_default();
-            // An unknown length yields an empty tag; print no brackets at all rather than `[]`.
-            let len = crate::routes::h3_prompting::shot_length_tag(s.seconds);
-            let len = if len.is_empty() {
-                String::new()
-            } else {
-                format!(" [{len}]")
-            };
-            out.push_str(&format!("Shot {}{id}{len}: {}\n", i + 1, s.body()));
-        }
-        return out;
-    }
+/// It takes no position on continuity: shots live inside a generation and the cut between them is
+/// ordinary, so there is nothing to flag but the length. See
+/// `h3_prompting::GENERATION_BOUNDARY_FACTS`.
+fn number_shots(shots: &[&ShotIn], tokens: Option<&ShotTokens>) -> String {
     let mut out = String::new();
     for (i, s) in shots.iter().enumerate() {
-        // A shot past the first that doesn't start fresh renders from the previous shot's final
-        // frame — tag it `carried` (treat as i2v: describe the change, not the standing scene)
-        // rather than its stored `t2v`, which would read as "build the whole scene from scratch".
-        // The token is `carried`, not `cont`: a bare `cont` reads to the model like a "cont'd:"
-        // prefix and leaks onto the front of the drafted prompt. Explained in
-        // `ltx_prompting::multi_shot_pacing`.
-        let mode = if i > 0 && !s.starts_fresh() {
-            "carried"
-        } else {
-            s.mode.as_deref().unwrap_or("t2v")
-        };
         let id = tokens
             .map(|t| format!(" (id {})", t.token(i)))
             .unwrap_or_default();
-        let pacing = crate::routes::ltx_prompting::shot_pacing_tag(
-            s.seconds,
-            closes_scene(shots, i, last_closes),
-        );
-        out.push_str(&format!(
-            "Shot {}{id} [{mode}{pacing}]: {}\n",
-            i + 1,
-            s.body()
-        ));
+        // An unknown length yields an empty tag; print no brackets at all rather than `[]`.
+        let len = crate::routes::h3_prompting::shot_length_tag(s.seconds);
+        let len = if len.is_empty() {
+            String::new()
+        } else {
+            format!(" [{len}]")
+        };
+        out.push_str(&format!("Shot {}{id}{len}: {}\n", i + 1, s.body()));
     }
     out
 }
@@ -6558,7 +5106,7 @@ enum GenListingIds<'a> {
 /// Render the H3 timeline as the reviewer has to see it: one entry per **generation** — one render
 /// — carrying the assembled block that will actually be sent for it, verbatim.
 ///
-/// 🔴 **This exists because [`number_shots_for`] cannot answer a schema question.** It prints one
+/// 🔴 **This exists because [`number_shots`] cannot answer a schema question.** It prints one
 /// line per clip: no sections, no `[Shot N] At MM:SS.mmm` cut tags, no reference labels, no
 /// retention lines and no generation boundaries. A reviewer handed that and asked to find "a cut
 /// time that is not strictly increasing" has nothing to look at, and a model asked for findings it
@@ -6760,12 +5308,6 @@ struct ReworkRequest {
     /// verbatim into every shot they appear in. Empty ⇒ byte-identical to before.
     #[serde(default)]
     cast: Vec<LtxCastMember>,
-    /// `"ltx"` (default) or `"h3"` — which engine's prompt conventions to rewrite INTO. A rework is
-    /// where an engine mismatch does the most damage: it rewrites every prompt in the project at
-    /// once, so getting this wrong converts a whole script to the other engine's conventions in one
-    /// call.
-    #[serde(default)]
-    engine: Option<String>,
     /// H3 only: the project's omni references, in order, so a rewrite can keep addressing them.
     #[serde(default)]
     h3_references: Vec<crate::routes::h3_prompting::H3RefBrief>,
@@ -6805,8 +5347,7 @@ fn rewritten_prompt_text(v: &Value) -> String {
 /// The same rewrite, TYPED — so the structured draft crosses the wire as an object rather than as
 /// JSON the client has to re-parse out of a string.
 ///
-/// `None` for an LTX rewrite (a prose paragraph is a `Value::String`, not an object) and — the
-/// normal case since the H3 writer started returning finished blocks — for any H3 rewrite, where
+/// Normally `None`: the writer returns finished blocks, and
 /// [`rewritten_prompt_text`] carries the block itself. Kept because a model still answering in the
 /// retired object shape must keep working through a rollout.
 fn rewritten_prompt_draft(v: &Value) -> Option<koblem_client::types::H3PromptDraft> {
@@ -6822,9 +5363,9 @@ fn rewritten_prompt_draft(v: &Value) -> Option<koblem_client::types::H3PromptDra
 struct ReworkResponseShot {
     /// The clip id this rewrite applies to.
     id: String,
-    /// The prompt: LTX's prose paragraph, or H3's finished schema block.
+    /// The prompt: the finished schema block.
     prompt: String,
-    /// **H3 only, and normally absent.** The retired structured draft, when a model answered in
+    /// **Normally absent.** The retired structured draft, when a model answered in
     /// that shape instead of writing a block. Kept live for a rollout.
     #[serde(skip_serializing_if = "Option::is_none")]
     h3_draft: Option<koblem_client::types::H3PromptDraft>,
@@ -6863,8 +5404,6 @@ async fn rework(
     let tokens = ShotTokens::new(&shot_ids(&shots));
 
     let story = req.story.unwrap_or_default();
-    let engine = request_engine(req.engine.as_deref());
-    let h3 = engine == ENGINE_H3;
     // H3's checkpoint (and with it the body field name, the section set and the task-type prefix)
     // is DERIVED from the references, never chosen — see `h3_prompting::H3Inputs::resolve`.
     let h3_plan =
@@ -6873,40 +5412,17 @@ async fn rework(
     // 🔴 The H3 arm is ONE call now. It used to be six `push_str`es here, which put the ORDER of
     // H3's prompt craft in a file that knows nothing about H3 — and the order became load-bearing
     // the moment MiniMax's own guide had to come first, before any fact that might qualify it.
-    let mut system = if h3 {
-        crate::routes::h3_prompting::rework_system(
-            h3_plan.checkpoint,
-            &req.h3_references,
-            &req.cast,
-            &req.h3_vocal_lanes,
-        )
-    } else {
-        String::from(
-            "You revise an existing multi-shot video script to apply a director's change while \
-             keeping continuity. For EACH shot, rewrite its detailed LTX video prompt so the change \
-             is reflected wherever it applies; shots the change doesn't touch should stay \
-             essentially the same (adjust only for continuity). Keep the SAME number of shots in \
-             the SAME order. Each prompt stays a single vivid cinematic paragraph.",
-        )
-    };
-    if !h3 {
-        system.push_str(&crate::routes::ltx_prompting::multi_shot_pacing());
-    }
+    let mut system = crate::routes::h3_prompting::rework_system(
+        h3_plan.checkpoint,
+        &req.h3_references,
+        &req.cast,
+        &req.h3_vocal_lanes,
+    );
     let canon = crate::routes::ltx_prompting::story_context_block(&story);
     if !canon.is_empty() {
         system.push_str("\n\n");
         system.push_str(&canon);
     }
-    // Identity is held by exact repetition of each character's appearance sentence, so a rewrite
-    // that paraphrases it silently swaps the character out. Stated to every path that writes or
-    // rewrites a prompt, including this one. H3 states it its own way — MiniMax's guide plus the
-    // project's cast roster — and has already done so above.
-    if !h3 {
-        system.push_str(&crate::routes::ltx_prompting::cast_clause(&req.cast));
-    }
-    // The `prompt` value differs in SHAPE per engine: LTX rewrites a paragraph, H3 rewrites a whole
-    // schema block.
-    //
     // ⚠️ This endpoint is keyed by clip `id`, so its envelope has to stay JSON — which means an H3
     // block rides as a JSON STRING and its newlines have to be escaped. That is stated outright
     // rather than assumed: the single-generation and script paths avoid the problem entirely by
@@ -6914,12 +5430,8 @@ async fn rework(
     // because escaping a multi-line block into JSON is what local models get wrong. If reworks come
     // back malformed, this is the first place to look, and the fix is a text protocol with the id
     // on its own line — not more emphasis here.
-    let prompt_value = if h3 {
-        "\"<the complete rewritten schema block as ONE JSON string — every newline written \\n, \
-         nothing removed and no section dropped>\""
-    } else {
-        "\"<rewritten shot prompt>\""
-    };
+    let prompt_value = "\"<the complete rewritten schema block as ONE JSON string — every newline \
+                        written \\n, nothing removed and no section dropped>\"";
     system.push_str(&format!(
         "\n\nReply as JSON only: {{\"shots\": [{{\"id\": \"<the shot's id>\", \"prompt\": \
          {prompt_value}, \"gist\": \"<one plain-language sentence, no camera jargon>\"}}, \
@@ -6931,7 +5443,7 @@ async fn rework(
     let user = format!(
         "Change to apply across the script:\n{instruction}\n\nCurrent shots ({}):\n{}",
         shots.len(),
-        number_shots_for(engine, &shots, Some(&tokens), true)
+        number_shots(&shots, Some(&tokens))
     );
     let mut body = json!({
         "messages": [
@@ -6948,11 +5460,7 @@ async fn rework(
     let client = state.director_llm.as_ref().unwrap_or(&state.llama);
     // 🔴 An H3 entry is a WHOLE block, ~1,800 tokens at the cap — 400 a shot truncated the JSON
     // after the first couple of renders and the rest of the rework was lost.
-    let per_shot = if h3 {
-        crate::routes::h3_prompting::H3_BLOCK_ANSWER_TOKENS
-    } else {
-        400
-    };
+    let per_shot = crate::routes::h3_prompting::H3_BLOCK_ANSWER_TOKENS;
     crate::director_think::enable(&mut body, client, (shots.len() as u32 * per_shot).max(4096));
     let text = match client.chat_completion_json(&body).await {
         Ok((_permit, resp)) => resp
@@ -6987,7 +5495,7 @@ async fn rework(
         .filter_map(|s| {
             let id = ids.resolve(s.id.as_deref(), "rework")?;
             let raw = rewritten_prompt_text(&s.prompt);
-            // An H3 rewrite is already a JSON object; only the LTX paragraph wants de-fencing.
+            // A model answering in the retired object shape is left alone; prose wants de-fencing.
             let prompt = if raw.starts_with('{') {
                 raw
             } else {
@@ -7027,11 +5535,6 @@ struct ReviewRequest {
     shots: Vec<ShotIn>,
     #[serde(default)]
     story: Option<StoryContext>,
-    /// `"ltx"` (default) or `"h3"`. A continuity review means something different on each: LTX's
-    /// reviewer looks for a shot that CONTRADICTS the frame it renders out of, H3's for a shot that
-    /// DEPENDS on one that will not be there.
-    #[serde(default)]
-    engine: Option<String>,
     /// H3 only: the timeline packed into GENERATIONS, each carrying the assembled block that will
     /// actually be sent for it.
     ///
@@ -7040,8 +5543,6 @@ struct ReviewRequest {
     /// the body field) all live inside the block, which is the stored document. Empty ⇒ the reviewer
     /// is told it is seeing cut bodies only and is asked for nothing it cannot see — byte-identical
     /// to the pre-2026-08-08 behaviour for a client that does not send it.
-    ///
-    /// ⚠️ Ignored on LTX, where a shot IS a render and `shots` already carries its whole prompt.
     #[serde(default)]
     h3_generations: Vec<crate::routes::h3_prompting::H3GenerationBrief>,
 }
@@ -7087,13 +5588,12 @@ struct ReviewResponse {
 ///
 /// Two input shapes, one id space:
 ///
-/// | engine | what the reviewer is shown | what it may be asked for |
+/// | sent | what the reviewer is shown | what it may be asked for |
 /// |---|---|---|
-/// | LTX | one line per shot — a shot IS a render, and its line carries the whole prompt | continuity, vagueness, pacing |
-/// | H3 + `h3_generations` | one entry per RENDER, with its assembled block verbatim | the above **plus** every schema check, because the schema is on screen |
-/// | H3, no `h3_generations` | one line per cut | continuity, vagueness, pacing — and it is told the blocks are absent |
+/// | `h3_generations` | one entry per RENDER, with its assembled block verbatim | the above **plus** every schema check, because the schema is on screen |
+/// | no `h3_generations` | one line per cut | continuity, vagueness, pacing — and it is told the blocks are absent |
 ///
-/// 🔴 In all three the model names a **clip id** or `null`. The H3 listing is per generation but its
+/// 🔴 In both the model names a **clip id** or `null`. The first listing is per generation but its
 /// ids are the cut ids inside each one, because `ReviewItem.clipId` drives a per-clip rework and a
 /// finding with no clip has nothing to fix.
 async fn review(
@@ -7112,27 +5612,11 @@ async fn review(
     let tokens = ShotTokens::new(&shot_ids(&shots));
 
     let story = req.story.unwrap_or_default();
-    let engine = request_engine(req.engine.as_deref());
-    // The packed generations are only meaningful on H3, and only when the client sent them. This one
-    // flag decides BOTH halves of the request: what the user turn shows, and — through
-    // `review_system` — which findings the reviewer is asked for at all. They must not drift apart,
-    // which is why it is computed once here rather than tested twice.
-    let gens: &[crate::routes::h3_prompting::H3GenerationBrief] = if engine == ENGINE_H3 {
-        &req.h3_generations
-    } else {
-        &[]
-    };
-    let mut system = if engine == ENGINE_H3 {
-        crate::routes::h3_prompting::review_system(!gens.is_empty())
-    } else {
-        String::from(
-            "You are a script supervisor reviewing a multi-shot video before it is rendered. Find \
-             concrete problems: continuity errors (a character, object, wardrobe, time-of-day or \
-             setting that contradicts an earlier shot), shots that are vague or weak, and pacing or \
-             story-clarity issues. Only report real, actionable problems — if the script is clean, \
-             return an empty list. Do not invent issues to fill space.",
-        )
-    };
+    // The packed generations only when the client sent them. This one fact decides BOTH halves of
+    // the request: what the user turn shows, and — through `review_system` — which findings the
+    // reviewer is asked for at all.
+    let gens: &[crate::routes::h3_prompting::H3GenerationBrief] = &req.h3_generations;
+    let mut system = crate::routes::h3_prompting::review_system(!gens.is_empty());
     let canon = crate::routes::ltx_prompting::story_context_block(&story);
     if !canon.is_empty() {
         system.push_str("\n\n");
@@ -7162,7 +5646,7 @@ async fn review(
     let user = if gens.is_empty() {
         format!(
             "Shots ({n}):\n{}",
-            number_shots_for(engine, &shots, Some(&tokens), true)
+            number_shots(&shots, Some(&tokens))
         )
     } else {
         format!(
@@ -7266,14 +5750,6 @@ struct GistShotsRequest {
     shots: Vec<ShotIn>,
     #[serde(default)]
     story: Option<StoryContext>,
-    /// `"ltx"` (default) or `"h3"` — chooses which listing [`number_shots_for`] prints.
-    ///
-    /// 🔴 Absent, an H3 script is listed with LTX's tags, and the one that hurts is `carried`: it
-    /// tells the reader the shot continues out of the previous shot's final frame. On H3 that is
-    /// never true across a generation boundary and is not what the flag means inside one, so the
-    /// gist comes back describing a continuation the render does not perform.
-    #[serde(default)]
-    engine: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -7353,12 +5829,7 @@ async fn gist_shots(
 
     let user = format!(
         "Shots ({n}):\n{}",
-        number_shots_for(
-            request_engine(req.engine.as_deref()),
-            &shots,
-            Some(&tokens),
-            true,
-        )
+        number_shots(&shots, Some(&tokens))
     );
     let mut body = json!({
         "messages": [
@@ -7426,9 +5897,6 @@ struct ExtendRequest {
     /// verbatim into every shot they appear in. Empty ⇒ byte-identical to before.
     #[serde(default)]
     cast: Vec<LtxCastMember>,
-    /// `"ltx"` (default) or `"h3"` — which engine's prompt conventions the new shots are written in.
-    #[serde(default)]
-    engine: Option<String>,
     /// H3 only: the project's omni references, in order, so appended shots can address them.
     #[serde(default)]
     h3_references: Vec<crate::routes::h3_prompting::H3RefBrief>,
@@ -7438,7 +5906,7 @@ struct ExtendRequest {
 struct ExtendShot {
     #[serde(default)]
     idea: Option<String>,
-    /// A `Value` for the same reason as [`ReworkedShot::prompt`]: LTX returns a paragraph, H3 a
+    /// A `Value` for the same reason as [`ReworkedShot::prompt`]: a
     /// schema block as a string — or, from a model answering in the retired shape, an object.
     #[serde(default)]
     prompt: Value,
@@ -7454,9 +5922,9 @@ struct ExtendShot {
 struct ExtendResponseShot {
     #[serde(skip_serializing_if = "Option::is_none")]
     idea: Option<String>,
-    /// The prompt: LTX's prose paragraph, or H3's finished schema block.
+    /// The prompt: the finished schema block.
     prompt: String,
-    /// **H3 only, and normally absent.** The retired structured draft, when a model answered in
+    /// **Normally absent.** The retired structured draft, when a model answered in
     /// that shape instead of writing a block. Kept live for a rollout.
     #[serde(skip_serializing_if = "Option::is_none")]
     h3_draft: Option<koblem_client::types::H3PromptDraft>,
@@ -7500,33 +5968,19 @@ async fn extend(
         .filter(|s| !s.is_empty());
 
     let story = req.story.unwrap_or_default();
-    let engine = request_engine(req.engine.as_deref());
-    let h3 = engine == ENGINE_H3;
     // 🔴 The checkpoint is DERIVED from the references and decides WHICH GUIDE the writer is handed
     // (`h3_prompting::H3Inputs::resolve`), so it has to be resolved before the system prompt exists
     // — not appended to one, as it used to be.
     let h3_plan =
         crate::routes::h3_prompting::H3Inputs::from_refs(&req.h3_references, false, false)
             .resolve();
-    let mut system = if h3 {
-        crate::routes::h3_prompting::extend_system(
-            h3_plan.checkpoint,
-            &req.h3_references,
-            &req.cast,
-        )
-    } else {
-        String::from(
-            "You are a director continuing an existing multi-shot video. Write the NEXT shots that \
-             pick up exactly where the current timeline ends — same characters, world, tone and \
-             continuity. Each shot is a single vivid cinematic LTX video prompt (subject, action, \
-             camera, setting).",
-        )
-    };
-    if h3 {
+    let mut system = crate::routes::h3_prompting::extend_system(
+        h3_plan.checkpoint,
+        &req.h3_references,
+        &req.cast,
+    );
+    {
         use crate::routes::h3_prompting as h3p;
-        // 🔴 The old text here forced `"new_scene":true` on every shot, from the era when each shot
-        // was its own render. A cut INSIDE a generation is the cheap, default move now; `new_scene`
-        // means "this shot starts a new generation", which is the expensive one.
         system.push_str(&format!(
             " Each new entry is a GENERATION of roughly {min:.0}-{max:.0} seconds that may hold \
              several shots: give it a \"seconds\" sized to the beats it plays, and set \
@@ -7536,50 +5990,26 @@ async fn extend(
             min = h3p::MIN_GENERATION_SECONDS,
             max = h3p::MAX_GENERATION_SECONDS,
         ));
-    } else {
-        system.push_str(&crate::routes::ltx_prompting::multi_shot_pacing());
-        system.push_str(
-            " Each NEW shot chooses its own length: give it a \"seconds\" of roughly 2-10s sized to \
-             the beat it plays, and pace its prompt to that. Set \"new_scene\":true on a new shot \
-             that HARD CUTS to a different place, time or subject, and false when it should flow \
-             straight out of the previous shot's final frame — that flag is what decides whether \
-             the shot before it ends on a continuation point or closes its scene, so apply the \
-             CONTINUES/CLOSES rule above to each new shot using its OWN successor's flag. The last \
-             new shot closes.",
-        );
     }
     let canon = crate::routes::ltx_prompting::story_context_block(&story);
     if !canon.is_empty() {
         system.push_str("\n\n");
         system.push_str(&canon);
     }
-    // Identity is held by exact repetition of each character's appearance sentence, so a rewrite
-    // that paraphrases it silently swaps the character out. Stated to every path that writes or
-    // rewrites a prompt, including this one. The H3 arm has already said it its own way above.
-    if !h3 {
-        system.push_str(&crate::routes::ltx_prompting::cast_clause(&req.cast));
-    }
-    // As in `rework`, the `prompt` value's SHAPE is engine-specific: a paragraph on LTX, a whole
-    // schema block on H3 — and, as there, the id-keyed envelope forces the block through JSON
-    // string escaping. See `rework` for why that is stated rather than assumed.
-    let prompt_value = if h3 {
-        "\"<the new generation's complete schema block as ONE JSON string — every newline written \
-         \\n, with all of its sections>\""
-    } else {
-        "\"<full shot prompt>\""
-    };
+    // As in `rework`, the id-keyed envelope forces the block through JSON string escaping.
+    let prompt_value = "\"<the new generation's complete schema block as ONE JSON string — every \
+                        newline written \\n, with all of its sections>\"";
     system.push_str(&format!(
         "\n\nReply as JSON only: {{\"shots\": [{{\"idea\": \"<short one-liner>\", \"prompt\": \
          {prompt_value}, \"gist\": \"<one plain-language sentence, no jargon>\", \"seconds\": <number>, \
          \"new_scene\": <true|false>}}, ...]}} with exactly {count} NEW shots."
     ));
 
-    // The existing shots are read-only context, so they carry no ids to echo. Their last shot is
-    // tagged CONTINUES, not CLOSES: extending the timeline is precisely what continues out of it.
+    // The existing shots are read-only context, so they carry no ids to echo.
     let mut user = format!(
         "The video so far ({} shots):\n{}\n\nWrite the next {count} shots that continue from here.",
         existing.len(),
-        number_shots_for(engine, &existing, None, false)
+        number_shots(&existing, None)
     );
     if let Some(d) = direction {
         user.push_str(&format!("\n\nWhere it should go next: {d}"));
@@ -7595,11 +6025,7 @@ async fn extend(
     crate::sampling::apply_sampling(&state.db, "sampling_director", &mut body).await;
 
     let client = state.director_llm.as_ref().unwrap_or(&state.llama);
-    let per_shot = if h3 {
-        crate::routes::h3_prompting::H3_BLOCK_ANSWER_TOKENS
-    } else {
-        400
-    };
+    let per_shot = crate::routes::h3_prompting::H3_BLOCK_ANSWER_TOKENS;
     crate::director_think::enable(&mut body, client, (count as u32 * per_shot).max(2048));
     let text = match client.chat_completion_json(&body).await {
         Ok((_permit, resp)) => resp
@@ -7628,7 +6054,7 @@ async fn extend(
         .into_iter()
         .filter_map(|s| {
             let raw = rewritten_prompt_text(&s.prompt);
-            // An H3 generation is already a JSON object; only the LTX paragraph wants de-fencing.
+            // A model answering in the retired object shape is left alone; prose wants de-fencing.
             let prompt = if raw.starts_with('{') {
                 raw
             } else {
@@ -7670,11 +6096,6 @@ struct TitleRequest {
     brief: Option<String>,
     #[serde(default)]
     story: Option<StoryContext>,
-    /// `"ltx"` (default) or `"h3"` — chooses which listing [`number_shots_for`] prints. Same reason
-    /// as [`GistShotsRequest::engine`]; the cost is only ever a slightly worse title, but the tags
-    /// are noise the reader has to see past either way.
-    #[serde(default)]
-    engine: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -7716,7 +6137,7 @@ async fn title(
     if !shots.is_empty() {
         user.push_str(&format!(
             "Shots:\n{}",
-            number_shots_for(request_engine(req.engine.as_deref()), &shots, None, true)
+            number_shots(&shots, None)
         ));
     }
     user.push_str("\nGive this a title.");
@@ -7778,10 +6199,6 @@ struct ChatRequest {
     /// Reference images (bare/data-URI base64) — character/mood canon for the VL model to see.
     #[serde(default)]
     reference_images: Vec<String>,
-    /// `"ltx"` (default) or `"h3"` — a chat turn can rewrite a prompt, so it needs the same
-    /// conventions the batch writers get.
-    #[serde(default)]
-    engine: Option<String>,
     /// H3 only: the project's omni references, in order, so a chat rewrite keeps addressing them.
     #[serde(default)]
     h3_references: Vec<crate::routes::h3_prompting::H3RefBrief>,
@@ -7831,7 +6248,7 @@ struct ChatResponseOut {
     /// 🔴 `"generation"` ⇒ `DirectorH3Generation.id`, and the actions mean the generation-level
     /// thing: `set_prompt` is that render's whole block, `set_gist` its display label, `set_seconds`
     /// its total length, `add_shot`/`delete_shot` a whole render. **Absent ⇒ `DirectorClip.id`**,
-    /// which is every LTX turn and every H3 turn from a client that sent no generation ids — so an
+    /// which is every turn from a client that sent no generation ids — so an
     /// older client sees a byte-identical response and keeps working.
     ///
     /// ⚠️ A client that does not understand `"generation"` must refuse the batch, not apply it. The
@@ -7842,7 +6259,7 @@ struct ChatResponseOut {
 }
 
 /// Everything before the action list: who the assistant is, the id contract, and the reply envelope.
-/// Identical on both engines — what a shot IS differs, what a well-formed reply looks like does not.
+/// Identical for both id spaces.
 const CHAT_SPEC_HEAD: &str = r#"You are the director's assistant for a multi-shot AI video editor. You can DISCUSS the video and also CHANGE it. Every shot has a short "id" — that id, copied exactly, is the ONLY way to name a shot in an action.
 
 Reply with EXACTLY ONE JSON object and nothing else — no markdown, no code fences, no text before or after it:
@@ -7853,7 +6270,7 @@ CRITICAL: your whole message to the user lives inside the "reply" string — sen
 Each action is exactly one of:
 "#;
 
-/// The LTX action list — and the H3 list for a client that sends no generation ids, where a chat id
+/// The action list for a client that sends no generation ids, where a chat id
 /// is still a cut id and `set_prompt` still writes `DirectorClip.prompt`.
 const CHAT_SPEC_ACTIONS_CLIP: &str = r#"{"type":"set_prompt","shot":"<id>","value":"<new full cinematic shot prompt>"}
 {"type":"set_gist","shot":"<id>","value":"<one plain-language sentence, no camera jargon>"}
@@ -7928,9 +6345,9 @@ const CHAT_SPEC_GENERATION_MEANINGS: &str = r#"
 /// edit in silence.
 #[derive(Debug, Clone, Copy)]
 enum ChatIdSpace<'a> {
-    /// `DirectorClip.id` — LTX always, and H3 for a client that sends no generation ids.
+    /// `DirectorClip.id` — for a client that sends no generation ids.
     Clip,
-    /// `DirectorH3Generation.id` — H3 with generation ids. One id = one render = one block.
+    /// `DirectorH3Generation.id` — with generation ids. One id = one render = one block.
     ///
     /// ⚠️ Carries the CUT tokens it is displacing, and is the only way to construct this variant, so
     /// "addressing renders" and "knowing which ids are the wrong ones" cannot come apart. They are
@@ -7940,8 +6357,8 @@ enum ChatIdSpace<'a> {
 }
 
 impl ChatIdSpace<'_> {
-    /// The value put on the wire, and `None` for [`Self::Clip`] so an LTX response is byte-identical
-    /// to what it was before this field existed. Absent therefore means `Clip` to the client.
+    /// The value put on the wire, and `None` for [`Self::Clip`] so an older client sees no new
+    /// field. Absent therefore means `Clip` to the client.
     fn wire(self) -> Option<&'static str> {
         match self {
             Self::Clip => None,
@@ -7952,11 +6369,6 @@ impl ChatIdSpace<'_> {
 
 /// The action contract for one chat turn, assembled from the shared envelope + the id space's own
 /// action list.
-///
-/// ⚠️ The three literals are the original single-literal spec, split at two points and not otherwise
-/// touched, so [`ChatIdSpace::Clip`] reproduces the pre-2026-08-09 prompt byte for byte. That is the
-/// LTX guarantee, and it is a property of the bytes rather than of a runtime check — if you edit
-/// `CHAT_SPEC_HEAD`, `CHAT_SPEC_ACTIONS_CLIP` or `CHAT_SPEC_TAIL` you have changed LTX's prompt.
 fn chat_actions_spec(space: ChatIdSpace<'_>) -> String {
     let mut s = String::with_capacity(4096);
     s.push_str(CHAT_SPEC_HEAD);
@@ -8100,23 +6512,6 @@ fn validate_chat_actions(
     (out, ids.warnings)
 }
 
-/// The generation briefs a chat turn may actually list: H3's, or none at all.
-///
-/// 🔴 **The generation listing is H3-only, and the engine decides — never the presence of the
-/// field.** LTX has no generations; a `h3_generations` array on an LTX request is a client bug, and
-/// honouring it would print an LTX script under H3's headings with H3's cut vocabulary. That is the
-/// same class of silent mis-listing the deleted `number_shots` wrapper caused in the other
-/// direction — a listing nobody diffs, describing a shape the project does not have.
-///
-/// Empty ⇒ the caller gets the per-cut listing, byte-identical to what it got before this field
-/// existed, which is what keeps an older client unaffected.
-fn chat_generation_briefs<'a>(
-    engine: &str,
-    gens: &'a [crate::routes::h3_prompting::H3GenerationBrief],
-) -> &'a [crate::routes::h3_prompting::H3GenerationBrief] {
-    if engine == ENGINE_H3 { gens } else { &[] }
-}
-
 /// The generation ids a chat turn may address — `Some` only when EVERY brief carries one.
 ///
 /// 🔴 **All or nothing, deliberately.** A listing where some renders have an id and others do not
@@ -8161,14 +6556,12 @@ async fn chat(
 
     let story = req.story.unwrap_or_default();
     let shots: Vec<&ShotIn> = req.shots.iter().filter(|s| !s.is_blank()).collect();
-    // The CUT tokens, always built. They are the addressable id space on LTX and on an H3 client
-    // that sends no generation ids; on the H3 generation path they are the FOREIGN space, and
+    // The CUT tokens, always built. They are the addressable id space for a client
+    // that sends no generation ids; on the generation path they are the FOREIGN space, and
     // `number_generations` still needs them for the cut lines an unwritten render falls back to.
     let cuts = ShotTokens::new(&shot_ids(&shots));
 
-    let engine = request_engine(req.engine.as_deref());
-    let h3 = engine == ENGINE_H3;
-    let gens = chat_generation_briefs(engine, &req.h3_generations);
+    let gens: &[crate::routes::h3_prompting::H3GenerationBrief] = &req.h3_generations;
     // 🔴 **The decision the whole handler turns on: what a chat action NAMES.** On H3 a shot is a
     // generation — one prompt, one render, one delivery — and its prompt block is the only stored
     // artifact, so an edit has exactly one useful destination. Naming a cut instead put `set_prompt`
@@ -8204,7 +6597,7 @@ async fn chat(
         // A chat turn can rewrite prompts, so it needs the same craft rules the batch writers get —
         // its shot lines carry those tags either way.
         system.push_str("\n\n");
-        if h3 {
+        {
             use crate::routes::h3_prompting as h3p;
             // The checkpoint (and with it the guide, the body field and the section set) is DERIVED
             // from the references that are actually present — never from a caller's opinion.
@@ -8223,23 +6616,14 @@ async fn chat(
                 &req.cast,
                 scope,
             ));
-        } else {
-            system.push_str(crate::routes::ltx_prompting::multi_shot_pacing().trim());
-            // Identity is held by exact repetition of each character's appearance sentence, so a
-            // rewrite that paraphrases it swaps the character out. H3 says this its own way and has
-            // already done so, inside `chat_craft_block`.
-            system.push_str(&crate::routes::ltx_prompting::cast_clause(&req.cast));
         }
         // Three listings. `number_generations` groups the cuts under the RENDER they are packed into
         // and prints its block — naming the render when the client gave us generation ids, the cuts
-        // when it did not; `number_shots_for` prints one line per cut. Whichever it is, the ids in
+        // when it did not; `number_shots` prints one line per cut. Whichever it is, the ids in
         // the listing are exactly the ids `echo_ids_rule` allows and `validate_chat_actions`
         // resolves, which is the invariant that keeps the shape switchable at all.
         let (unit, listing) = match gen_tokens.as_ref() {
-            _ if gens.is_empty() => (
-                shots.len(),
-                number_shots_for(engine, &shots, Some(&cuts), true),
-            ),
+            _ if gens.is_empty() => (shots.len(), number_shots(&shots, Some(&cuts))),
             Some(g) => (
                 gens.len(),
                 number_generations(gens, &shots, &cuts, GenListingIds::Generations(g)),
@@ -8267,11 +6651,7 @@ async fn chat(
         .collect();
     // The H3 reference pictures, each labelled with the ordinal the blocks address it by — the
     // characters the user is talking about, rather than only their captions.
-    let pictures = if h3 {
-        crate::routes::h3_prompting::reference_picture_parts(&req.h3_references).1
-    } else {
-        Vec::new()
-    };
+    let pictures = crate::routes::h3_prompting::reference_picture_parts(&req.h3_references).1;
     if !refs.is_empty() || !pictures.is_empty() {
         let mut content: Vec<Value> = vec![json!({
             "type": "text",
@@ -8402,9 +6782,8 @@ fn resolve_durations(
     shots: &[LlmShot],
     lyrics: &[LyricWord],
     target_seconds: Option<f64>,
-    fps: u32,
 ) -> Vec<f64> {
-    let min_sec = 9.0 / fps as f64; // the 9-frame VAE floor
+    let min_sec = 9.0 / f64::from(H3_FPS);
     let n = shots.len();
 
     if !lyrics.is_empty() {
@@ -8458,11 +6837,7 @@ struct DirectorPlan<'a> {
     ref_images: &'a [RefImage],
     cast: &'a [LtxCastMember],
     max_shots: usize,
-    allow_beats: bool,
-    /// `ltx` or `h3` — which engine's prompt conventions the planner is briefed with.
-    engine: &'static str,
-    /// H3 only: the project's omni references, in order, so a shot's idea can name the ones it is
-    /// about. Empty on LTX, whose identity refs cannot be addressed by name.
+    /// The project's omni references, in order, so a shot's idea can name the ones it is about.
     h3_references: &'a [crate::routes::h3_prompting::H3RefBrief],
 }
 
@@ -8476,8 +6851,6 @@ async fn run_director_llm(state: &AppState, plan: DirectorPlan<'_>) -> Vec<LlmSh
         ref_images,
         cast,
         max_shots,
-        allow_beats,
-        engine,
         h3_references,
     } = plan;
     // Plan in windows of ~CHUNK_SHOTS so a long video never becomes one oversized generation
@@ -8499,20 +6872,10 @@ async fn run_director_llm(state: &AppState, plan: DirectorPlan<'_>) -> Vec<LlmSh
         n_chunks
     };
 
-    // The two engines want a structurally different plan, not a differently-worded one — H3 groups
-    // shots into GENERATIONS (cuts are free inside one, the boundary is the expensive seam) where
-    // LTX chains continuations — so they get two system prompts rather than one with flags. Both
-    // live beside the conventions they encode: LTX's below, H3's in `routes::h3_prompting`.
-    //
-    // 🔴 `new_scene` means different things per engine and the client compiles it differently: on
-    // LTX it is a hard cut, on H3 it is "start a NEW generation". See
-    // `h3_prompting::director_system_prompt`.
-    let h3 = engine == ENGINE_H3;
-    let system = if h3 {
-        crate::routes::h3_prompting::director_system_prompt(story, h3_references, cast)
-    } else {
-        director_system_prompt(story, ref_images, cast, allow_beats)
-    };
+    // 🔴 `new_scene` in the reply contract is "start a NEW generation": cuts are free inside one, the
+    // boundary is the expensive seam. See `h3_prompting::director_system_prompt`.
+    let system =
+        crate::routes::h3_prompting::director_system_prompt(story, h3_references, cast);
     let client = state.director_llm.as_ref().unwrap_or(&state.llama);
 
     let mut all_shots: Vec<LlmShot> = Vec::with_capacity(max_shots);
@@ -8526,12 +6889,9 @@ async fn run_director_llm(state: &AppState, plan: DirectorPlan<'_>) -> Vec<LlmSh
         let k = remaining.min(CHUNK_SHOTS);
 
         let user = director_user_prompt(
-            h3,
             brief,
-            ref_images,
             story_so_far.as_deref(),
             all_shots.last().map(|s| s.idea.trim()),
-            has_lyrics,
             word_ranges.get(c).copied(),
             lyrics,
             k,
@@ -8548,24 +6908,16 @@ async fn run_director_llm(state: &AppState, plan: DirectorPlan<'_>) -> Vec<LlmSh
         }
         // The H3 reference pictures themselves, each labelled with its ordinal — the planner names
         // characters by ordinal in every description, so it has to be able to see who they are.
-        if h3 {
-            content.extend(crate::routes::h3_prompting::reference_picture_parts(h3_references).1);
-        }
-        // 🔴 An H3 entry is a render's whole shooting script — a paragraph a shot, ~1,000 tokens a
-        // render — where an LTX entry is a one-liner. A truncated chunk drops the WHOLE window.
-        let answer = if h3 {
-            (k as u32 * 1200).max(2048)
-        } else {
-            (k as u32 * 180).max(1024)
-        };
+        content.extend(crate::routes::h3_prompting::reference_picture_parts(h3_references).1);
+        // 🔴 An entry is a render's whole shooting script — a paragraph a shot, ~1,000 tokens a
+        // render. A truncated chunk drops the WHOLE window.
+        let answer = (k as u32 * 1200).max(2048);
 
         let mut body = json!({
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": content},
             ],
-            // `answer` is sized per engine above. LTX: k structure entries of ~45 tokens plus beats,
-            // with ~2.5x headroom, because a truncated chunk JSON drops the WHOLE window.
             "max_tokens": answer,
             "temperature": 0.7,
         });
@@ -8625,9 +6977,9 @@ async fn run_director_llm(state: &AppState, plan: DirectorPlan<'_>) -> Vec<LlmSh
                 .into_iter()
                 .filter(|s| !s.idea.trim().is_empty()),
         );
-        // H3 with no transcript is told to stop once the brief is told rather than pad the video
+        // With no transcript the planner is told to stop once the brief is told rather than pad the video
         // out to `max_shots`. A short window is that signal — another window would invent material.
-        if h3 && !has_lyrics && all_shots.len() - before < k {
+        if !has_lyrics && all_shots.len() - before < k {
             break;
         }
     }
@@ -8636,180 +6988,11 @@ async fn run_director_llm(state: &AppState, plan: DirectorPlan<'_>) -> Vec<LlmSh
     all_shots
 }
 
-/// The director's system prompt — identical for every planning window. Leads with the project
-/// canon (so characters/scenario are honoured), then the shot-structure rules, then the chunked
-/// JSON reply contract (`shots` + a rolling `summary`).
-///
-/// Stage 1 of two. The planner decides STRUCTURE — cut points, durations, mode, ref-image choice,
-/// scene boundaries — and seeds each shot with a light `idea`. It deliberately does NOT write
-/// prompts: a chunked planner asked for a dozen cinematic paragraphs at once is starved for output
-/// budget and produces thin ones, whereas the per-shot Draft path writes each prompt with that
-/// shot's own length, neighbours and continuation context in hand. Hence no `BASE`/`audio_clause`
-/// here — prompt-writing craft belongs to the path that writes prompts.
-fn director_system_prompt(
-    story: &StoryContext,
-    ref_images: &[RefImage],
-    cast: &[LtxCastMember],
-    allow_beats: bool,
-) -> String {
-    let mut system = String::from(
-        "You are the director of an AI music-video generator for LTX-2.5. You cut the song or \
-         brief into SHOTS and give each shot a one-line idea. You do NOT write the finished shot \
-         prompts — a later pass expands each idea into a full prompt, so keep every idea light, \
-         concrete and expandable: a seed, not a paragraph. ",
-    );
-    if !story.is_empty() {
-        system.push_str(&crate::routes::ltx_prompting::story_context_block(story));
-        system.push(' ');
-    }
-    system.push_str(
-        "Each shot is ONE continuous take of roughly 2-10 seconds — never longer. Cut to a new shot \
-         rather than letting one sprawl across unrelated moments, and give each shot enough room to \
-         land exactly one beat. Each shot's visuals must track what is sung or said at that moment.",
-    );
-    system.push_str(
-        " Set \"new_scene\":true on a shot that HARD CUTS to a different place, time or subject, \
-         and false when it should flow straight out of the previous shot's final frame — the \
-         renderer literally continues from that frame, so shots within one scene stay visually \
-         consistent for free, while a hard cut re-invents everything. Group the video into a few \
-         real scenes; do not hard-cut every shot.",
-    );
-    if !ref_images.is_empty() {
-        system.push_str(
-            " The attached reference images define the characters/look; keep them consistent. A \
-             shot that should render from a reference frame sets \"ref_image\" to that image's \
-             index (0-based).",
-        );
-    }
-    if crate::routes::ltx_prompting::story_has_images(story) {
-        system.push_str(
-            " Reference images labelled as canon characters/mood define the established look — \
-             MATCH their subjects exactly; they are not frames of any single shot.",
-        );
-    }
-    // The planner writes IDEAS, not prompts, but it is where a character first gets named — and a
-    // shot that calls the same person something else is what the expansion pass then inherits.
-    system.push_str(&crate::routes::ltx_prompting::cast_clause(cast));
-    system.push_str(if !allow_beats {
-        " Never use beats: plan every shot as ONE continuous action and omit \"beats\" entirely. \
-         A shot that would need two separate moments should be split into two shots instead."
-    } else {
-        " A shot where something HAPPENS AT A MOMENT rather than throughout can carry timed BEATS: \
-         the shot's own idea stays the setting for the whole take, and each beat says what CHANGES \
-         at one moment inside it. One, two or three beats — never four. Keep each beat to a few \
-         words naming only the change (\"sets the glass down\", \"turns to the door\"), and never \
-         repeat the setting inside a beat. \
-         A SINGLE beat is not only allowed but the most reliable kind: it pins one clear event to \
-         one moment, and is the right shape whenever a shot is mostly one continuous state with a \
-         single thing happening partway through (\"walks down the corridor\" + a beat at 4s for \
-         \"a cat lands on his shoulder\"). Prefer placing a beat in the BACK HALF of its shot — an \
-         event asked for very early is less likely to land. \
-         Time a beat EITHER with \"start_word\" (an index on the transcript lane, so the action \
-         lands on that word) OR with \"seconds\" (an offset from the START of that shot). Use \
-         \"seconds\" whenever there is no transcript, or when the moment you want does not \
-         correspond to anything being said. A shot that is genuinely one uninterrupted action still \
-         needs no beats at all."
-    });
-    system.push_str(
-        " You plan the video in successive batches. Reply with STRICT JSON only, no prose: \
-         {\"shots\":[{\"start_word\":<int>,\"idea\":\"<a terse 4-10 word one-liner naming the shot>\",\
-         \"mode\":\"i2v\"|\"t2v\",\"ref_image\":<int|null>,\"new_scene\":<true|false>,\
-         \"beats\":[{\"start_word\":<int>,\"seconds\":<number>,\"idea\":\"<a few words: what changes \
-         here>\"}]}],\
-         \"summary\":\"<1-2 sentences recapping the story THROUGH the shots you just wrote, so the \
-         next batch continues seamlessly>\"}. An \"idea\" is a short human label like \"neon alley \
-         chase, rain\" — never a cinematic paragraph, never camera or lighting jargon. Omit \"beats\" \
-         entirely for a single-action shot. Omit code fences.",
-    );
-    system
-}
-
-/// The per-window user prompt: brief + ref-image legend + the rolling "story so far" recap +
-/// this window's lyric slice (or the instrumental instruction), asking for up to `k` shots.
-#[allow(clippy::too_many_arguments)]
-fn director_user_prompt(
-    h3: bool,
-    brief: &str,
-    ref_images: &[RefImage],
-    story_so_far: Option<&str>,
-    prev_shot: Option<&str>,
-    has_lyrics: bool,
-    word_range: Option<(usize, usize)>,
-    lyrics: &[LyricWord],
-    k: usize,
-) -> String {
-    if h3 {
-        return h3_director_user_prompt(
-            brief,
-            story_so_far,
-            prev_shot,
-            word_range.filter(|_| has_lyrics),
-            lyrics,
-            k,
-        );
-    }
-    let mut user = String::new();
-    if !brief.is_empty() {
-        user.push_str(&format!("Brief / concept:\n{brief}\n\n"));
-    }
-    if !ref_images.is_empty() {
-        user.push_str("Reference images (by index):\n");
-        for (i, r) in ref_images.iter().enumerate() {
-            let label = r.label.as_deref().unwrap_or("reference");
-            user.push_str(&format!("  {i}: {label}\n"));
-        }
-        user.push('\n');
-    }
-    if let Some(recap) = story_so_far {
-        user.push_str(&format!(
-            "STORY SO FAR (continue from here; do NOT repeat earlier shots):\n{recap}\n"
-        ));
-        if let Some(prev) = prev_shot.filter(|p| !p.is_empty()) {
-            user.push_str(&format!("The immediately previous shot was: {prev}\n"));
-        }
-        user.push('\n');
-    }
-    match (has_lyrics, word_range) {
-        (true, Some((ws, we))) => {
-            user.push_str(
-                "Transcript with word onsets — each token is [index @onset-seconds] word. This is \
-                 whatever the audio happens to contain: song lyrics, dialogue, narration, or a mix. \
-                 It is machine-transcribed and often WRONG or garbled, so treat the text as a rough \
-                 hint at the mood and subject matter, NOT as words that must be illustrated or lip \
-                 synced — trust the timing, not the spelling. Where the transcript falls silent the \
-                 audio is instrumental or ambient, and a shot there should NOT show anyone singing \
-                 or talking. Choose shot boundaries by picking the word index where each new shot \
-                 begins. The shot's duration is derived from the next shot's onset, so cuts land on \
-                 the audio — which means the GAP you leave between consecutive start_words IS each \
-                 shot's length. Space them so every shot lands in the 2-10s range:\n",
-            );
-            user.push_str(&lyrics_transcript_range(lyrics, ws, we));
-            let last = we.saturating_sub(1);
-            let span = section_span(lyrics, ws, we);
-            user.push_str(&format!(
-                "\n\nThis section spans word {ws} to {last}, about {span:.0}s of audio. Produce up \
-                 to {k} shots covering ONLY this section; the first shot MUST start at word {ws}, \
-                 and every start_word must fall within {ws}..={last}."
-            ));
-        }
-        _ => {
-            user.push_str(&format!(
-                "There are no lyric timings. Produce up to {k} shots that continue the story in \
-                 order; give each shot its own \"seconds\" duration (roughly 2-10s, sized to the \
-                 beat it plays) instead of \"start_word\"."
-            ));
-        }
-    }
-    user
-}
-
-/// The per-window user prompt on H3: the brief VERBATIM, where the story has got to, and either
+/// The per-window user prompt: the brief VERBATIM, where the story has got to, and either
 /// this window's transcript or the instruction to size each render itself.
 ///
-/// 🔴 The unit is the RENDER (one clip, 4-15 s) — see `h3_prompting::director_system_prompt`. The
-/// LTX prompt's "2-10s" per shot is exactly the guidance that produced a timeline of 4-second
-/// renders, so this arm says nothing of the kind.
-fn h3_director_user_prompt(
+/// 🔴 The unit is the RENDER (one clip, 4-15 s) — see `h3_prompting::director_system_prompt`.
+fn director_user_prompt(
     brief: &str,
     story_so_far: Option<&str>,
     prev_render: Option<&str>,
@@ -8964,40 +7147,15 @@ mod tests {
     use crate::ltx_jobs::LtxJob;
     use koblem_client::types::{H3Continuation, VideoJobPartial, VideoJobState, h3_snap_frames};
 
-    /// Anything that is not `h3` is LTX-2.5, the only LTX engine — including the retired `ltx`,
-    /// which no longer names a service anything could dispatch to. H3 is the one that has to be
-    /// named: an H3 prompt rendered on LTX carries an audio block and inline negatives into a
-    /// model with a separate audio sheet and a negative-prompt field.
+    /// A project saved for LTX must still read — it opens and lists — and must never read as H3, or
+    /// `/run` would compile a document whose shots were written for another engine.
     #[test]
-    fn anything_but_h3_reads_as_ltx25() {
-        assert_eq!(request_engine(None), ENGINE_LTX25);
-        assert_eq!(request_engine(Some("")), ENGINE_LTX25);
-        assert_eq!(request_engine(Some("wan")), ENGINE_LTX25);
-        assert_eq!(request_engine(Some("ltx")), ENGINE_LTX25);
-        assert_eq!(request_engine(Some("ltx25")), ENGINE_LTX25);
-        assert_eq!(request_engine(Some(" ltx25 ")), ENGINE_LTX25);
-        assert_eq!(request_engine(Some(" h3 ")), ENGINE_H3);
-        assert!(is_h3(Some("h3")));
-        assert!(!is_h3(None));
-        assert!(!is_h3(Some("ltx25")));
-    }
-
-    /// A saved document's engine survives the round trip the same way.
-    ///
-    /// 🔴 A document still naming `ltx` opens on 2.5 — the owner confirmed no Director project was
-    /// left on LTX-2.3 — and the stored string is NOT rewritten. That matters one level down: the
-    /// project resolves as `ltx25`, so `director_shot_renders` rows banked as `'ltx'` no longer
-    /// match the engine-filtered resume queries and a 2.3 job id can never be adopted as a chain.
-    #[test]
-    fn project_engine_reads_h3_and_defaults_to_ltx25() {
+    fn project_engine_reads_h3_and_never_mistakes_an_ltx_project_for_it() {
         assert_eq!(project_engine(&json!({ "engine": "ltx25" })), ENGINE_LTX25);
         assert_eq!(project_engine(&json!({ "engine": "h3" })), ENGINE_H3);
         assert_eq!(project_engine(&json!({ "engine": "ltx" })), ENGINE_LTX25);
         assert_eq!(project_engine(&json!({})), ENGINE_LTX25);
         assert_eq!(project_engine(&json!({ "engine": "nope" })), ENGINE_LTX25);
-        // The retired name is still a distinct VALUE — it is what banked rows and old documents
-        // hold — and nothing above turns one of those into an `ltx25` bank id.
-        assert_ne!(ENGINE_LTX, ENGINE_LTX25);
     }
 
     /// H3's grid snaps UP, and the direction is the expensive thing to get wrong: an H3 prompt
@@ -9028,11 +7186,10 @@ mod tests {
         assert_eq!(h3_frames_from_seconds(20.0), H3_MAX_FRAMES);
     }
 
-    /// The H3 listing must not offer a writer LTX's `carried` mode: on H3 a shot's relationship to
-    /// its neighbour is decided by the PACKING, not by the shot. Inside a generation a cut is a
-    /// timed `[Shot N]` tag in one prompt and continuity across it is free; across a generation
-    /// boundary it is a seam the writer cannot see from the listing either way. So the listing
-    /// carries the number and the length and takes no position on continuity.
+    /// A shot's relationship to its neighbour is decided by the PACKING, not by the shot. Inside a
+    /// generation a cut is a timed `[Shot N]` tag in one prompt and continuity across it is free;
+    /// across a generation boundary it is a seam the writer cannot see from the listing either way.
+    /// So the listing carries the number and the length and takes no position on continuity.
     #[test]
     fn h3_shot_listing_takes_no_position_on_continuity() {
         let shots = [
@@ -9050,13 +7207,18 @@ mod tests {
             },
         ];
         let refs: Vec<&ShotIn> = shots.iter().collect();
-        let listed = number_shots_for(ENGINE_H3, &refs, None, true);
+        let listed = number_shots(&refs, None);
         assert_eq!(listed, "Shot 1 [6.0s]: one\nShot 2 [6.0s]: two\n");
-        assert!(!listed.contains("carried"));
-        assert!(!listed.contains("CONTINUES"));
-        // The LTX arm is untouched.
-        let ltx = number_shots_for(ENGINE_LTX25, &refs, None, true);
-        assert!(ltx.contains("carried"));
+
+        let tokens = ShotTokens::new(&shot_ids(&refs));
+        assert_eq!(
+            number_shots(&refs, Some(&tokens)),
+            format!(
+                "Shot 1 (id {}) [6.0s]: one\nShot 2 (id {}) [6.0s]: two\n",
+                tokens.token(0),
+                tokens.token(1)
+            )
+        );
     }
 
     fn cut(id: &str, prompt: &str, seconds: f64) -> ShotIn {
@@ -9105,7 +7267,7 @@ mod tests {
     /// byte for byte, under a header that gives it the duration its cut times must fall inside, the
     /// checkpoint (and therefore the body field it must use) and the ids of the cuts inside it.
     ///
-    /// Feeding it `number_shots_for` instead — one line per clip — leaves every schema check in
+    /// Feeding it `number_shots` instead — one line per clip — leaves every schema check in
     /// `review_system` unanswerable, which is not a weaker review but an invitation to invent.
     #[test]
     fn the_h3_review_listing_carries_each_generations_block_verbatim() {
@@ -9137,24 +7299,6 @@ mod tests {
             ids.lookup(Some("bbbb22")).map(|(_, clip)| clip),
             Some("bbbb2222".to_string())
         );
-    }
-
-    /// 🔴 The chat surface reuses that same listing, and the gate is the ENGINE. An LTX project that
-    /// somehow carries `h3_generations` must not be described to the model in generations it does
-    /// not have — the failure would be a listing nobody diffs, exactly like the `number_shots`
-    /// wrapper's.
-    #[test]
-    fn only_an_h3_chat_turn_is_shown_generations() {
-        let gens = [gen_brief(
-            Some("detailed_description:\nx"),
-            6.0,
-            "t2va",
-            &[],
-        )];
-        assert_eq!(chat_generation_briefs(ENGINE_H3, &gens).len(), 1);
-        assert!(chat_generation_briefs(ENGINE_LTX25, &gens).is_empty());
-        // No briefs is the older client, and it takes the per-cut listing it always took.
-        assert!(chat_generation_briefs(ENGINE_H3, &[]).is_empty());
     }
 
     /// 🔴 A generation nobody has opened has NO block. Presenting an empty one would read as an
@@ -9580,7 +7724,6 @@ mod tests {
             engine: None,
             director_shot_offset: None,
             job_is_partial: false,
-            renders_window: false,
             total_eta_seconds: None,
             progress: None,
             current_step: None,
@@ -9596,98 +7739,11 @@ mod tests {
         }
     }
 
-    /// A retake restores the take the user picked, in FILTERED index space — and claims nothing
-    /// about the shots it does not touch.
-    ///
-    /// The blank shot in the middle is the point: `by_shot` is keyed by the engine's own
-    /// prompt-filtered numbering, so indexing the raw array with it attaches shot 2's take to shot 3.
-    #[test]
-    fn per_shot_takes_follow_the_filtered_index_and_stop_at_the_tail() {
-        let segments = || -> Vec<koblem_client::types::LtxSegment> {
-            ["a", "b", "", "c", "d"]
-                .iter()
-                .map(|p| serde_json::from_value(json!({ "prompt": p })).unwrap())
-                .collect()
-        };
-        let by_shot: std::collections::HashMap<i32, String> = (0..4)
-            .map(|i| (i, format!("srv-{i}")))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .collect();
-        let picked = |segs: &[koblem_client::types::LtxSegment]| -> Vec<Option<String>> {
-            segs.iter().map(|s| s.bank_job_id.clone()).collect()
-        };
-
-        // Raw index 3 is filtered index 2 — the blank shot is skipped. The engine renders that shot
-        // alone and restores only [0, 2). Marking the tail would make a claim the engine answers
-        // with a warning about a take being "replaced" when it is untouched.
-        let mut retake = segments();
-        apply_selected_takes(&mut retake, &by_shot, Some(3));
-        assert_eq!(
-            picked(&retake),
-            vec![Some("srv-0".into()), Some("srv-1".into()), None, None, None]
-        );
-
-        // A PREFIX shot with no recorded take keeps the chain default rather than being guessed at.
-        let mut sparse = segments();
-        apply_selected_takes(
-            &mut sparse,
-            &std::collections::HashMap::from([(1, "srv-1".to_string())]),
-            Some(3),
-        );
-        assert_eq!(
-            picked(&sparse),
-            vec![None, Some("srv-1".into()), None, None, None]
-        );
-    }
-
-    /// A CONTINUE names every banked shot, because a chain of them spans several banks.
-    ///
-    /// 🔴 The failure: LTX-2.5's bank is keyed `"<job>:<segment>"` with no id aliasing, so the
-    /// single `resume_job_id` a continue carries resolves ONLY the segments that one job banked.
-    /// Render 5 shots as job A, continue two more as job B, and B's bank holds segments 5-6 and no
-    /// segment 0 at all — the next continue is a hard 400. Naming each shot's own bank makes the
-    /// chain length irrelevant, and the shots being APPENDED have no row, so they stay unclaimed
-    /// (naming one there is a shot the engine warns is "replaced" rather than restored).
-    #[test]
-    fn a_continue_names_every_banked_shot_across_a_chain_of_banks() {
-        let mut segs: Vec<koblem_client::types::LtxSegment> = ["a", "b", "", "c", "d", "e", "f"]
-            .iter()
-            .map(|p| serde_json::from_value(json!({ "prompt": p })).unwrap())
-            .collect();
-        // Filtered 0-1 banked by job A, 2-3 by the first continue's job B; 4-5 are the new tail.
-        let by_shot: std::collections::HashMap<i32, String> = [
-            (0, "srv-a".to_string()),
-            (1, "srv-a".to_string()),
-            (2, "srv-b".to_string()),
-            (3, "srv-b".to_string()),
-        ]
-        .into_iter()
-        .collect();
-        apply_selected_takes(&mut segs, &by_shot, None);
-        assert_eq!(
-            segs.iter()
-                .map(|s| s.bank_job_id.clone())
-                .collect::<Vec<_>>(),
-            vec![
-                Some("srv-a".into()),
-                Some("srv-a".into()),
-                None,
-                Some("srv-b".into()),
-                Some("srv-b".into()),
-                None,
-                None,
-            ]
-        );
-    }
-
     /// 🔴 A partial render must not be filed as the project's cut, and must not swap the tier.
     ///
-    /// The failure this pins is destructive and silent: on LTX-2.5 a resume's `/media` is the
-    /// RENDERED SEGMENTS ONLY, stream-copy concatenated, and it keeps the caller's own segment
-    /// numbering — so nothing about the indices looks wrong. Copying those bytes over the stitched
-    /// cut replaces a five-shot cut with the two shots the resume happened to render, and a wipe
-    /// alongside it then deletes the rows for the three it restored from the bank.
+    /// The failure this pins is destructive and silent: copying a fragment's bytes over the stitched
+    /// cut replaces a good full cut, and a wipe alongside it deletes the rows of every shot the
+    /// fragment did not render.
     #[test]
     fn a_partial_render_neither_becomes_the_cut_nor_swaps_the_tier() {
         let full = job(Some("p1"), "final", VideoJobState::Completed);
@@ -9700,36 +7756,19 @@ mod tests {
             }
         );
 
-        // ltx25 resume / retake: the engine says partial and names the window it rendered, and
-        // there is NO offset — the takes still file at their own index. Reading the offset alone is
-        // exactly the bug.
-        let mut resumed = full.clone();
-        resumed.engine = Some("ltx25".into());
-        resumed.job_is_partial = true;
-        resumed.renders_window = true;
-        assert_eq!(
-            harvest_scope(&resumed, true),
-            HarvestScope {
-                shot_offset: 0,
-                partial_render: true,
-                wipe: false
-            }
-        );
-
-        // 🔴 A FULL render whose concatenation failed sets the SAME flag and is the OPPOSITE case.
-        // `/media` is segment 0 alone, so it is still not the cut — but every shot rendered, so the
-        // tier swap is exactly what should happen. Treating it as a window left the previous run's
-        // trailing rows behind, and a timeline that had lost shots rebuilt an over-long cut out of
-        // them. The engine separates the two itself: no `rendered_segments`, so no window.
+        // 🔴 A FULL render whose concatenation failed. `/media` is unit 0 alone, so it is not the cut —
+        // but every shot rendered, so the tier swap is exactly what should happen. Refusing it left
+        // the previous run's trailing rows behind, and a timeline that had lost shots rebuilt an
+        // over-long cut out of them.
         let mut broken = full.clone();
-        broken.engine = Some("ltx25".into());
+        broken.engine = Some("h3".into());
         broken.job_is_partial = true;
         assert!(harvest_scope(&broken, true).partial_render);
         assert!(harvest_scope(&broken, true).wipe);
         // …and it is the DISPATCH that decides there is a swap to have at all.
         assert!(!harvest_scope(&broken, false).wipe);
 
-        // H3's retake shifts instead, and that is still what makes it partial there.
+        // A retake shifts instead, and that is what makes it partial.
         let mut h3_retake = full.clone();
         h3_retake.engine = Some("h3".into());
         h3_retake.director_shot_offset = Some(2);
@@ -9778,62 +7817,6 @@ mod tests {
         for bad in [Value::Null, json!([]), json!(3), json!("meta"), json!(true)] {
             assert!(!metadata_is_object(Some(&bad)), "{bad}");
         }
-    }
-
-    /// A body-supplied `resume_job_id` was forwarded to the engine verbatim, before any check: a
-    /// proxy retake could be pointed at the FINAL chain's bank (low-res latents appended onto
-    /// high-res — what the tier split exists to prevent) or at another project's latents entirely.
-    #[test]
-    fn an_explicit_resume_id_must_belong_to_this_project_and_tier() {
-        // The banked list the caller passes is already scoped to the tier being retaken.
-        let banked = |tier: &str| match tier {
-            "proxy" => vec!["engine-proxy".to_string()],
-            _ => vec!["engine-final".to_string()],
-        };
-        let jobs = vec![
-            (
-                "kob-mine".to_string(),
-                job(Some("p1"), "proxy", VideoJobState::Completed),
-            ),
-            (
-                "kob-other".to_string(),
-                job(Some("p2"), "proxy", VideoJobState::Completed),
-            ),
-        ];
-        let allowed = |id: &str, tier: &str| {
-            explicit_resume_allowed(id, &banked(tier), &jobs, "p1", tier, ENGINE_LTX)
-        };
-
-        assert!(allowed("engine-proxy", "proxy"));
-        assert!(allowed("engine-final", "final"));
-        // Just-finished render whose harvest has not banked a row yet — the editor retaking the
-        // shot it watched land is the common case, not an edge one.
-        assert!(allowed("srv-1", "proxy"));
-
-        // Cross-tier (low-res latents onto the high-res chain), cross-project, and pure invention.
-        assert!(!allowed("engine-proxy", "final"));
-        assert!(!allowed("engine-final", "proxy"));
-        assert!(!allowed("srv-1", "final"));
-        assert!(!explicit_resume_allowed(
-            "srv-1",
-            &[],
-            &jobs,
-            "p3",
-            "proxy",
-            ENGINE_LTX
-        ));
-        assert!(!allowed("../../etc/passwd", "proxy"));
-        // Cross-ENGINE, which is the same claim as cross-project: the two LTX deployments keep
-        // separate job stores, so `srv-1` names nothing in 2.5's. The banked list is already
-        // engine-filtered by its caller; this is the in-flight half of the same rule.
-        assert!(!explicit_resume_allowed(
-            "srv-1",
-            &[],
-            &jobs,
-            "p1",
-            "proxy",
-            ENGINE_LTX25
-        ));
     }
 
     /// A persisted clip is re-read on every project load and after every render; without a validator
@@ -9912,21 +7895,15 @@ mod tests {
 
     /// The signal a reloaded tab has no other way to recover: `pendingPartialRender` is PREDICTED at
     /// dispatch, and a client adopting somebody else's render never dispatched anything. Every
-    /// spelling has to reach it — H3 is a fragment by its SHIFT and sets no flag, LTX-2.5 is one by
-    /// the flag and keeps the caller's own numbering — or the tab adopts one generation as the
-    /// project's whole cut.
+    /// spelling has to reach it — a retake is a fragment by its SHIFT and sets no flag, a failed
+    /// concatenation is one by the flag — or the tab adopts one generation as the project's cut.
     #[test]
     fn active_reports_a_fragment_however_the_job_spells_it() {
         let full = job(Some("p1"), "final", VideoJobState::Rendering);
         let mut h3_retake = full.clone();
         h3_retake.director_shot_offset = Some(4);
-        let mut ltx25_resume = full.clone();
-        ltx25_resume.job_is_partial = true;
-        // The window on its own. `bank_report` always sets the flag beside it, so this is the term
-        // `delivers_fragment` states so a producer that stopped doing so cannot make it wrong.
-        let mut windowed = full.clone();
-        windowed.renders_window = true;
-
+        let mut broken = full.clone();
+        broken.job_is_partial = true;
         let of = |j: LtxJob| {
             active_jobs_for_project("p1", &[("kob-1".to_string(), j)], &Default::default())[0]
                 ["job_is_partial"]
@@ -9934,8 +7911,7 @@ mod tests {
         };
         assert_eq!(of(full), json!(false));
         assert_eq!(of(h3_retake), json!(true));
-        assert_eq!(of(ltx25_resume), json!(true));
-        assert_eq!(of(windowed), json!(true));
+        assert_eq!(of(broken), json!(true));
     }
 
     /// A queued job has no partials and no engine id yet, but IS the answer to "is something
@@ -10281,101 +8257,6 @@ mod tests {
         assert_eq!(out[3]["after"], json!(AT_START));
         assert_eq!(out[4]["after"], json!(ids[2])); // resolved to a clip id, not left as a token
         assert_eq!(warnings.len(), 3);
-    }
-
-    #[test]
-    fn closes_scene_tracks_the_next_shot_not_this_one() {
-        let shot = |mode: &str, new_scene: Option<bool>| ShotIn {
-            prompt: "x".into(),
-            mode: Some(mode.into()),
-            new_scene,
-            ..Default::default()
-        };
-        let owned = [
-            shot("t2v", None),
-            shot("t2v", Some(true)), // hard cut ⇒ shot 0 closes
-            shot("i2v", None),       // fresh from its own frame ⇒ shot 1 closes
-            shot("t2v", None),       // plain continuation ⇒ shot 2 closes anyway (i2v starts fresh)
-        ];
-        let shots: Vec<&ShotIn> = owned.iter().collect();
-        assert!(closes_scene(&shots, 0, true)); // next is a hard cut
-        assert!(closes_scene(&shots, 1, true)); // next is i2v — starts fresh
-        assert!(!closes_scene(&shots, 2, true)); // next is a plain t2v continuation
-        // The final shot's answer is the caller's: a whole timeline ends, /extend continues.
-        assert!(closes_scene(&shots, 3, true));
-        assert!(!closes_scene(&shots, 3, false));
-    }
-
-    #[test]
-    fn number_shots_carries_ids_and_pacing() {
-        let (t, _) = tokens4();
-        let owned = [
-            ShotIn {
-                id: "a".into(),
-                prompt: "alpha".into(),
-                seconds: Some(6.0),
-                ..Default::default()
-            },
-            ShotIn {
-                id: "b".into(),
-                prompt: "beta".into(),
-                seconds: Some(3.0),
-                new_scene: Some(true),
-                ..Default::default()
-            },
-        ];
-        let shots: Vec<&ShotIn> = owned.iter().collect();
-        let listed = number_shots_for(ENGINE_LTX25, &shots, Some(&t), true);
-        // Shot 1 is followed by a hard cut ⇒ it closes; shot 2 is last ⇒ it closes too.
-        assert!(listed.contains(&format!(
-            "Shot 1 (id {}) [t2v · 6s · CLOSES]: alpha",
-            t.token(0)
-        )));
-        assert!(listed.contains(&format!(
-            "Shot 2 (id {}) [t2v · 3s · CLOSES]: beta",
-            t.token(1)
-        )));
-        // Context-only paths list no ids to echo.
-        let plain = number_shots_for(ENGINE_LTX25, &shots, None, false);
-        assert!(plain.contains("Shot 1 [t2v · 6s · CLOSES]: alpha"));
-        assert!(plain.contains("Shot 2 [t2v · 3s · CONTINUES]: beta"));
-        assert!(!plain.contains("(id"));
-    }
-
-    #[test]
-    fn number_shots_tags_plain_continuation_as_carried() {
-        // Shot 0 opens (t2v); shot 1 is a plain t2v continuation (renders from shot 0's final
-        // frame); shot 2 cuts fresh from its own image (i2v). Only shot 1 is a start-continuation,
-        // so only it is retagged `carried` — the mislabel that made the chat/rework batch tell a
-        // continuation to build the scene from scratch.
-        let owned = [
-            ShotIn {
-                id: "a".into(),
-                prompt: "open".into(),
-                seconds: Some(4.0),
-                ..Default::default()
-            },
-            ShotIn {
-                id: "b".into(),
-                prompt: "middle".into(),
-                seconds: Some(4.0),
-                ..Default::default()
-            },
-            ShotIn {
-                id: "c".into(),
-                prompt: "cut".into(),
-                seconds: Some(4.0),
-                mode: Some("i2v".into()),
-                ..Default::default()
-            },
-        ];
-        let shots: Vec<&ShotIn> = owned.iter().collect();
-        let listed = number_shots_for(ENGINE_LTX25, &shots, None, true);
-        assert!(listed.contains("Shot 1 [t2v · 4s · CONTINUES]: open"));
-        assert!(listed.contains("Shot 2 [carried · 4s · CLOSES]: middle"));
-        assert!(listed.contains("Shot 3 [i2v · 4s · CLOSES]: cut"));
-        // The old bare `cont` token leaked onto drafted prompts as a "cont'd:" prefix.
-        assert!(!listed.contains("[cont "));
     }
 
     #[test]

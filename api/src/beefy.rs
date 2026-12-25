@@ -803,7 +803,7 @@ pub async fn exit(state: &AppState, _force: bool) -> Result<BeefyStatus, BeefyEr
         warn!(url = %restore_url, "beefy: could not re-arm the normal LLM — it may still be draining");
     }
     // 🔴 Equally mandatory, for the same reason: `enter` left comfy-api draining and
-    // only `/v1/admin/load` reopens it. Skip this and h3, ltx25, music3 and upscale
+    // only `/v1/admin/load` reopens it. Skip this and h3, music3 and upscale
     // all answer 503 "service is draining" until the container restarts. Best
     // effort — it answers at once and holds no weights.
     if let Some(comfy) = state.minimax_h3.base_url()

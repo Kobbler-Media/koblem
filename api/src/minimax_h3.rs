@@ -7,7 +7,7 @@
 //!
 //! # The one thing to understand before reading any of this
 //!
-//! **LTX's unit is a segment = one render. H3's unit is a GENERATION = up to ~15 s containing 1-N
+//! **The unit is a GENERATION = up to ~15 s containing 1-N
 //! shots**, where a shot boundary is a cut written as `[Shot N] At MM:SS.mmm` inside ONE prompt and
 //! rendered by the model itself. `<scenetrans>` audio continuity across a cut exists ONLY within a
 //! generation, and cross-shot identity is carried by prose ("the captain from Shot 1").
@@ -17,7 +17,7 @@
 //! name is kept deliberately (API.md §3) so progressive delivery reaches the Director through
 //! `harvest_director_renders` without a fork.
 //!
-//! What is NOT the same as LTX, and is the whole reason there is a second engine:
+//! What to know before sending it anything:
 //!
 //!   * H3 renders video AND its synchronised stereo soundtrack in ONE denoise. There is no audio
 //!     INPUT sheet at all.
@@ -44,9 +44,8 @@
 //! an allowlist (`routes::minimax_h3`) so a bad key can rarely reach the engine, and surfaces
 //! `ignored` so one that did is visible instead of discovered a week later.
 //!
-//! Acquires the shared [`GpuLock`] as the `minimax_h3` consumer — its OWN budget line, not a second
-//! LTX slot: a ~20 GB DiT plus a ~14.5 GB text encoder cannot co-reside with the LTX-2.3 DiT, so
-//! the two serialise. Self-registers on the gate's drain/unload registry when `base_url` is set.
+//! Acquires the shared [`GpuLock`] as the `minimax_h3` consumer — its OWN budget line,
+//! for a ~20 GB DiT plus a ~14.5 GB text encoder. Self-registers on the gate's drain/unload registry when `base_url` is set.
 //!
 //! 🔴 `/v1/admin/drain` **blocks** until idle (`SD_DRAIN_WAIT_SECONDS`, 1800). The gate treats a
 //! successful drain as permission to SIGKILL, and an early return already cost a live render 92 s
@@ -58,7 +57,6 @@ use std::time::{Duration, Instant};
 use kob_gpu_gate::{GpuLock, GpuMinimaxH3Guard, HeavyKind, HeavyService};
 use serde_json::Value;
 
-pub use crate::ltx_video::{LtxPartialChunk as H3PartialChunk, LtxRenderResult as H3RenderResult};
 use crate::wire::{WireForm, WireMeter};
 
 /// Connect timeout guards a dead host. No request timeout: a generation runs for minutes, a chain
@@ -79,6 +77,25 @@ const POLL_RETRY_BACKOFF: Duration = Duration::from_secs(2);
 /// is a real bug and not a cosmetic one.
 pub const H3_OUTPUT_FORMAT: &str = "mp4";
 pub const H3_MIME_TYPE: &str = "video/mp4";
+
+/// A finished generation handed up from the poll loop while the rest of the chain still renders.
+pub struct H3PartialChunk {
+    pub segment_index: u32,
+    pub bytes: Vec<u8>,
+}
+
+/// The stitched movie, as [`MinimaxH3Client::wait_with_partials`] hands it back.
+pub struct H3RenderResult {
+    /// The container bytes inlined as base64, when the engine chose to inline them. `None` when it
+    /// did not — see [`MinimaxH3Client::media_to_file`], which is how the bytes are obtained either
+    /// way.
+    pub video_b64: Option<String>,
+    /// 🔴 The concatenation FAILED: `/media` is generation 0 alone and must not become the
+    /// project's stitched cut.
+    pub job_is_partial: bool,
+    /// The engine's prose account of what `/media` actually holds.
+    pub job_media_is: Option<String>,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -269,8 +286,7 @@ impl H3SubmitPlan {
 
 /// In-flight progress, parsed off every poll.
 ///
-/// H3 renders take 830 s at prod shape and the LTX stack has no numeric progress at all, so this is
-/// a capability the Director gains by moving engines. Plumbed through the job store NOW even though
+/// H3 renders take 830 s at prod shape. Plumbed through the job store NOW even though
 /// the UI that draws it lands later: the alternative is discovering at UI time that the poll loop
 /// threw the numbers away, which is a change to the render path rather than to a component.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -553,8 +569,7 @@ impl MinimaxH3Client {
     /// `routes::ltx_director::rebuild_cut` later stream-copy concatenates (`ffmpeg -f concat -c
     /// copy`). That path never decodes, so it cannot trim: these bytes have to arrive join-safe or
     /// every seam in a rebuilt cut carries a duplicated frame — a one-frame stutter per join, 15 of
-    /// them in a 16-generation cut. (`rebuild_cut`'s own doc comment still describes the LTX case,
-    /// where the engine trimmed the overlap before delivery; on H3 the trim is THIS query.)
+    /// them in a 16-generation cut. The trim is THIS query.
     ///
     /// Safe to send unconditionally: on generation 0, on a hard cut, or wherever `trimmed_head` is
     /// 0 the shim returns the same bytes as the default (`main.py:510`).
@@ -801,8 +816,7 @@ impl MinimaxH3Client {
         Ok(body)
     }
 
-    // NB: no `unload()` here, deliberately. ltx_video needs one because a DiT VARIANT swap leaks
-    // VRAM unless the engine reloads fresh; the shim owns its own checkpoint switching, so the
+    // NB: no `unload()` here, deliberately. The shim owns its own checkpoint switching, so the
     // gate's eviction path (`/v1/admin/unload`, registered above) is the only caller that ever
     // needs to reach it.
 
@@ -1053,29 +1067,10 @@ pub fn result_is_partial(body: &Value) -> bool {
 
 /// Pull the media description out of a completed job body.
 ///
-/// The defaults are **mp4 / video/mp4**, not webm: the shim encodes x265 at CRF 8 and webm cannot
-/// carry HEVC at all. Keeping the old webm fallbacks would have written an mp4 payload into a
-/// `.webm` name and then failed at the first `ffmpeg -c copy` concat rather than at the write.
-///
 /// An absent `b64_json` is NOT an error — an engine configured not to inline the render says so by
 /// omitting the field, and [`media_to_file`](MinimaxH3Client::media_to_file) streams it raw.
 fn parse_result(body: &Value) -> Result<H3RenderResult, Error> {
     let result = body.get("result").ok_or(Error::MissingField("result"))?;
-    let output_format = result
-        .get("output_format")
-        .and_then(|v| v.as_str())
-        .unwrap_or(H3_OUTPUT_FORMAT)
-        .to_string();
-    let mime_type = result
-        .get("mime_type")
-        .and_then(|v| v.as_str())
-        .unwrap_or(H3_MIME_TYPE)
-        .to_string();
-    let fps = result.get("fps").and_then(|v| v.as_i64()).unwrap_or(0);
-    let frame_count = result
-        .get("frame_count")
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0);
     let video_b64 = result
         .get("b64_json")
         .and_then(|v| v.as_str())
@@ -1083,19 +1078,12 @@ fn parse_result(body: &Value) -> Result<H3RenderResult, Error> {
         .map(str::to_string);
     Ok(H3RenderResult {
         video_b64,
-        mime_type,
-        output_format,
-        fps,
-        frame_count,
         // The shim has exactly one way to say this — a concatenation that FAILED, leaving `/media`
-        // as generation 0 alone. There is no window to name, so `rendered_segments` is always empty
-        // here and the prose is the whole account. Same field, same meaning, same consequence as on
-        // ltx25: these bytes must not become the project's stitched cut.
+        // as generation 0 alone. These bytes must not become the project's stitched cut.
         job_is_partial: result
             .get("job_is_partial")
             .and_then(Value::as_bool)
             .unwrap_or(false),
-        rendered_segments: Vec::new(),
         job_media_is: result
             .get("job_media_is")
             .and_then(Value::as_str)
@@ -1245,26 +1233,18 @@ mod tests {
         assert!(super::parse_submit(&json!({ "status": "queued" })).is_err());
     }
 
-    /// mp4, not webm. The shim encodes x265 at CRF 8 and webm cannot carry HEVC — a webm default
-    /// here would name the file wrongly and only fail later, at the concat that rebuilds a cut.
     #[test]
-    fn a_completed_job_defaults_to_mp4_and_parses_without_inline_media() {
+    fn a_completed_job_parses_without_inline_media() {
         let body = json!({
             "status": "completed",
             "result": { "output_format": "mp4", "mime_type": "video/mp4", "fps": 24, "frame_count": 724 },
         });
         let parsed = super::parse_result(&body).expect("completed job must parse");
         assert!(parsed.video_b64.is_none());
-        assert_eq!(parsed.frame_count, 724);
-        assert_eq!(parsed.fps, 24);
-        assert_eq!(parsed.output_format, "mp4");
-        assert_eq!(parsed.mime_type, "video/mp4");
+        assert!(!parsed.job_is_partial);
 
-        // …and a body that omits the descriptors entirely still says mp4.
-        let bare = super::parse_result(&json!({ "status": "completed", "result": {} }))
+        super::parse_result(&json!({ "status": "completed", "result": {} }))
             .expect("bare result parses");
-        assert_eq!(bare.output_format, super::H3_OUTPUT_FORMAT);
-        assert_eq!(bare.mime_type, super::H3_MIME_TYPE);
 
         let mut with_empty = body.clone();
         with_empty["result"]["b64_json"] = json!("");

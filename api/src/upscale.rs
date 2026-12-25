@@ -49,13 +49,13 @@
 //!
 //! # Gate placement: it takes the `minimax_h3` line, and that is deliberate
 //!
-//! `upscale`, `music3`, `h3` and `ltx25` are four plugins on ONE comfy-api process in front of ONE
+//! `upscale`, `music3` and `h3` are three plugins on ONE comfy-api process in front of ONE
 //! ComfyUI with a **single-slot queue**. They physically cannot render at once. This client
 //! therefore acquires the **`minimax_h3`** budget line, exactly as [`crate::music3`] does and for
 //! the same reason — and it **registers no drain/unload URL**, because that URL is the comfy-api
 //! container, already registered under `HeavyKind::MinimaxH3` by [`crate::minimax_h3`].
 //!
-//! 🔴 A CONSEQUENCE WORTH STATING PLAINLY: an upscale cannot run while an H3 or LTX-2.5 render is
+//! 🔴 A CONSEQUENCE WORTH STATING PLAINLY: an upscale cannot run while an H3 render is
 //! in flight, and an H3 chain is ONE prompt for the whole job. So an upscale submitted mid-render
 //! does not overlap it — it queues behind it, for however long that render takes. This is why the
 //! Video → Upscale tab is its own thing rather than a post-phase bolted onto a render job.
@@ -681,7 +681,7 @@ impl UpscaleClient {
     }
 
     /// Acquire the GPU on the **`minimax_h3`** budget line — the comfy-api container's one slot,
-    /// shared with the `h3`, `ltx25` and `music3` plugins. `None` = administratively disabled.
+    /// shared with the `h3` and `music3` plugins. `None` = administratively disabled.
     pub async fn acquire(&self) -> Option<(GpuMinimaxH3Guard, Duration)> {
         let start = Instant::now();
         let guard = self.gate.acquire_for_minimax_h3().await?;

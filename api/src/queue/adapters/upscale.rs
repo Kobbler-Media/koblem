@@ -676,7 +676,7 @@ impl JobRunner for UpscaleAdapter {
         JobKind::Upscale
     }
 
-    /// 🔴 The comfy-api budget line, shared with h3, ltx25 and music3 because they are four plugins
+    /// 🔴 The comfy-api budget line, shared with h3 and music3 because they are three plugins
     /// on ONE process. Upscale has no line of its own and must not invent one — that would price
     /// the same card twice. The mutex between them is the LANE, which `Lane::of` already gives.
     fn service(&self) -> ServiceKind {

@@ -2,7 +2,7 @@
 //!
 //! # The payload
 //!
-//! The same envelope shape as [`super::ltx25`], for the same reasons: the engine request exactly as
+//! The engine request exactly as
 //! `routes::minimax_h3::build_chain` compiled it, plus the [`crate::ltx_jobs::LtxJobStore`] id the
 //! browser is already polling, the `part name -> asset:<hash>` map that lets the reference bytes be
 //! read back out of the content-addressed store at dispatch, and the Director tag.
@@ -723,8 +723,7 @@ impl JobRunner for H3Adapter {
                             ),
                         }
                     }
-                    // The LTX job route deliberately: an H3 job lives in the same store and the
-                    // Director's preview must not need to know which engine produced it.
+                    // The shared job route, whose prefix is historical.
                     let url = format!("/api/v1/ltx-video/jobs/{job_id}/segments/{index}");
                     jobs.push_partial(&job_id, index, url);
                 }
@@ -948,7 +947,7 @@ impl JobRunner for H3Adapter {
         Ok(JobOutcome::Done { warnings })
     }
 
-    /// 🔴 No resumable branch, unlike ltx25: continuity across a generation boundary is a pin, not a
+    /// 🔴 No resumable branch: continuity across a generation boundary is a pin, not a
     /// bank splice, so a job whose engine record is gone is gone — offering a "continue" would
     /// silently re-render everything and call it a resume.
     async fn reattach(&self, ctx: JobCtx) -> RunResult {

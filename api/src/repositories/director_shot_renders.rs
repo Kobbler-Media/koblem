@@ -46,11 +46,8 @@ pub struct ShotRenderRow {
     /// the same value on every row of a tier. This one names ONE unit's entry, differs per row, and
     /// is the record that the engine really banked this take rather than merely delivering it.
     ///
-    /// Written on H3 (a generation's entry, which the next generation's `continuation.from` pins to)
-    /// and on `ltx25` (a segment's entry, which a resume or a retake reaches through the JOB half —
-    /// the shim composes the key itself and 400s on one it cannot resolve, so a key is never minted
-    /// client-side). NULL for a C++ ltx-video take, for the stitched cut, and for anything written
-    /// before `0038`.
+    /// It is what the next generation's `continuation.from` pins to. NULL for a take the C++ LTX
+    /// service made, for the stitched cut, and for anything written before `0038`.
     pub bank_key: Option<String>,
     /// Which engine's store [`latent_job_id`](Self::latent_job_id) and [`bank_key`](Self::bank_key)
     /// address. `None` on a row this migration could not place — see `0039`, and note that nothing
@@ -87,8 +84,8 @@ pub struct ShotRenderUpsert<'a> {
     pub file_name: &'a str,
     pub content_type: &'a str,
     pub latent_job_id: Option<&'a str>,
-    /// The bank key the poll body reported for the unit this take IS (H3 and `ltx25`). `None` on
-    /// every C++ ltx-video write and on the stitched cut — and `None` on a re-harvest that no longer
+    /// The bank key the poll body reported for the unit this take IS . `None` on
+    /// the stitched cut — and `None` on a re-harvest that no longer
     /// has the key, which is why [`upsert`] COALESCEs rather than overwriting.
     pub bank_key: Option<&'a str>,
     /// The engine that produced this take, and therefore the store its two bank ids address.
@@ -337,39 +334,6 @@ pub async fn set_critic(
     Ok(())
 }
 
-/// Each shot's SELECTED take's engine bank, as `(shot_index, latent_job_id)` ordered by shot.
-///
-/// This is what "render again from the takes I picked" needs. A retake used to send ONE
-/// `resume_job_id` for the whole chain, so every shot it did not re-render came out of that single
-/// bank — which is the bank of whichever take was rolled LAST, not the one the user selected. Shots
-/// whose selected take predates the `latent_job_id` column (a pre-`0027` row) are omitted, and the
-/// caller leaves those on the chain default rather than guessing.
-///
-/// 🔴 `engine` is the RENDERING engine, not the project's engine at some other time: a chain banked
-/// under a different one is a 404 at the far end and is dropped here rather than named (`0039`).
-pub async fn selected_bank_ids(
-    pool: &PgPool,
-    project_id: &str,
-    tier: &str,
-    engine: &str,
-) -> Result<Vec<(i32, String)>> {
-    let rows: Vec<(i32, String)> = sqlx::query_as(
-        r#"
-        SELECT shot_index, latent_job_id
-        FROM director_shot_renders
-        WHERE project_id = $1 AND tier = $2 AND shot_index >= 0
-          AND selected AND latent_job_id IS NOT NULL AND engine = $3
-        ORDER BY shot_index ASC
-        "#,
-    )
-    .bind(project_id)
-    .bind(tier)
-    .bind(engine)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows)
-}
-
 /// The MiniMax-H3 latent-bank key of one generation's SELECTED take — what a retake of the NEXT
 /// generation points `continuation.from` at.
 ///
@@ -422,13 +386,6 @@ pub struct LatentChain {
     pub id: String,
 }
 
-impl LatentChain {
-    /// Is this the same engine's store the caller is about to talk to?
-    pub fn is(&self, engine: &str) -> bool {
-        self.engine.as_deref() == Some(engine)
-    }
-}
-
 /// Distinct banked chains backing a project (both tiers) — the persist-store dirs to ask the engine
 /// to delete when the project is removed. NULL ids excluded.
 pub async fn latent_chains_by_project(pool: &PgPool, project_id: &str) -> Result<Vec<LatentChain>> {
@@ -450,12 +407,8 @@ pub async fn latent_chains_by_project(pool: &PgPool, project_id: &str) -> Result
 
 /// Distinct banked chains backing one tier of a project, NEWEST FIRST. NULL ids excluded.
 ///
-/// Two callers with opposite needs share this, which is why it carries the engine rather than
-/// filtering on one: a tier wipe deletes EVERY chain (order irrelevant, and it must reach the ones a
-/// previous engine banked or they are orphaned in a store nothing sweeps), while
-/// [`resolve_resume_job_id_for_tier`](crate::routes::ltx_director::resolve_resume_job_id_for_tier)
-/// takes the first chain OF THE RENDERING ENGINE as the one to resume. Without the explicit ordering
-/// that pick was whatever Postgres returned last.
+/// It carries the engine rather than filtering on one: a tier wipe must reach every chain, including
+/// the ones a previous engine banked.
 pub async fn latent_chains_by_project_tier(
     pool: &PgPool,
     project_id: &str,
@@ -478,49 +431,6 @@ pub async fn latent_chains_by_project_tier(
         .into_iter()
         .map(|(engine, id)| LatentChain { engine, id })
         .collect())
-}
-
-/// The chain the tier's FIRST shot was banked out of — the only id a resume may name.
-///
-/// 🔴 NOT the newest one [`latent_job_ids_by_project_tier`] hands back. The engine resolves a
-/// `resume_job_id` by composing `"<job>:<segment>"` and walking forward from segment 0, and a
-/// continue banks ONLY the shots it rendered under a fresh id: render five shots as job A, continue
-/// two more as job B, adopt B, and the next continue asks B for segment 0 and gets a hard 400.
-/// LTX-2.3 masked it by aliasing each fresh id onto the bank it continued; `ltx25`'s bank is a flat
-/// store with no aliases. The web client picks shot 0's row for exactly this reason
-/// (`renders.ts::bankedResumeTarget`) — this is the server half of the same rule.
-///
-/// 🔴 WHICH TAKE: shot 0's SELECTED one, and only if THIS engine banked it. Stated as a `WHERE`
-/// rather than as an `ORDER BY` preference so it is the same rule the client applies —
-/// `renders.ts::bankedResumeTarget` reads the single row `GET …/renders` returns per (tier, shot),
-/// which IS the selected take, and the two are documented as one rule. Ordering by `selected DESC`
-/// let an unselected take win as soon as the engine filter narrowed the candidates, which is the
-/// "it forgot the take I picked" failure `0029` exists to prevent.
-///
-/// `None` where shot 0 predates the `latent_job_id` column, was banked by another engine (`0039`),
-/// or has no selected take at all (a hand-edited database) — and the caller then falls back to the
-/// newest-first chain list, which is filtered by engine the same way.
-pub async fn first_shot_latent_job_id(
-    pool: &PgPool,
-    project_id: &str,
-    tier: &str,
-    engine: &str,
-) -> Result<Option<String>> {
-    let row: Option<(String,)> = sqlx::query_as(
-        r#"
-        SELECT latent_job_id
-        FROM director_shot_renders
-        WHERE project_id = $1 AND tier = $2 AND shot_index = 0 AND latent_job_id IS NOT NULL
-          AND engine = $3 AND selected
-        LIMIT 1
-        "#,
-    )
-    .bind(project_id)
-    .bind(tier)
-    .bind(engine)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.map(|r| r.0))
 }
 
 /// Every persisted take for a project across BOTH tiers, ordered tier, shot, take.
@@ -754,8 +664,7 @@ mod tests {
         .unwrap();
     }
 
-    /// `resolve_resume_job_id_for_tier` takes the FIRST id this returns as the chain to resume, so
-    /// "which id" must be newest-wins and not whatever Postgres happened to hand back last.
+    /// The ordering the doc comment promises, rather than whatever Postgres hands back last.
     #[tokio::test]
     async fn latent_job_ids_by_tier_are_newest_first() {
         let _lock = lock().lock().await;
@@ -784,43 +693,6 @@ mod tests {
         assert_eq!(
             chain_ids(&pool, &project, "proxy").await,
             vec!["lat-px".to_string()]
-        );
-    }
-
-    /// A continue mints a FRESH chain id and banks only the shots it rendered, so the newest id
-    /// cannot resolve segment 0 and a resume that names it is a hard 400. Shot 0's own chain is the
-    /// answer, and it is the oldest one on a continued project — the opposite of newest-wins.
-    #[tokio::test]
-    async fn the_first_shot_names_the_chain_a_resume_can_use() {
-        let _lock = lock().lock().await;
-        let Some(pool) = test_pool().await else {
-            eprintln!("DATABASE_URL not set, skipping");
-            return;
-        };
-        let project = seed_project(&pool).await;
-
-        // Job A rendered shots 0-1; job B continued with 2, under its own bank.
-        bank(&pool, &project, "final", 0, "job-a", Some("lat-a"), 900).await;
-        bank(&pool, &project, "final", 1, "job-a", Some("lat-a"), 900).await;
-        bank(&pool, &project, "final", 2, "job-b", Some("lat-b"), 30).await;
-
-        assert_eq!(
-            chain_ids(&pool, &project, "final").await.first().cloned(),
-            Some("lat-b".to_string()),
-            "newest-first still reports the continue's own chain"
-        );
-        assert_eq!(
-            first_shot_latent_job_id(&pool, &project, "final", "ltx")
-                .await
-                .unwrap(),
-            Some("lat-a".to_string())
-        );
-        // The other tier is an independent chain and must not borrow this one's answer.
-        assert_eq!(
-            first_shot_latent_job_id(&pool, &project, "proxy", "ltx")
-                .await
-                .unwrap(),
-            None
         );
     }
 
@@ -1023,16 +895,11 @@ mod tests {
         );
     }
 
-    /// 🔴 A PROJECT THAT CHANGED ENGINE MUST NOT BE ABLE TO NAME THE PREVIOUS ONE'S BANK.
-    ///
-    /// The two LTX deployments have separate job stores, so a 2.3 chain id sent to 2.5 is a 404 on
-    /// every shot — and the editor's engine picker sits above a project that has already rendered,
-    /// so the switch is one click. Nothing filtered these reads by engine, and all three of them
-    /// feed a dispatch: `selected_bank_ids` stamps every shot's `bank_job_id`,
-    /// `first_shot_latent_job_id` names the chain a resume reloads, and the chain list is the
-    /// acceptance set for an explicit id.
+    /// 🔴 A PROJECT THAT CHANGED ENGINE MUST NOT BE ABLE TO NAME THE PREVIOUS ONE'S BANK. LTX-2.5
+    /// published the same `"<job>:<index>"` keys H3 does, and an old project moved to H3 still holds
+    /// those rows, so a continuation resolved out of one is a hard failure in H3's bank.
     #[tokio::test]
-    async fn a_chain_is_only_nameable_by_the_engine_that_banked_it() {
+    async fn a_bank_key_is_only_nameable_by_the_engine_that_banked_it() {
         let _lock = lock().lock().await;
         let Some(pool) = test_pool().await else {
             eprintln!("DATABASE_URL not set, skipping");
@@ -1040,66 +907,6 @@ mod tests {
         };
         let project = seed_project(&pool).await;
 
-        for shot in 0..2 {
-            bank_row(
-                &pool,
-                &project,
-                Banked {
-                    tier: "final",
-                    shot_index: shot,
-                    job: "job-23",
-                    latent: Some("lat-23"),
-                    bank_key: None,
-                    engine: "ltx",
-                    age_secs: 600,
-                },
-            )
-            .await;
-        }
-
-        // On the engine that rendered them, every read answers.
-        assert_eq!(
-            selected_bank_ids(&pool, &project, "final", "ltx")
-                .await
-                .unwrap(),
-            vec![(0, "lat-23".to_string()), (1, "lat-23".to_string())]
-        );
-        assert_eq!(
-            first_shot_latent_job_id(&pool, &project, "final", "ltx")
-                .await
-                .unwrap(),
-            Some("lat-23".to_string())
-        );
-
-        // Switch the project to LTX-2.5 and nothing may be resolved out of the 2.3 rows.
-        assert!(
-            selected_bank_ids(&pool, &project, "final", "ltx25")
-                .await
-                .unwrap()
-                .is_empty(),
-            "a 2.3 chain must not be stamped onto a 2.5 segment"
-        );
-        assert_eq!(
-            first_shot_latent_job_id(&pool, &project, "final", "ltx25")
-                .await
-                .unwrap(),
-            None
-        );
-        let chains = latent_chains_by_project_tier(&pool, &project, "final")
-            .await
-            .unwrap();
-        assert!(!chains.iter().any(|c| c.is("ltx25")));
-        // The wipe still sees it, though — the previous engine's persist dir is never auto-swept,
-        // so a cleanup that could not name it would leak it forever.
-        assert_eq!(
-            chains,
-            vec![LatentChain {
-                engine: Some("ltx".to_string()),
-                id: "lat-23".to_string()
-            }]
-        );
-
-        // Render on 2.5 and its OWN chain is nameable — and only on 2.5.
         bank_row(
             &pool,
             &project,
@@ -1110,67 +917,56 @@ mod tests {
                 latent: Some("lat-25"),
                 bank_key: Some("lat-25:0"),
                 engine: "ltx25",
-                age_secs: 5,
+                age_secs: 600,
             },
         )
         .await;
-        assert_eq!(
-            first_shot_latent_job_id(&pool, &project, "final", "ltx25")
-                .await
-                .unwrap(),
-            Some("lat-25".to_string())
-        );
-        // The 2.5 take is the one the cut now plays, so 2.3 has no SELECTED take to reload — the
-        // chain is still there for the wipe and for the newest-first fallback, but this answer is
-        // about which take the timeline shows, not about which chains exist.
-        assert_eq!(
-            first_shot_latent_job_id(&pool, &project, "final", "ltx")
-                .await
-                .unwrap(),
-            None
-        );
-        assert!(
-            latent_chains_by_project_tier(&pool, &project, "final")
-                .await
-                .unwrap()
-                .iter()
-                .any(|c| c.id == "lat-23")
-        );
-        // Both engines publish a `"<job>:<index>"` bank key, so the H3 continuation lookup is the
-        // same hazard read from the other side.
         assert_eq!(
             selected_bank_key(&pool, &project, "final", 0, "h3")
                 .await
                 .unwrap(),
             None
         );
+        // The wipe still sees the chain, with the engine that holds it.
         assert_eq!(
-            selected_bank_key(&pool, &project, "final", 0, "ltx25")
+            latent_chains_by_project_tier(&pool, &project, "final")
                 .await
                 .unwrap(),
-            Some("lat-25:0".to_string())
+            vec![LatentChain {
+                engine: Some("ltx25".to_string()),
+                id: "lat-25".to_string()
+            }]
         );
 
-        // Pick the 2.3 take back and the two swap over — nothing was deleted either way.
-        assert!(select_take(&pool, &project, "final", 0, 0).await.unwrap());
+        // Render on H3 and its OWN key is nameable.
+        bank_row(
+            &pool,
+            &project,
+            Banked {
+                tier: "final",
+                shot_index: 0,
+                job: "job-h3",
+                latent: Some("lat-h3"),
+                bank_key: Some("lat-h3:0"),
+                engine: "h3",
+                age_secs: 5,
+            },
+        )
+        .await;
         assert_eq!(
-            first_shot_latent_job_id(&pool, &project, "final", "ltx")
+            selected_bank_key(&pool, &project, "final", 0, "h3")
                 .await
                 .unwrap(),
-            Some("lat-23".to_string())
+            Some("lat-h3:0".to_string())
         );
+
+        // Pick the LTX take back: nothing was deleted, and the pin follows the selection.
+        assert!(select_take(&pool, &project, "final", 0, 0).await.unwrap());
         assert_eq!(
-            first_shot_latent_job_id(&pool, &project, "final", "ltx25")
+            selected_bank_key(&pool, &project, "final", 0, "h3")
                 .await
                 .unwrap(),
             None
-        );
-        assert_eq!(
-            selected_bank_key(&pool, &project, "final", 0, "ltx25")
-                .await
-                .unwrap(),
-            None,
-            "the pin follows the selection, and the selection is now a take 2.5 did not make"
         );
     }
 

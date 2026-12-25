@@ -179,22 +179,11 @@ async fn update_settings(
                     .filter(|s| !s.is_empty());
                 state.krea2.set_base_url(url);
             }
-            "ltx25_server_url" => {
-                // LTX-2.5 (the `ltx25` plugin on comfy-api). 🔴 Like `music3` and `upscale` below,
-                // it deliberately does NOT re-register on the gate: its URL is the comfy-api
-                // container, already registered under HeavyKind::MinimaxH3 by the H3 client, and a
-                // second entry would only give the gate another name for one process.
-                let url = value
-                    .as_str()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                state.ltx25.set_base_url(url);
-            }
             "music3_server_url" => {
-                // MiniMax Music 3 (the `music3` plugin on comfy-api). 🔴 Like `ltx25` above and
-                // for the same reason, it does NOT register on the gate: the URL is the comfy-api
-                // container, already registered under HeavyKind::MinimaxH3 by the H3 client, and a
-                // second registration would replace an entry the gate's eviction path needs.
+                // MiniMax Music 3 (the `music3` plugin on comfy-api). 🔴 It does NOT register on the
+                // gate: the URL is the comfy-api container, already registered under
+                // HeavyKind::MinimaxH3 by the H3 client, and a second registration would replace
+                // an entry the gate's eviction path needs.
                 let url = value
                     .as_str()
                     .map(|s| s.trim().to_string())
@@ -203,7 +192,7 @@ async fn update_settings(
             }
             "upscale_server_url" => {
                 // The upscaler (the `upscale` plugin on the SAME comfy-api). 🔴 Same
-                // non-registration, same reason: four plugins, one container, one gate entry.
+                // non-registration, same reason: three plugins, one container, one gate entry.
                 //
                 // ⚠️ Pointing this at a different host than `minimax_h3_server_url` does NOT give
                 // the upscaler its own card — it would still take the `minimax_h3` budget line,
@@ -218,7 +207,7 @@ async fn update_settings(
             }
             "minimax_h3_server_url" => {
                 // minimax_h3 self-registers as a HEAVY peer (set_base_url re-registers
-                // on the gate under HeavyKind::MinimaxH3), same shape as ltx.
+                // on the gate under HeavyKind::MinimaxH3).
                 let url = value
                     .as_str()
                     .map(|s| s.trim().to_string())
@@ -319,7 +308,6 @@ async fn resolve_service_url(state: &AppState, key: &str) -> Option<String> {
         "sa3_server_url" => state.config.sa3_server_url.clone(),
         "flux2_server_url" => state.config.flux2_url.clone(),
         "krea2_server_url" => state.config.krea2_url.clone(),
-        "ltx25_server_url" => state.config.ltx25_url.clone(),
         "music3_server_url" => state.config.music3_url.clone(),
         "upscale_server_url" => state.config.upscale_url.clone(),
         "minimax_h3_server_url" => state.config.minimax_h3_url.clone(),
@@ -380,11 +368,8 @@ async fn test_library_provider(
 #[derive(Deserialize)]
 struct TestGpuServiceRequest {
     /// "llm" | "vision" | "text_embed" | "tts" | "stt" | "music" | "sa3"
-    /// | "music3" | "upscale" | "songgen" | "flux2" | "krea2" | "ltx"
+    /// | "music3" | "upscale" | "songgen" | "flux2" | "krea2"
     /// | "minimax_h3" | "flito" | "pixal3d"
-    ///
-    /// `"ltx"` is the request-side key the web settings page has always sent; it now resolves to
-    /// `ltx25_server_url`, LTX-2.5 being the only LTX engine.
     service: String,
     /// Optional override URL. If empty/missing, falls back to saved setting
     /// or env-var default.
@@ -423,7 +408,6 @@ async fn test_gpu_service(
         "upscale" => "upscale_server_url",
         "flux2" => "flux2_server_url",
         "krea2" => "krea2_server_url",
-        "ltx" => "ltx25_server_url",
         "minimax_h3" => "minimax_h3_server_url",
         "flito" => "flito_service_url",
         // longcat-rig answers `/health` (which the probe below appends) without initialising CUDA
@@ -434,7 +418,7 @@ async fn test_gpu_service(
             return Json(TestGpuServiceResponse {
                 success: false,
                 message:
-                    "unknown service (expected llm/vision/text_embed/tts/stt/music/sa3/music3/upscale/songgen/flux2/krea2/ltx/minimax_h3/flito/pixal3d)"
+                    "unknown service (expected llm/vision/text_embed/tts/stt/music/sa3/music3/upscale/songgen/flux2/krea2/minimax_h3/flito/pixal3d)"
                         .to_string(),
                 model: None,
             })

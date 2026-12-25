@@ -153,7 +153,7 @@ mod tests {
         let mut rx = bus.subscribe();
         bus.publish_terminal(
             "j1",
-            JobKind::Ltx25,
+            JobKind::H3,
             JobState::Done,
             None,
             &["segment 3 was delivered short".to_string()],

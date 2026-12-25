@@ -45,7 +45,7 @@ impl WireSize {
 
 /// Per-client register: the last submit and the last media fetch.
 ///
-/// Cloneable and shared with the client's `Clone` impl, so `state.ltx25.wire()` in a route sees
+/// Cloneable and shared with the client's `Clone` impl, so `state.minimax_h3.wire()` in a route sees
 /// what the background render task recorded.
 #[derive(Debug, Clone, Default)]
 pub struct WireMeter {

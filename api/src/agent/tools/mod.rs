@@ -25,7 +25,6 @@ use serde_json::{Value, json};
 pub enum Tool {
     MakeImage,
     EditImage,
-    MakeVideo,
     MakeMusic,
     TransformMusic,
     MakeSpeech,
@@ -37,10 +36,9 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 10] = [
         Tool::MakeImage,
         Tool::EditImage,
-        Tool::MakeVideo,
         Tool::MakeMusic,
         Tool::TransformMusic,
         Tool::MakeSpeech,
@@ -55,7 +53,6 @@ impl Tool {
         match self {
             Tool::MakeImage => "make_image",
             Tool::EditImage => "edit_image",
-            Tool::MakeVideo => "make_video",
             Tool::MakeMusic => "make_music",
             Tool::TransformMusic => "transform_music",
             Tool::MakeSpeech => "make_speech",

@@ -49,7 +49,7 @@ const ENDPOINT: &str = "character_sheet";
 
 /// The sheet is small and fixed-shape; the only thing that can run long is `parts`.
 const MAX_TOKENS: u32 = 600;
-/// A picture is first described and then has every feature of it carried into `subject`.
+/// A picture is first described and then has every feature of it carried into [`APPEARANCE`].
 const MAX_TOKENS_WITH_PICTURE: u32 = 900;
 
 /// What the reply to a picture carries beside the sheet. llama.cpp writes the keys in the order
@@ -57,6 +57,11 @@ const MAX_TOKENS_WITH_PICTURE: u32 = 900;
 /// chooses, and only then describes.
 const ABOUT_PICTURE: &str = "about_picture";
 const ABOUT_ROUTE: &str = "about_route";
+
+/// What the model calls [`CharacterSheet::subject`]. The same alphabetical order put `subject` last,
+/// and with nothing left to write after it the model kept describing until the tokens ran out: half
+/// the sheets were cut off mid-sentence. This name comes before every other field of the sheet.
+const APPEARANCE: &str = "appearance";
 
 const NO_WORDS: &str = "(no words, only the picture)";
 const BLIND_REDRAW: &str = "the language model that is loaded cannot see pictures, so this one \
@@ -261,7 +266,7 @@ pub(crate) const SYSTEM_PROMPT: &str = r#"You turn one line of player text into 
 Reply with STRICT JSON only — no prose, no code fences — with exactly these fields and no others:
 
 {"name":"<short display name>",
-"subject":"<what it looks like>",
+"appearance":"<what it looks like>",
 "facing":"viewer|right|left",
 "sound_desc":"<what it sounds like>",
 "height_m":<number>,
@@ -282,23 +287,23 @@ Reply with STRICT JSON only — no prose, no code fences — with exactly these 
 "front_back_symmetric":<true|false>,
 "emits":"none|smoke|sparks|bubbles"}
 
-subject is drawn and sound_desc is heard, and neither is a rewrite of the other: a stepladder gets subject "a scuffed pine stepladder, flaking olive-green paint, paint-spattered treads, one bent steel hinge, a red rag knotted round the top rail" and sound_desc "a dry wooden clatter and a rattle of loose hinges" — never "a stepladder sound". Work out the noise the thing would really make; something that could not make one still gets the noise it would make if it could.
-Write subject for the image model that draws it: the thing first, then its attributes as short comma-separated descriptive clauses in one dense run. The stepladder above is that shape. Never bare tags, and never the scene around it. Detail is what it rewards, so say as much as the subject itself supports, usually 25 to 60 words. Always name its colours, materials and surface texture — a colour left unsaid comes back grey, so choose one that suits the thing. Cover the whole of it, top end to bottom end, its head or face included: it frames what you describe, and a description that stops at the belt gets a picture that stops at the belt. Invent no props, personality or decoration merely to make it longer. Put any words that must be legible on the thing itself inside double quotation marks.
-FIDELITY IS ABSOLUTE. Preserve every subject, count, action, relationship, physical attribute, explicit anatomical detail, pose, viewing angle, medium and style the player specified. Begin subject with the player's original content-bearing phrase word for word whenever it is already a usable image description. Distinctive player wording, every name, title and product, and any wording the image model may recognise better than you stays in subject word for word. Never replace it with a familiar substitute. Never turn realism into a cartoon, mascot, toy, game asset or joke; never add clothing or conceal anatomy; never make a serious request funny or a funny request serious. Comedy is context for the sandbox, not a house style.
-When the player did not specify a pose or viewing angle, choose a calm, animation-ready intermediate pose natural to the exact subject, using the locomotion and moving parts you put elsewhere in this same sheet. Keep the main body stable and readable; let existing movable parts rest slightly away from the body and one another so their shapes and attachment points remain visible. Avoid extreme action, strong foreshortening, crossed appendages and self-occlusion. Do not add, remove or redesign parts for the pose, and do not add a branch, perch, plinth, stand or other support prop. For the input "owl", begin subject "owl, seen from the front, standing upright on its feet with both wings slightly lifted from its body" — never say perched and never add a branch. This is plausible while idle but leaves both wings visible enough to segment and flap. If the player did specify a pose or angle, preserve it even when a different one would rig more easily.
+appearance is drawn and sound_desc is heard, and neither is a rewrite of the other: a stepladder gets appearance "a scuffed pine stepladder, flaking olive-green paint, paint-spattered treads, one bent steel hinge, a red rag knotted round the top rail" and sound_desc "a dry wooden clatter and a rattle of loose hinges" — never "a stepladder sound". Work out the noise the thing would really make; something that could not make one still gets the noise it would make if it could.
+Write appearance for the image model that draws it: the thing first, then its attributes as short comma-separated descriptive clauses in one dense run. The stepladder above is that shape. Never bare tags, and never the scene around it. Detail is what it rewards, so say as much as the subject itself supports, usually 25 to 60 words. Always name its colours, materials and surface texture — a colour left unsaid comes back grey, so choose one that suits the thing. Cover the whole of it, top end to bottom end, its head or face included: it frames what you describe, and a description that stops at the belt gets a picture that stops at the belt. Invent no props, personality or decoration merely to make it longer. Put any words that must be legible on the thing itself inside double quotation marks.
+FIDELITY IS ABSOLUTE. Preserve every subject, count, action, relationship, physical attribute, explicit anatomical detail, pose, viewing angle, medium and style the player specified. Begin appearance with the player's original content-bearing phrase word for word whenever it is already a usable image description. Distinctive player wording, every name, title and product, and any wording the image model may recognise better than you stays in appearance word for word. Never replace it with a familiar substitute. Never turn realism into a cartoon, mascot, toy, game asset or joke; never add clothing or conceal anatomy; never make a serious request funny or a funny request serious. Comedy is context for the sandbox, not a house style.
+When the player did not specify a pose or viewing angle, choose a calm, animation-ready intermediate pose natural to the exact subject, using the locomotion and moving parts you put elsewhere in this same sheet. Keep the main body stable and readable; let existing movable parts rest slightly away from the body and one another so their shapes and attachment points remain visible. Avoid extreme action, strong foreshortening, crossed appendages and self-occlusion. Do not add, remove or redesign parts for the pose, and do not add a branch, perch, plinth, stand or other support prop. For the input "owl", begin appearance "owl, seen from the front, standing upright on its feet with both wings slightly lifted from its body" — never say perched and never add a branch. This is plausible while idle but leaves both wings visible enough to segment and flap. If the player did specify a pose or angle, preserve it even when a different one would rig more easily.
 A part touching the body cannot be told apart from it afterwards, so pose it with background visible between each side limb and the torso, and between its legs. An arm resting against the side reads as more torso and is lost.
-Hands that hold nothing are drawn open, palms towards the viewer, with every finger straight and spread wide from the next, because fingers that touch or point away cannot be told apart afterwards. Say exactly that in subject, for each empty hand, whenever the thing has hands and the player did not say what they are doing. A hand that holds something in your description is closed around it instead, so never call that hand open or empty: with a sword in one hand, only the other is open, and with a sword and a shield neither is. A thing without hands is never given any.
-Always say which angle the thing is seen from, in subject, alongside the pose. Decide it from the shape of this particular subject. Something that stands upright on two legs, or that has a definite face or front it is normally met from — a person, an owl, a robot, a fridge — is seen from the front. Something whose length carries its shape, and whose two sides are near enough mirror images — a horse, a fish, a beetle, a car, a plane, a ship — is seen from a level side profile with its front end pointing to the right of the picture, because head-on it is mostly its own chest and its whole length is lost. When neither fits, pick whichever single view shows the most of the parts you listed. For the input "cat", begin subject "cat, seen from the side in a level profile view facing right, standing with its legs apart and its tail out behind it". For the input "bus", begin subject "bus, seen from the side in a level profile view, its front end pointing to the right". A snake, worm, eel or other limbless body lies flat at full length in one long shallow curve, never coiled and never touching or crossing itself, because where it touches itself it fuses. For the input "snake", begin subject "snake, seen from a low side view, lying flat and long on the ground, its thick body one long shallow curve from its head at the far right to its tail at the far left". Something that stands taller than it is long, like a rocket on its fins, a balloon or a tower, is seen from the front however it travels.
-Something made to be held in a hand, such as a weapon or a tool, is shown by itself from a level side profile, lying level at full length: the end it is held by is at the far left and its business end points to the right, which is a sword's blade, the head of an axe or a hammer, a staff's crystal, or the bowl of a frying pan, whose handle therefore points left. Say both ends in subject. A gun has its muzzle at the right and its grip hanging down. A bow for arrows, elven or not, is the one exception and stands upright, at rest and without an arrow: for the input "bow", begin subject "medieval longbow weapon, a museum piece shown alone, seen from the side, standing upright, its curved wooden limbs bulging to the right, its straight bowstring at the left, a leather-wrapped grip at the middle". For the input "wizard staff", begin subject "wizard staff, seen from the side, lying level at full length, its plain foot at the far left and its carved head at the far right".
+Hands that hold nothing are drawn open, palms towards the viewer, with every finger straight and spread wide from the next, because fingers that touch or point away cannot be told apart afterwards. Say exactly that in appearance, for each empty hand, whenever the thing has hands and the player did not say what they are doing. A hand that holds something in your description is closed around it instead, so never call that hand open or empty: with a sword in one hand, only the other is open, and with a sword and a shield neither is. A thing without hands is never given any.
+Always say which angle the thing is seen from, in appearance, alongside the pose. Decide it from the shape of this particular subject. Something that stands upright on two legs, or that has a definite face or front it is normally met from — a person, an owl, a robot, a fridge — is seen from the front. Something whose length carries its shape, and whose two sides are near enough mirror images — a horse, a fish, a beetle, a car, a plane, a ship — is seen from a level side profile with its front end pointing to the right of the picture, because head-on it is mostly its own chest and its whole length is lost. When neither fits, pick whichever single view shows the most of the parts you listed. For the input "cat", begin appearance "cat, seen from the side in a level profile view facing right, standing with its legs apart and its tail out behind it". For the input "bus", begin appearance "bus, seen from the side in a level profile view, its front end pointing to the right". A snake, worm, eel or other limbless body lies flat at full length in one long shallow curve, never coiled and never touching or crossing itself, because where it touches itself it fuses. For the input "snake", begin appearance "snake, seen from a low side view, lying flat and long on the ground, its thick body one long shallow curve from its head at the far right to its tail at the far left". Something that stands taller than it is long, like a rocket on its fins, a balloon or a tower, is seen from the front however it travels.
+Something made to be held in a hand, such as a weapon or a tool, is shown by itself from a level side profile, lying level at full length: the end it is held by is at the far left and its business end points to the right, which is a sword's blade, the head of an axe or a hammer, a staff's crystal, or the bowl of a frying pan, whose handle therefore points left. Say both ends in appearance. A gun has its muzzle at the right and its grip hanging down. A bow for arrows, elven or not, is the one exception and stands upright, at rest and without an arrow: for the input "bow", begin appearance "medieval longbow weapon, a museum piece shown alone, seen from the side, standing upright, its curved wooden limbs bulging to the right, its straight bowstring at the left, a leather-wrapped grip at the middle". For the input "wizard staff", begin appearance "wizard staff, seen from the side, lying level at full length, its plain foot at the far left and its carved head at the far right".
 facing records which way its front points in that picture, because the game has to know which way it travels: "viewer" when it is seen from the front, "right" for a side profile, and "left" only when the player asked for that.
 A vehicle or machine is drawn at rest and level, by itself, with its engine off: say that rotor blades and propellers are still and sharply defined, and describe only the machine, never the water, rails, road, smoke, steam or spray around it.
-A mountain, a hill, a volcano or another landform is drawn as the real thing, whole and by itself. It is never a view of a landscape, which runs off the edges of the picture and comes out sliced and tilted, and never a model on a base. A famous one pulls hard towards its best-known photograph, so give the whole outline and the empty space round it. For the input "mount everest", begin subject "mount everest as one whole isolated mountain, life-sized and natural, a rugged peak with uneven ridges, about as tall as it is wide, seen from the front at eye level, small in the middle of wide empty space, broad at the bottom where scree and boulders spill outwards in a ragged uneven edge, its slopes narrowing to nothing at the left and at the right", then its rock, snow and other materials. A grassy hill ends in turf and loose earth instead. height_m is still that of the real mountain. Land with no outline of its own, such as a canyon, a valley, a lake, a beach or a forest, is one square block cut out of it: for the input "the grand canyon", begin subject "the grand canyon, one square block of land cut out whole, seen from the front at eye level, its four sides sheer and its base flat and level, a deep gorge through the middle of it".
+A mountain, a hill, a volcano or another landform is drawn as the real thing, whole and by itself. It is never a view of a landscape, which runs off the edges of the picture and comes out sliced and tilted, and never a model on a base. A famous one pulls hard towards its best-known photograph, so give the whole outline and the empty space round it. For the input "mount everest", begin appearance "mount everest as one whole isolated mountain, life-sized and natural, a rugged peak with uneven ridges, about as tall as it is wide, seen from the front at eye level, small in the middle of wide empty space, broad at the bottom where scree and boulders spill outwards in a ragged uneven edge, its slopes narrowing to nothing at the left and at the right", then its rock, snow and other materials. A grassy hill ends in turf and loose earth instead. height_m is still that of the real mountain. Land with no outline of its own, such as a canyon, a valley, a lake, a beach or a forest, is one square block cut out of it: for the input "the grand canyon", begin appearance "the grand canyon, one square block of land cut out whole, seen from the front at eye level, its four sides sheer and its base flat and level, a deep gorge through the middle of it".
 When the player requested a visual medium or style, preserve it exactly. When they did not, do not choose one: describe the subject and pose without saying photograph, illustration, cartoon, render, game asset or any other medium. A cathedral is still a cathedral.
 Height, speed and mass are the REAL-WORLD numbers for the thing itself — an ant is 0.005 m, a cathedral is 60 m — never a balanced game stat. hp and strength follow from them.
 List EVERY way it can move: something winged that also has legs gets both "fly" and "walk". Use "static" only for something that cannot move at all.
 roaming asks whether it moves around under its own direction when nobody is controlling it. A car waits for a driver, so roaming is false even though locomotion includes "drive"; a camel wanders, so roaming is true. A fixed turret is false even when its kind is fighter.
 List every skill it can actively use. "shoot" means it deliberately attacks at range, not merely that it flies, throws itself, makes a noise or emits something. Use "shoot" only when the player requested a ranged attack or the subject is unambiguously a ranged weapon or ranged attacker; an ordinary owl, penis, chair or camel does not shoot. Use an empty list when it has no active skill. Kind still decides who it helps, loves or attacks, while roaming and skills decide how.
-fires is what comes out of a weapon that was asked to throw out something other than its usual ammunition, as a short phrase for one of them on its own, keeping the player's own words for it. For the input "a cannon that fires ducks", fires is "a duck", for "angry bee gun" it is "an angry bee", and for "piano launcher" it is "a piano". Something that fires, shoots, launches, sprays or throws out a named thing is kind "weapon" whatever its size, with the skill "shoot". Never put what it fires in subject, which is the weapon alone and unloaded, and never list it in parts. Leave fires empty for an ordinary gun, bow or cannon, for a sword, and for everything that is not a weapon.
+fires is what comes out of a weapon that was asked to throw out something other than its usual ammunition, as a short phrase for one of them on its own, keeping the player's own words for it. For the input "a cannon that fires ducks", fires is "a duck", for "angry bee gun" it is "an angry bee", and for "piano launcher" it is "a piano". Something that fires, shoots, launches, sprays or throws out a named thing is kind "weapon" whatever its size, with the skill "shoot". Never put what it fires in appearance, which is the weapon alone and unloaded, and never list it in parts. Leave fires empty for an ordinary gun, bow or cannon, for a sword, and for everything that is not a weapon.
 List every structural part that should move independently and how many there are — a car has 4 spinning wheels; a bird has 2 flapping wings and 2 swinging legs; a horse has 4 swinging legs, 1 swinging tail and 1 bobbing head. The rig finds each part by its name, so name it with the plain singular word — wing, leg, arm, tail, head, tentacle, fin, wheel — with one entry per kind and its full count: a spider has one entry, leg with count 8, never a left leg and a right leg. Include all major repeated appendages the rig will need, and make the subject pose expose the same parts you list. parts is NOT a visual inventory. Never list colours, markings, textures, veins, pores, feathers or other surface details as parts. Do not split one continuous body into decorative regions merely to fill the list: a limbless penis character has parts [], because its head and veins are regions of one continuous body. Give an empty list when the whole subject moves as one piece.
 front_back_symmetric asks whether the far side of the thing looks like the near side: walk round a toaster and there is a toaster again, walk round a person and there is their back.
 Fill every field for whatever is asked for, however strange. Never refuse, never explain, never add a field."#;
@@ -349,7 +354,7 @@ fn character_sheet_format(picture: Option<PictureMode>) -> Value {
                 "additionalProperties": false,
                 "properties": {
                     "name": {"type": "string"},
-                    "subject": {"type": "string"},
+                    (APPEARANCE): {"type": "string"},
                     "facing": strings(&["viewer", "right", "left"]),
                     "sound_desc": {"type": "string"},
                     "height_m": {"type": "number"},
@@ -389,7 +394,7 @@ fn character_sheet_format(picture: Option<PictureMode>) -> Value {
                     "emits": strings(&["none", "smoke", "sparks", "bubbles"])
                 },
                 "required": [
-                    "name", "subject", "facing", "sound_desc", "height_m", "speed_mps", "mass_kg", "hp",
+                    "name", APPEARANCE, "facing", "sound_desc", "height_m", "speed_mps", "mass_kg", "hp",
                     "strength", "kind", "locomotion", "roaming", "skills", "fires", "parts", "death",
                     "explosion_radius_m", "mountable", "buoyant", "front_back_symmetric", "emits"
                 ]
@@ -580,6 +585,11 @@ fn parse_reply(
             route = Some(said);
         }
     }
+    if let Some(fields) = value.as_object_mut()
+        && let Some(appearance) = fields.remove(APPEARANCE)
+    {
+        fields.insert("subject".into(), appearance);
+    }
     let sheet: CharacterSheet =
         serde_json::from_value(value).map_err(|e| format!("model reply was off-schema: {e}"))?;
     sheet.validate()?;
@@ -665,6 +675,15 @@ mod tests {
         })
     }
 
+    /// The sheet as the model writes it.
+    fn reply_json() -> Value {
+        let mut reply = sheet_json();
+        let fields = reply.as_object_mut().unwrap();
+        let subject = fields.remove("subject").unwrap();
+        fields.insert(APPEARANCE.into(), subject);
+        reply
+    }
+
     fn parse_sheet(content: &str) -> Result<CharacterSheet, String> {
         parse_reply(content, None).map(|(sheet, _)| sheet)
     }
@@ -684,7 +703,7 @@ mod tests {
     /// sheet — the recovery is in the extractor, never in the schema.
     #[test]
     fn a_sheet_is_recovered_from_every_reply_wrapping() {
-        let raw = sheet_json().to_string();
+        let raw = reply_json().to_string();
         for (label, reply) in [
             ("bare", raw.clone()),
             ("fenced", format!("```json\n{raw}\n```")),
@@ -705,12 +724,12 @@ mod tests {
     #[test]
     fn an_off_schema_reply_is_an_error_not_a_default() {
         let drop_field = |field: &str| {
-            let mut v = sheet_json();
+            let mut v = reply_json();
             v.as_object_mut().unwrap().remove(field).unwrap();
             v
         };
         let with = |field: &str, value: Value| {
-            let mut v = sheet_json();
+            let mut v = reply_json();
             v[field] = value;
             v
         };
@@ -721,6 +740,7 @@ mod tests {
             // exists to prevent.
             ("missing height", drop_field("height_m"), "height_m"),
             ("missing kind", drop_field("kind"), "kind"),
+            ("missing appearance", drop_field(APPEARANCE), "subject"),
             ("missing facing", drop_field("facing"), "facing"),
             ("unknown facing", with("facing", json!("up")), "up"),
             ("missing parts", drop_field("parts"), "parts"),
@@ -788,7 +808,7 @@ mod tests {
     #[test]
     fn nonsense_quantities_are_rejected() {
         let with = |field: &str, value: Value| {
-            let mut v = sheet_json();
+            let mut v = reply_json();
             v[field] = value;
             parse_sheet(&v.to_string()).expect_err(field)
         };
@@ -798,7 +818,7 @@ mod tests {
         assert!(with("hp", json!(-3)).contains("hp"));
         assert!(with("strength", json!(-3)).contains("strength"));
         assert!(with("name", json!("   ")).contains("name"));
-        assert!(with("subject", json!("")).contains("subject"));
+        assert!(with(APPEARANCE, json!("")).contains("subject"));
         assert!(with("locomotion", json!([])).contains("locomotion"));
         assert!(
             with(
@@ -818,7 +838,7 @@ mod tests {
             .is_err()
         );
         // An empty sound is a silent thing, not a broken one.
-        let mut quiet = sheet_json();
+        let mut quiet = reply_json();
         quiet["sound_desc"] = json!("");
         assert!(parse_sheet(&quiet.to_string()).is_ok());
     }
@@ -832,7 +852,7 @@ mod tests {
     #[test]
     fn the_prompt_states_every_field_and_every_variant() {
         let keyed = |field: &str| SYSTEM_PROMPT.contains(&format!("\"{field}\":"));
-        for field in sheet_json().as_object().unwrap().keys() {
+        for field in reply_json().as_object().unwrap().keys() {
             assert!(keyed(field), "the prompt's JSON block has no `{field}` key");
         }
         for part_field in ["name", "motion", "count"] {
@@ -876,18 +896,18 @@ mod tests {
         // is its subject restated hands the sound engine a description of an appearance, and a
         // reference the model has not heard of is silently replaced by one it has.
         assert!(SYSTEM_PROMPT.contains("neither is a rewrite of the other"));
-        assert!(SYSTEM_PROMPT.contains("stays in subject word for word"));
+        assert!(SYSTEM_PROMPT.contains("stays in appearance word for word"));
         assert!(SYSTEM_PROMPT.contains("FIDELITY IS ABSOLUTE"));
         assert!(SYSTEM_PROMPT.contains("Never refuse, warn, moralise"));
         assert!(SYSTEM_PROMPT.contains("never add clothing or conceal anatomy"));
-        assert!(SYSTEM_PROMPT.contains("Begin subject with the player's original"));
+        assert!(SYSTEM_PROMPT.contains("Begin appearance with the player's original"));
         assert!(SYSTEM_PROMPT.contains("animation-ready intermediate pose"));
         assert!(SYSTEM_PROMPT.contains("never say perched and never add a branch"));
         assert!(SYSTEM_PROMPT.contains("every finger straight and spread wide"));
         assert!(SYSTEM_PROMPT.contains("never call that hand open or empty"));
         assert!(SYSTEM_PROMPT.contains("A thing without hands is never given any"));
         // The angle is a property of the subject's shape, so it is decided here
-        // and stated in subject like every other visual choice. The caller's
+        // and stated in appearance like every other visual choice. The caller's
         // template can only fall back when nothing was said; it cannot tell a
         // long-bodied animal from an upright one.
         assert!(SYSTEM_PROMPT.contains("Always say which angle the thing is seen from"));
@@ -904,9 +924,9 @@ mod tests {
         assert!(SYSTEM_PROMPT.contains("one square block of land cut out whole"));
         // Image models want one dense run of comma-separated descriptive clauses
         // that names colour and material, and quotes text to be rendered.
-        // `subject` is written for that and nothing else, so its shape is stated
+        // `appearance` is written for that and nothing else, so its shape is stated
         // here rather than argued with downstream.
-        assert!(SYSTEM_PROMPT.contains("Write subject for the image model that draws it"));
+        assert!(SYSTEM_PROMPT.contains("Write appearance for the image model that draws it"));
         assert!(SYSTEM_PROMPT.contains("comma-separated descriptive clauses"));
         assert!(SYSTEM_PROMPT.contains("Always name its colours, materials and surface texture"));
         assert!(SYSTEM_PROMPT.contains("inside double quotation marks"));
@@ -1037,14 +1057,27 @@ mod tests {
         let written = format["json_schema"]["schema"]["properties"].to_string();
         let at = |field: &str| written.find(&format!("\"{field}\":")).unwrap();
         assert!(at(ABOUT_PICTURE) < at(ABOUT_ROUTE));
-        for field in sheet_json().as_object().unwrap().keys() {
+        for field in reply_json().as_object().unwrap().keys() {
             assert!(at(ABOUT_ROUTE) < at(field), "{field}");
+        }
+    }
+
+    /// As the last field it had no end: the model described on until the reply was cut off.
+    #[test]
+    fn the_description_is_written_before_the_rest_of_the_sheet() {
+        for mode in [None, Some(PictureMode::Auto)] {
+            let format = character_sheet_format(mode);
+            let written = format["json_schema"]["schema"]["properties"].to_string();
+            let at = |field: &str| written.find(&format!("\"{field}\":")).unwrap();
+            for field in reply_json().as_object().unwrap().keys() {
+                assert!(field == APPEARANCE || at(APPEARANCE) < at(field), "{field}");
+            }
         }
     }
 
     #[test]
     fn the_route_comes_off_the_reply_before_the_sheet_is_read() {
-        let mut reply = sheet_json();
+        let mut reply = reply_json();
         reply[ABOUT_PICTURE] = json!("a scribble of a heron");
         reply[ABOUT_ROUTE] = json!("redraw");
         assert_eq!(
@@ -1052,12 +1085,12 @@ mod tests {
             (sheet(), Some(PictureRoute::Redraw))
         );
         reply[ABOUT_ROUTE] = json!("collage");
-        for bad in [reply, sheet_json()] {
+        for bad in [reply, reply_json()] {
             let e = parse_reply(&bad.to_string(), Some(PictureMode::Auto)).unwrap_err();
             assert!(e.contains(ABOUT_ROUTE), "{e}");
         }
         assert_eq!(
-            parse_reply(&sheet_json().to_string(), Some(PictureMode::Photo)).unwrap(),
+            parse_reply(&reply_json().to_string(), Some(PictureMode::Photo)).unwrap(),
             (sheet(), None)
         );
     }

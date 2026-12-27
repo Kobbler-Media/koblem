@@ -89,10 +89,12 @@ pub enum SummonPrompt {
     Request,
     Judgement,
     Vet,
+    House,
+    Texture,
 }
 
 impl SummonPrompt {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::CharacterSheet,
         Self::Picture,
         Self::ImageRules,
@@ -103,6 +105,8 @@ impl SummonPrompt {
         Self::Request,
         Self::Judgement,
         Self::Vet,
+        Self::House,
+        Self::Texture,
     ];
 
     pub fn from_slot(slot: &str) -> Option<Self> {
@@ -121,6 +125,8 @@ impl SummonPrompt {
             Self::Request => "request",
             Self::Judgement => "judgement",
             Self::Vet => "vet",
+            Self::House => "house",
+            Self::Texture => "texture",
         }
     }
 
@@ -136,6 +142,8 @@ impl SummonPrompt {
             Self::Request => "Requests",
             Self::Judgement => "Judging a request",
             Self::Vet => "Fit for children",
+            Self::House => "Buildings to walk into",
+            Self::Texture => "Walls, roofs and floors",
         }
     }
 
@@ -183,6 +191,15 @@ impl SummonPrompt {
                 "What players may have in a world that children can join, and how to swap \
                  anything else for something funny. The reply's about, fine and instead are fixed."
             }
+            Self::House => {
+                "How a building somebody asked for is put up: its size, its roof and what it is \
+                 made of. The reply's fields, and the words allowed in roof, door, windows and \
+                 window_shape, are fixed by the game."
+            }
+            Self::Texture => {
+                "The picture prompt for what covers a building. {material} is filled in with the \
+                 wall, roof or floor."
+            }
         }
     }
 
@@ -198,6 +215,8 @@ impl SummonPrompt {
             Self::Request => idea_prompts::REQUEST,
             Self::Judgement => idea_prompts::JUDGEMENT,
             Self::Vet => idea_prompts::VET,
+            Self::House => idea_prompts::HOUSE,
+            Self::Texture => idea_prompts::TEXTURE,
         }
     }
 }

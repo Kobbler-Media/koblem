@@ -662,6 +662,7 @@ async fn main() {
         .merge(routes::oneshot::routes())
         .merge(routes::character_sheet::routes())
         .merge(routes::summon::routes())
+        .merge(routes::summon_texture::routes())
         .merge(routes::ideas::routes())
         .merge(routes::summon_prompts::routes())
         .merge(routes::ltx_video::routes())

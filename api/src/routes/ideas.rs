@@ -3,7 +3,7 @@
 //! they make of the answer. It also says whether children may have what was typed.
 //!
 //! The caller says what it needs in `ask` and gets that answer's own object back. The wording, the
-//! schema and the checks are all here, so the doorstop key reaches these seven questions and not the
+//! schema and the checks are all here, so the doorstop key reaches these eight questions and not the
 //! language model itself.
 
 use std::collections::HashSet;
@@ -38,7 +38,8 @@ const SERVICE: &str = "ideas";
 const MAX_TOKENS: u32 = 1200;
 /// High, because the same question is asked again and again and wants another answer each time.
 const TEMPERATURE: f64 = 1.0;
-/// Lower, because whether something is fit for children should not change with the asking.
+/// Lower, because whether something is fit for children, or is a building, should not change with
+/// the asking.
 const VET_TEMPERATURE: f64 = 0.7;
 const BLIND: &str = "the language model that is loaded cannot see pictures";
 
@@ -102,6 +103,8 @@ pub enum IdeasRequest {
         #[serde(default)]
         picture: Option<PictureSpec>,
     },
+    /// How to put up a building to walk into. Answered with [`House`].
+    House { what: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -115,6 +118,50 @@ pub struct Contender {
 #[serde(deny_unknown_fields)]
 pub struct Ideas {
     pub ideas: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct House {
+    /// False for something that is not a building after all, and the rest means nothing.
+    pub building: bool,
+    pub width_m: u32,
+    pub depth_m: u32,
+    pub storeys: u32,
+    pub roof: Roof,
+    pub door: Opening,
+    pub windows: Windows,
+    pub window_shape: Opening,
+    pub chimney: bool,
+    pub trim: String,
+    pub walls: String,
+    pub inside: String,
+    pub roofing: String,
+    pub floor: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Roof {
+    Gable,
+    Hip,
+    Flat,
+    Battlements,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Opening {
+    Square,
+    Arched,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Windows {
+    None,
+    Few,
+    Many,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -282,6 +329,7 @@ fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
             (words.chain([theme]).collect(), &[])
         }
         IdeasRequest::Request { who, not_like } => (who.iter().collect(), not_like),
+        IdeasRequest::House { what } => (vec![what], &[]),
         IdeasRequest::Judgement { who, request, .. } => (vec![who, request], &[]),
         IdeasRequest::Vet { typed, picture, .. } => match picture {
             Some(_) if typed.trim().is_empty() => (vec![], &[]),
@@ -319,6 +367,7 @@ impl IdeasRequest {
             Self::Request { .. } => "request",
             Self::Judgement { .. } => "judgement",
             Self::Vet { .. } => "vet",
+            Self::House { .. } => "house",
         }
     }
 
@@ -329,12 +378,13 @@ impl IdeasRequest {
             Self::Request { .. } => SummonPrompt::Request,
             Self::Judgement { .. } => SummonPrompt::Judgement,
             Self::Vet { .. } => SummonPrompt::Vet,
+            Self::House { .. } => SummonPrompt::House,
         }
     }
 
     fn temperature(&self) -> f64 {
         match self {
-            Self::Vet { .. } => VET_TEMPERATURE,
+            Self::Vet { .. } | Self::House { .. } => VET_TEMPERATURE,
             _ => TEMPERATURE,
         }
     }
@@ -385,6 +435,7 @@ impl IdeasRequest {
                 true => format!("{ACTED}: {typed}"),
                 false => typed.clone(),
             },
+            Self::House { what } => what.clone(),
         }
     }
 
@@ -415,6 +466,19 @@ impl IdeasRequest {
             })),
             Self::Vet { .. } => object(json!({
                 "about": line(), "fine": {"type": "boolean"}, "instead": line(),
+            })),
+            Self::House { .. } => object(json!({
+                "building": {"type": "boolean"},
+                "width_m": {"type": "integer", "minimum": 4, "maximum": 14},
+                "depth_m": {"type": "integer", "minimum": 4, "maximum": 14},
+                "storeys": {"type": "integer", "minimum": 1, "maximum": 3},
+                "roof": {"type": "string", "enum": ["gable", "hip", "flat", "battlements"]},
+                "door": {"type": "string", "enum": ["square", "arched"]},
+                "windows": {"type": "string", "enum": ["none", "few", "many"]},
+                "window_shape": {"type": "string", "enum": ["square", "arched"]},
+                "chimney": {"type": "boolean"},
+                "trim": {"type": "string", "pattern": "^#[0-9a-f]{6}$"},
+                "walls": line(), "inside": line(), "roofing": line(), "floor": line(),
             })),
         }
     }
@@ -456,6 +520,11 @@ impl IdeasRequest {
                 let mut said: Judgement = typed(value)?;
                 said.marks = said.marks.clamp(1, FULL_MARKS);
                 filled([&said.verdict]).then(|| json!(said))
+            }
+            Self::House { .. } => {
+                let said: House = typed(value)?;
+                let made_of = [&said.walls, &said.inside, &said.roofing, &said.floor];
+                (!said.building || filled(made_of)).then(|| json!(said))
             }
             Self::Vet { .. } => {
                 let said: Vetted = typed(value)?;
@@ -540,7 +609,16 @@ mod tests {
         parse(body.to_string().as_bytes()).unwrap()
     }
 
-    fn one_of_each() -> [(Value, Value, SummonPrompt); 7] {
+    fn cottage() -> Value {
+        json!({
+            "building": true, "width_m": 8, "depth_m": 7, "storeys": 2, "roof": "gable",
+            "door": "arched", "windows": "few", "window_shape": "square", "chimney": true,
+            "trim": "#ff66aa", "walls": "gingerbread", "inside": "icing", "roofing": "wafers",
+            "floor": "chocolate tiles",
+        })
+    }
+
+    fn one_of_each() -> [(Value, Value, SummonPrompt); 8] {
         [
             (
                 json!({"ask": "ideas", "topic": "way_down", "not_like": ["a lift"]}),
@@ -580,6 +658,11 @@ mod tests {
                 json!({"about": "a bucket", "fine": true, "instead": ""}),
                 SummonPrompt::Vet,
             ),
+            (
+                json!({"ask": "house", "what": "a gingerbread cottage"}),
+                cottage(),
+                SummonPrompt::House,
+            ),
         ]
     }
 
@@ -593,6 +676,7 @@ mod tests {
             &["a vicar"],
             &["a vicar", "My shed is lonely.", "a second shed"],
             &["a bucket", "act out"],
+            &["a gingerbread cottage"],
         ]) {
             let asked = asked(body);
             assert_eq!(asked.voice(), voice);
@@ -646,8 +730,27 @@ mod tests {
     }
 
     #[test]
+    fn a_building_is_made_of_something_and_anything_else_need_not_be() {
+        let asked = asked(json!({"ask": "house", "what": "a house plant"}));
+        for (building, walls, fine) in [
+            (true, "bricks", true),
+            (true, " ", false),
+            (false, "", true),
+        ] {
+            let mut reply = cottage();
+            reply["building"] = json!(building);
+            reply["walls"] = json!(walls);
+            assert_eq!(
+                asked.read(&reply.to_string()).is_ok(),
+                fine,
+                "{building} {walls}"
+            );
+        }
+    }
+
+    #[test]
     fn marks_stay_within_a_hundred() {
-        let [.., (body, ..), _] = one_of_each();
+        let [.., (body, ..), _, _] = one_of_each();
         let read = asked(body).read(r#"{"marks": 900, "verdict": "Yes."}"#);
         assert_eq!(read.unwrap()["marks"], 100);
     }

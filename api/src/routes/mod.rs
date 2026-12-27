@@ -45,6 +45,7 @@ pub mod songgen;
 pub mod stt_playground;
 pub mod summon;
 pub mod summon_prompts;
+pub mod summon_texture;
 pub mod testbed;
 pub mod testbed_fixtures;
 pub mod three_d;

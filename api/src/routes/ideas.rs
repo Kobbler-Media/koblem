@@ -105,6 +105,22 @@ pub enum IdeasRequest {
     },
     /// How to put up a building to walk into. Answered with [`House`].
     House { what: String },
+    /// What something says back to whoever is talking to it. Answered with [`Talk`].
+    Talk {
+        /// The thing itself.
+        what: String,
+        #[serde(default)]
+        looks: String,
+        maker: String,
+        speaker: String,
+        said: String,
+        /// Oldest first, each with who said it.
+        #[serde(default)]
+        before: Vec<String>,
+        /// Whether children may be reading.
+        #[serde(default)]
+        children: bool,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -253,6 +269,43 @@ pub struct Judgement {
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Talk {
+    pub does: String,
+    pub flies: Change,
+    pub follows: Change,
+    pub reply: String,
+    pub size: Size,
+    pub speed: Speed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    Same,
+    Yes,
+    No,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Size {
+    Same,
+    MuchSmaller,
+    Smaller,
+    Bigger,
+    MuchBigger,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Speed {
+    Same,
+    Slower,
+    Faster,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Vetted {
     /// Written first, so that the model has said what it is before it judges it.
     pub about: String,
@@ -342,6 +395,14 @@ fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
         }
         IdeasRequest::Request { who, not_like } => (who.iter().collect(), not_like),
         IdeasRequest::House { what } => (vec![what], &[]),
+        IdeasRequest::Talk {
+            what,
+            maker,
+            speaker,
+            said,
+            before,
+            ..
+        } => (vec![what, maker, speaker, said], before),
         IdeasRequest::Judgement { who, request, .. } => (vec![who, request], &[]),
         IdeasRequest::Vet { typed, picture, .. } => match picture {
             Some(_) if typed.trim().is_empty() => (vec![], &[]),
@@ -380,6 +441,7 @@ impl IdeasRequest {
             Self::Judgement { .. } => "judgement",
             Self::Vet { .. } => "vet",
             Self::House { .. } => "house",
+            Self::Talk { .. } => "talk",
         }
     }
 
@@ -391,6 +453,7 @@ impl IdeasRequest {
             Self::Judgement { .. } => SummonPrompt::Judgement,
             Self::Vet { .. } => SummonPrompt::Vet,
             Self::House { .. } => SummonPrompt::House,
+            Self::Talk { .. } => SummonPrompt::Talk,
         }
     }
 
@@ -448,6 +511,35 @@ impl IdeasRequest {
                 false => typed.clone(),
             },
             Self::House { what } => what.clone(),
+            Self::Talk {
+                what,
+                looks,
+                maker,
+                speaker,
+                said,
+                before,
+                children,
+            } => {
+                let looks = match looks.is_empty() {
+                    true => String::new(),
+                    false => format!(" You look like this: {looks}."),
+                };
+                let whose = match maker == speaker {
+                    true => format!("{maker} made you, and is the one talking."),
+                    false => {
+                        format!("{maker} made you. The one talking is {speaker}, who did not.")
+                    }
+                };
+                let before = match before.is_empty() {
+                    true => String::new(),
+                    false => format!("\nBefore this:\n{}", before.join("\n")),
+                };
+                let children = match children {
+                    true => " Children are listening.",
+                    false => "",
+                };
+                format!("You are {what}.{looks} {whose}{children}{before}\n{speaker} says: {said}")
+            }
         }
     }
 
@@ -479,6 +571,15 @@ impl IdeasRequest {
             })),
             Self::Vet { .. } => object(json!({
                 "about": line(), "fine": {"type": "boolean"}, "instead": line(),
+            })),
+            Self::Talk { .. } => object(json!({
+                "does": line(),
+                "flies": {"type": "string", "enum": ["same", "yes", "no"]},
+                "follows": {"type": "string", "enum": ["same", "yes", "no"]},
+                "reply": line(),
+                "size": {"type": "string",
+                    "enum": ["same", "much_smaller", "smaller", "bigger", "much_bigger"]},
+                "speed": {"type": "string", "enum": ["same", "slower", "faster"]},
             })),
             Self::House { .. } => object(json!({
                 "building": {"type": "boolean"},
@@ -534,6 +635,10 @@ impl IdeasRequest {
                 let mut said: Judgement = typed(value)?;
                 said.marks = said.marks.clamp(1, FULL_MARKS);
                 filled([&said.verdict]).then(|| json!(said))
+            }
+            Self::Talk { .. } => {
+                let said: Talk = typed(value)?;
+                filled([&said.reply]).then(|| json!(said))
             }
             Self::House { .. } => {
                 let said: House = typed(value)?;
@@ -632,7 +737,7 @@ mod tests {
         })
     }
 
-    fn one_of_each() -> [(Value, Value, SummonPrompt); 8] {
+    fn one_of_each() -> [(Value, Value, SummonPrompt); 9] {
         [
             (
                 json!({"ask": "ideas", "topic": "way_down", "not_like": ["a lift"]}),
@@ -677,6 +782,13 @@ mod tests {
                 cottage(),
                 SummonPrompt::House,
             ),
+            (
+                json!({"ask": "talk", "what": "a toaster", "maker": "Sam", "speaker": "Jo",
+                    "said": "can you fly?", "before": ["Sam: hello"], "children": true}),
+                json!({"does": "", "flies": "yes", "follows": "same", "reply": "Watch me.",
+                    "size": "same", "speed": "same"}),
+                SummonPrompt::Talk,
+            ),
         ]
     }
 
@@ -691,6 +803,13 @@ mod tests {
             &["a vicar", "My shed is lonely.", "a second shed"],
             &["a bucket", "act out"],
             &["a gingerbread cottage"],
+            &[
+                "a toaster",
+                "Sam made you",
+                "Jo says: can you fly?",
+                "Sam: hello",
+                "Children",
+            ],
         ]) {
             let asked = asked(body);
             assert_eq!(asked.voice(), voice);
@@ -764,7 +883,7 @@ mod tests {
 
     #[test]
     fn marks_stay_within_a_hundred() {
-        let [.., (body, ..), _, _] = one_of_each();
+        let [.., (body, ..), _, _, _] = one_of_each();
         let read = asked(body).read(r#"{"marks": 900, "verdict": "Yes."}"#);
         assert_eq!(read.unwrap()["marks"], 100);
     }

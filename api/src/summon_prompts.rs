@@ -90,11 +90,12 @@ pub enum SummonPrompt {
     Judgement,
     Vet,
     House,
+    Talk,
     Texture,
 }
 
 impl SummonPrompt {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::CharacterSheet,
         Self::Picture,
         Self::ImageRules,
@@ -106,6 +107,7 @@ impl SummonPrompt {
         Self::Judgement,
         Self::Vet,
         Self::House,
+        Self::Talk,
         Self::Texture,
     ];
 
@@ -126,6 +128,7 @@ impl SummonPrompt {
             Self::Judgement => "judgement",
             Self::Vet => "vet",
             Self::House => "house",
+            Self::Talk => "talk",
             Self::Texture => "texture",
         }
     }
@@ -143,6 +146,7 @@ impl SummonPrompt {
             Self::Judgement => "Judging a request",
             Self::Vet => "Fit for children",
             Self::House => "Buildings to walk into",
+            Self::Talk => "Talking to summons",
             Self::Texture => "Walls, roofs and floors",
         }
     }
@@ -196,6 +200,11 @@ impl SummonPrompt {
                  made of. The reply's fields, and the words allowed in roof, door, windows and \
                  window_shape, are fixed by the game."
             }
+            Self::Talk => {
+                "How something a player made answers when it is spoken to, and what it changes about \
+                 itself when asked. The reply's fields, and the words allowed in size, speed, flies \
+                 and follows, are fixed by the game."
+            }
             Self::Texture => {
                 "The picture prompt for what covers a building. {material} is filled in with the \
                  wall, roof or floor."
@@ -216,6 +225,7 @@ impl SummonPrompt {
             Self::Judgement => idea_prompts::JUDGEMENT,
             Self::Vet => idea_prompts::VET,
             Self::House => idea_prompts::HOUSE,
+            Self::Talk => idea_prompts::TALK,
             Self::Texture => idea_prompts::TEXTURE,
         }
     }

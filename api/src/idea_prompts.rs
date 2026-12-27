@@ -188,6 +188,20 @@ figure: what the boss looks like, a noun phrase of at most ten words, in lower c
 prize: the weapon the boss was keeping, which only makes sense there, a noun phrase of at most \
 eight words, in lower case.";
 
+pub const TOWN: &str = "Think of a small town in a cavern a long way under a field, where people get on \
+with ordinary lives.\n\
+houses: what every house there looks like, in at most eight words, in lower case, ending in the \
+word cottage.\n\
+name: what the town is called, at most three words, as an old village might be.\n\
+people: four who live there, nothing like each other. For each of them:\n\
+figure: what they look like, a noun phrase of at most ten words, in lower case. Any creature or \
+object can be one of them.\n\
+lost: one thing they own and have lost, at most three words, in lower case, that makes sense \
+after the word my.\n\
+name: what they are called, at most three words.\n\
+parcel: something small they want taken to somebody, a noun phrase of at most six words, in lower \
+case, starting with a or an.";
+
 pub const RIVALS: &str = "Think of four people who have entered, and the champion each of them \
 sends in. A person is a name anybody might have, or what everybody calls them, in at most five \
 words: Kevin from Accounts; Linda, 54. A champion fits the theme, can be drawn, and is a noun \

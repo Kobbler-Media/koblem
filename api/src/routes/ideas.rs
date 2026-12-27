@@ -125,6 +125,7 @@ pub struct Ideas {
 pub struct House {
     /// False for something that is not a building after all, and the rest means nothing.
     pub building: bool,
+    pub shape: Outline,
     pub width_m: u32,
     pub depth_m: u32,
     pub storeys: u32,
@@ -138,6 +139,15 @@ pub struct House {
     pub inside: String,
     pub roofing: String,
     pub floor: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outline {
+    Oblong,
+    Round,
+    LShaped,
+    Towers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -469,9 +479,10 @@ impl IdeasRequest {
             })),
             Self::House { .. } => object(json!({
                 "building": {"type": "boolean"},
+                "shape": {"type": "string", "enum": ["oblong", "round", "l_shaped", "towers"]},
                 "width_m": {"type": "integer", "minimum": 4, "maximum": 14},
                 "depth_m": {"type": "integer", "minimum": 4, "maximum": 14},
-                "storeys": {"type": "integer", "minimum": 1, "maximum": 3},
+                "storeys": {"type": "integer", "minimum": 1, "maximum": 5},
                 "roof": {"type": "string", "enum": ["gable", "hip", "flat", "battlements"]},
                 "door": {"type": "string", "enum": ["square", "arched"]},
                 "windows": {"type": "string", "enum": ["none", "few", "many"]},
@@ -611,7 +622,7 @@ mod tests {
 
     fn cottage() -> Value {
         json!({
-            "building": true, "width_m": 8, "depth_m": 7, "storeys": 2, "roof": "gable",
+            "building": true, "shape": "l_shaped", "width_m": 8, "depth_m": 7, "storeys": 2, "roof": "gable",
             "door": "arched", "windows": "few", "window_shape": "square", "chimney": true,
             "trim": "#ff66aa", "walls": "gingerbread", "inside": "icing", "roofing": "wafers",
             "floor": "chocolate tiles",

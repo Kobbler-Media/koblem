@@ -89,11 +89,10 @@ pub enum SummonPrompt {
     Request,
     Judgement,
     Vet,
-    VetAdults,
 }
 
 impl SummonPrompt {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 10] = [
         Self::CharacterSheet,
         Self::Picture,
         Self::ImageRules,
@@ -104,7 +103,6 @@ impl SummonPrompt {
         Self::Request,
         Self::Judgement,
         Self::Vet,
-        Self::VetAdults,
     ];
 
     pub fn from_slot(slot: &str) -> Option<Self> {
@@ -123,7 +121,6 @@ impl SummonPrompt {
             Self::Request => "request",
             Self::Judgement => "judgement",
             Self::Vet => "vet",
-            Self::VetAdults => "vet_adults",
         }
     }
 
@@ -139,7 +136,6 @@ impl SummonPrompt {
             Self::Request => "Requests",
             Self::Judgement => "Judging a request",
             Self::Vet => "Fit for children",
-            Self::VetAdults => "Fit for adults",
         }
     }
 
@@ -187,10 +183,6 @@ impl SummonPrompt {
                 "What players may have in a world that children can join, and how to swap \
                  anything else for something funny. The reply's about, fine and instead are fixed."
             }
-            Self::VetAdults => {
-                "The one thing nobody may have even in a world for adults, and what they get \
-                 instead. The reply's about, fine and instead are fixed."
-            }
         }
     }
 
@@ -206,7 +198,6 @@ impl SummonPrompt {
             Self::Request => idea_prompts::REQUEST,
             Self::Judgement => idea_prompts::JUDGEMENT,
             Self::Vet => idea_prompts::VET,
-            Self::VetAdults => idea_prompts::VET_ADULTS,
         }
     }
 }

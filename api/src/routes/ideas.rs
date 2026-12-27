@@ -1,6 +1,6 @@
 //! `POST /api/v1/ideas` — one LLM call that thinks something up for paperworld: names for things
 //! to come across, who works in a dungeon, who enters a contest, what somebody asks for and what
-//! they make of the answer. It also says whether children, or anybody, may have what was typed.
+//! they make of the answer. It also says whether children may have what was typed.
 //!
 //! The caller says what it needs in `ask` and gets that answer's own object back. The wording, the
 //! schema and the checks are all here, so the doorstop key reaches these seven questions and not the
@@ -99,9 +99,6 @@ pub enum IdeasRequest {
         /// A movement for a figure to act out rather than a thing.
         #[serde(default)]
         acted: bool,
-        /// For a world that children cannot join.
-        #[serde(default)]
-        adults: bool,
         #[serde(default)]
         picture: Option<PictureSpec>,
     },
@@ -331,8 +328,7 @@ impl IdeasRequest {
             Self::Rivals { .. } | Self::Verdicts { .. } => SummonPrompt::Contest,
             Self::Request { .. } => SummonPrompt::Request,
             Self::Judgement { .. } => SummonPrompt::Judgement,
-            Self::Vet { adults: false, .. } => SummonPrompt::Vet,
-            Self::Vet { adults: true, .. } => SummonPrompt::VetAdults,
+            Self::Vet { .. } => SummonPrompt::Vet,
         }
     }
 
@@ -544,7 +540,7 @@ mod tests {
         parse(body.to_string().as_bytes()).unwrap()
     }
 
-    fn one_of_each() -> [(Value, Value, SummonPrompt); 8] {
+    fn one_of_each() -> [(Value, Value, SummonPrompt); 7] {
         [
             (
                 json!({"ask": "ideas", "topic": "way_down", "not_like": ["a lift"]}),
@@ -584,11 +580,6 @@ mod tests {
                 json!({"about": "a bucket", "fine": true, "instead": ""}),
                 SummonPrompt::Vet,
             ),
-            (
-                json!({"ask": "vet", "typed": "a rude bucket", "adults": true}),
-                json!({"about": "a bucket", "fine": false, "instead": "a goose"}),
-                SummonPrompt::VetAdults,
-            ),
         ]
     }
 
@@ -602,7 +593,6 @@ mod tests {
             &["a vicar"],
             &["a vicar", "My shed is lonely.", "a second shed"],
             &["a bucket", "act out"],
-            &["a rude bucket"],
         ]) {
             let asked = asked(body);
             assert_eq!(asked.voice(), voice);
@@ -657,7 +647,7 @@ mod tests {
 
     #[test]
     fn marks_stay_within_a_hundred() {
-        let [.., (body, ..), _, _] = one_of_each();
+        let [.., (body, ..), _] = one_of_each();
         let read = asked(body).read(r#"{"marks": 900, "verdict": "Yes."}"#);
         assert_eq!(read.unwrap()["marks"], 100);
     }

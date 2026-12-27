@@ -188,7 +188,7 @@ impl SummonPrompt {
                  anything else for something funny. The reply's about, fine and instead are fixed."
             }
             Self::VetAdults => {
-                "The few things nobody may have even in a world for adults, and what they get \
+                "The one thing nobody may have even in a world for adults, and what they get \
                  instead. The reply's about, fine and instead are fixed."
             }
         }

@@ -63,7 +63,7 @@ building: true for anything with walls, a roof and room for people inside, such 
 width_m and depth_m: the real size on the ground. A shed is 4 by 4, a cottage 8 by 7, a mansion, church or castle 14 by 12.
 storeys: how many floors it has.
 roof: gable is two slopes, hip is four slopes, flat has a low edge round it, battlements is a castle's.
-door and window_shape: arched for something old, grand, spooky or magical.
+door and window_shape: square for sheds, shops, offices, barns and ordinary houses; arched only for a castle, church, temple, mansion or something out of a fairy tale.
 windows: none, few or many.
 chimney: whether it has one.
 trim: the colour of the door and the window frames, as #rrggbb.

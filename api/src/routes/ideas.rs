@@ -205,6 +205,8 @@ pub struct Verdicts {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wish {
+    /// Written first, so that there is an answer before there is a question.
+    pub hint: String,
     pub request: String,
     pub quality: Quality,
 }
@@ -467,6 +469,7 @@ impl IdeasRequest {
                 object(json!({"verdicts": lines(contenders.len())}))
             }
             Self::Request { .. } => object(json!({
+                "hint": line(),
                 "request": line(),
                 "quality": {"type": "string", "enum": Quality::ALL},
             })),
@@ -525,7 +528,7 @@ impl IdeasRequest {
             }
             Self::Request { .. } => {
                 let said: Wish = typed(value)?;
-                filled([&said.request]).then(|| json!(said))
+                filled([&said.hint, &said.request]).then(|| json!(said))
             }
             Self::Judgement { .. } => {
                 let mut said: Judgement = typed(value)?;
@@ -655,7 +658,7 @@ mod tests {
             ),
             (
                 json!({"ask": "request", "who": "a vicar"}),
-                json!({"request": "My shed is lonely.", "quality": "none"}),
+                json!({"hint": "something to sit in a shed", "request": "I need somebody to sit in my shed.", "quality": "none"}),
                 SummonPrompt::Request,
             ),
             (
@@ -709,7 +712,7 @@ mod tests {
             json!({"guards": ["only one"], "boss": "a", "figure": "b", "prize": "c"}),
             json!({"rivals": [{"person": "Linda", "champion": ""}]}),
             json!({"verdicts": ["one", "one too many"]}),
-            json!({"request": "Bring soup.", "quality": "tasty"}),
+            json!({"hint": "soup", "request": "Bring soup.", "quality": "tasty"}),
             json!({"marks": "lots", "verdict": "Good."}),
             json!({"about": "a bucket", "fine": false, "instead": " "}),
             json!({"about": "a bucket", "instead": "a goose"}),

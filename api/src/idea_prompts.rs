@@ -18,11 +18,14 @@ for children.";
 
 pub const REQUEST: &str = "You write requests for a game set in an ordinary countryside, where the \
 player can make anything at all appear by describing it. Somebody asks them for something, and \
-they answer by making it. A good request has a hundred right answers and says what it is needed \
-for, or what is wrong at home, but never names the thing itself: I need something to scare my \
-mother-in-law. Bring me something heavier than my regrets. My shed is lonely. It is said out loud, \
-plainly, by somebody who does not know they are being funny. No puns, no exclamation marks, no \
-brands, no real people and nothing unfit for children.";
+they answer by making it. Anybody of eight who hears it must know at once what sort of thing would \
+do, and still have a hundred to choose from. So it asks outright for something that does a \
+particular job, and gives an ordinary, slightly wrong reason: I need something big enough to scare \
+the crows, they have started bringing chairs. Bring me something that can carry a piano across the \
+river. I want a hat that nobody will sit behind at church. Never ask for a feeling, never talk in \
+riddles, and never leave it to be guessed what the thing is for. It is said out loud, plainly, by \
+somebody who does not know they are being funny. No puns, no exclamation marks, no brands, no real \
+people and nothing unfit for children.";
 
 pub const JUDGEMENT: &str = "You play somebody in an ordinary countryside where anything a player \
 can describe appears. You asked for something and are being shown what they made. Give it marks \
@@ -181,5 +184,7 @@ phrase of at most nine words in lower case. Give back neither Kevin nor Linda.";
 pub const VERDICTS: &str = "Nobody has won yet. For each of them, in that order, write the one \
 line you would read out if it won, saying how or against whom. At most sixteen words each.";
 
-pub const WISH: &str = "Write what they say, in at most sixteen words. Then pick the quality that \
-something must have to answer it, or none if no such quality would do.";
+pub const WISH: &str = "First the hint: what would do, as you would put it to a small child, in at \
+most ten words and with no joke in it, such as: something big and scary that crows run from. Then \
+the quality something must have to be that, or none if no such quality would do. Then the request: \
+what they say, in at most eighteen words, which asks for exactly what the hint says.";

@@ -1,9 +1,9 @@
 //! `POST /api/v1/ideas` — one LLM call that thinks something up for paperworld: names for things
 //! to come across, who works in a dungeon, who enters a contest, what somebody asks for and what
-//! they make of the answer.
+//! they make of the answer. It also says whether children, or anybody, may have what was typed.
 //!
 //! The caller says what it needs in `ask` and gets that answer's own object back. The wording, the
-//! schema and the checks are all here, so the doorstop key reaches these six questions and not the
+//! schema and the checks are all here, so the doorstop key reaches these seven questions and not the
 //! language model itself.
 
 use std::collections::HashSet;
@@ -23,11 +23,13 @@ use serde_json::{Map, Value, json};
 use tracing::warn;
 
 use crate::AppState;
-use crate::idea_prompts::{COMPANY, RIVALS, Topic, VERDICTS, WISH};
+use crate::idea_prompts::{ACTED, COMPANY, PICTURED, RIVALS, Topic, VERDICTS, WISH};
 use crate::repositories::gpu_logs::CreateLog;
+use crate::routes::chat::build_user_message;
 use crate::routes::oneshot::key_or_auth_gate;
 use crate::routes::three_d::err;
 use crate::routes::tier2_helpers::{extract_caller, log_async};
+use crate::summon_picture::{self, Picture, PictureSpec};
 use crate::summon_prompts::{self, SummonPrompt};
 
 const BODY_LIMIT: usize = 32 * 1024;
@@ -36,6 +38,9 @@ const SERVICE: &str = "ideas";
 const MAX_TOKENS: u32 = 1200;
 /// High, because the same question is asked again and again and wants another answer each time.
 const TEMPERATURE: f64 = 1.0;
+/// Lower, because whether something is fit for children should not change with the asking.
+const VET_TEMPERATURE: f64 = 0.7;
+const BLIND: &str = "the language model that is loaded cannot see pictures";
 
 const IDEAS: usize = 12;
 const GUARDS: usize = 2;
@@ -49,7 +54,7 @@ const MAX_CONTENDERS: usize = 16;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/ideas", post(ideas))
-        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(DefaultBodyLimit::max(summon_picture::BODY_LIMIT))
 }
 
 // ── wire types ───────────────────────────────────────────────────────────────
@@ -86,6 +91,19 @@ pub enum IdeasRequest {
         request: String,
         /// Whatever the game knows about the thing, passed on as it is.
         made: Map<String, Value>,
+    },
+    /// Whether what a player typed may be made, and what to make instead when not. Answered with
+    /// [`Vetted`].
+    Vet {
+        typed: String,
+        /// A movement for a figure to act out rather than a thing.
+        #[serde(default)]
+        acted: bool,
+        /// For a world that children cannot join.
+        #[serde(default)]
+        adults: bool,
+        #[serde(default)]
+        picture: Option<PictureSpec>,
     },
 }
 
@@ -177,24 +195,40 @@ pub struct Judgement {
     pub verdict: String,
 }
 
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Vetted {
+    /// Written first, so that the model has said what it is before it judges it.
+    pub about: String,
+    pub fine: bool,
+    pub instead: String,
+}
+
 // ── handler ──────────────────────────────────────────────────────────────────
 
 async fn ideas(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     if let Some(resp) = key_or_auth_gate(&state, &headers).await {
         return resp;
     }
-    let asked = match parse(&body) {
+    let mut asked = match parse(&body) {
         Ok(asked) => asked,
         Err(msg) => return err(StatusCode::BAD_REQUEST, &msg),
     };
+    let picture = match asked.take_picture() {
+        Some(spec) => match summon_picture::read(spec).await {
+            Ok(picture) => Some(picture),
+            Err(msg) => return err(StatusCode::BAD_REQUEST, &msg),
+        },
+        None => None,
+    };
     let started = Instant::now();
-    let answer = think(&state, &asked).await;
+    let answer = think(&state, &asked, picture.as_ref()).await;
     log_async(
         state.db.clone(),
         CreateLog {
             service: SERVICE.into(),
             endpoint: asked.name().into(),
-            request_meta: json!({ "asked": asked.user_message() }),
+            request_meta: json!({ "asked": asked.user_message(), "picture": picture.is_some() }),
             response_meta: match &answer {
                 Ok(answer) => json!({ "answer": answer }),
                 Err(e) => json!({ "error": e }),
@@ -215,11 +249,18 @@ async fn ideas(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
     }
 }
 
-async fn think(state: &AppState, asked: &IdeasRequest) -> Result<Value, String> {
+async fn think(
+    state: &AppState,
+    asked: &IdeasRequest,
+    picture: Option<&Picture>,
+) -> Result<Value, String> {
+    if picture.is_some() && !state.llama.image_input_supported().await {
+        return Err(BLIND.into());
+    }
     let system = summon_prompts::text(&state.db, asked.voice()).await;
     let (_lease, reply) = state
         .llama
-        .chat_completion_json(&llm_body(&system, asked))
+        .chat_completion_json(&llm_body(&system, asked, picture))
         .await
         .map_err(|e| format!("llm: {e}"))?;
     let content = reply
@@ -245,7 +286,16 @@ fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
         }
         IdeasRequest::Request { who, not_like } => (who.iter().collect(), not_like),
         IdeasRequest::Judgement { who, request, .. } => (vec![who, request], &[]),
+        IdeasRequest::Vet { typed, picture, .. } => match picture {
+            Some(_) if typed.trim().is_empty() => (vec![], &[]),
+            _ => (vec![typed], &[]),
+        },
     };
+    let picture = match &asked {
+        IdeasRequest::Vet { picture, .. } => picture.as_ref(),
+        _ => None,
+    };
+    summon_picture::words_fit(body.len(), picture, BODY_LIMIT).map_err(|(_, why)| why)?;
     if needed.iter().any(|words| words.trim().is_empty()) {
         return Err("words must not be empty".into());
     }
@@ -271,6 +321,7 @@ impl IdeasRequest {
             Self::Verdicts { .. } => "verdicts",
             Self::Request { .. } => "request",
             Self::Judgement { .. } => "judgement",
+            Self::Vet { .. } => "vet",
         }
     }
 
@@ -280,6 +331,22 @@ impl IdeasRequest {
             Self::Rivals { .. } | Self::Verdicts { .. } => SummonPrompt::Contest,
             Self::Request { .. } => SummonPrompt::Request,
             Self::Judgement { .. } => SummonPrompt::Judgement,
+            Self::Vet { adults: false, .. } => SummonPrompt::Vet,
+            Self::Vet { adults: true, .. } => SummonPrompt::VetAdults,
+        }
+    }
+
+    fn temperature(&self) -> f64 {
+        match self {
+            Self::Vet { .. } => VET_TEMPERATURE,
+            _ => TEMPERATURE,
+        }
+    }
+
+    fn take_picture(&mut self) -> Option<PictureSpec> {
+        match self {
+            Self::Vet { picture, .. } => picture.take(),
+            _ => None,
         }
     }
 
@@ -318,6 +385,10 @@ impl IdeasRequest {
                 "You are {who}.\nYou asked: {request}\nThey made: {}",
                 json!(made)
             ),
+            Self::Vet { typed, acted, .. } => match acted {
+                true => format!("{ACTED}: {typed}"),
+                false => typed.clone(),
+            },
         }
     }
 
@@ -345,6 +416,9 @@ impl IdeasRequest {
             Self::Judgement { .. } => object(json!({
                 "marks": {"type": "integer", "minimum": 1, "maximum": FULL_MARKS},
                 "verdict": line(),
+            })),
+            Self::Vet { .. } => object(json!({
+                "about": line(), "fine": {"type": "boolean"}, "instead": line(),
             })),
         }
     }
@@ -386,6 +460,10 @@ impl IdeasRequest {
                 let mut said: Judgement = typed(value)?;
                 said.marks = said.marks.clamp(1, FULL_MARKS);
                 filled([&said.verdict]).then(|| json!(said))
+            }
+            Self::Vet { .. } => {
+                let said: Vetted = typed(value)?;
+                (said.fine || filled([&said.instead])).then(|| json!(said))
             }
         };
         whole.ok_or_else(|| "model reply was incomplete".into())
@@ -432,14 +510,20 @@ fn stale(not_like: &[String]) -> String {
     }
 }
 
-fn llm_body(system: &str, asked: &IdeasRequest) -> Value {
+fn llm_body(system: &str, asked: &IdeasRequest, picture: Option<&Picture>) -> Value {
+    let words = asked.user_message();
+    let words = match picture {
+        Some(_) => format!("{words}\n({PICTURED}.)"),
+        None => words,
+    };
+    let images: Vec<String> = picture.map(Picture::data_url).into_iter().collect();
     json!({
         "messages": [
             {"role": "system", "content": system},
-            {"role": "user", "content": asked.user_message()},
+            build_user_message(words.trim(), &images, &[]),
         ],
         "max_tokens": MAX_TOKENS,
-        "temperature": TEMPERATURE,
+        "temperature": asked.temperature(),
         "response_format": {
             "type": "json_schema",
             "json_schema": {
@@ -460,7 +544,7 @@ mod tests {
         parse(body.to_string().as_bytes()).unwrap()
     }
 
-    fn one_of_each() -> [(Value, Value, SummonPrompt); 6] {
+    fn one_of_each() -> [(Value, Value, SummonPrompt); 8] {
         [
             (
                 json!({"ask": "ideas", "topic": "way_down", "not_like": ["a lift"]}),
@@ -495,6 +579,16 @@ mod tests {
                 json!({"marks": 70, "verdict": "They have not spoken."}),
                 SummonPrompt::Judgement,
             ),
+            (
+                json!({"ask": "vet", "typed": "a bucket", "acted": true}),
+                json!({"about": "a bucket", "fine": true, "instead": ""}),
+                SummonPrompt::Vet,
+            ),
+            (
+                json!({"ask": "vet", "typed": "a rude bucket", "adults": true}),
+                json!({"about": "a bucket", "fine": false, "instead": "a goose"}),
+                SummonPrompt::VetAdults,
+            ),
         ]
     }
 
@@ -507,6 +601,8 @@ mod tests {
             &["1. a damp owl (sent in by Linda, 54)"],
             &["a vicar"],
             &["a vicar", "My shed is lonely.", "a second shed"],
+            &["a bucket", "act out"],
+            &["a rude bucket"],
         ]) {
             let asked = asked(body);
             assert_eq!(asked.voice(), voice);
@@ -530,6 +626,8 @@ mod tests {
             json!({"verdicts": ["one", "one too many"]}),
             json!({"request": "Bring soup.", "quality": "tasty"}),
             json!({"marks": "lots", "verdict": "Good."}),
+            json!({"about": "a bucket", "fine": false, "instead": " "}),
+            json!({"about": "a bucket", "instead": "a goose"}),
         ]) {
             let asked = asked(body);
             for reply in [useless.to_string(), "I would rather not".into()] {
@@ -559,9 +657,23 @@ mod tests {
 
     #[test]
     fn marks_stay_within_a_hundred() {
-        let [.., (body, ..)] = one_of_each();
+        let [.., (body, ..), _, _] = one_of_each();
         let read = asked(body).read(r#"{"marks": 900, "verdict": "Yes."}"#);
         assert_eq!(read.unwrap()["marks"], 100);
+    }
+
+    #[test]
+    fn a_picture_is_shown_to_the_model_and_needs_no_words() {
+        let mut vet = asked(json!({"ask": "vet", "typed": "", "picture": {"image_b64": "AAAA"}}));
+        assert!(vet.take_picture().is_some());
+        let picture = Picture {
+            png: vec![1, 2, 3].into(),
+            mode: Default::default(),
+        };
+        let body = llm_body("", &vet, Some(&picture));
+        let content = &body["messages"][1]["content"];
+        assert_eq!(content[1]["image_url"]["url"], picture.data_url());
+        assert!(content[0]["text"].as_str().unwrap().contains(PICTURED));
     }
 
     #[test]
@@ -576,6 +688,8 @@ mod tests {
             json!({"ask": "rivals", "theme": long}),
             json!({"ask": "verdicts", "theme": "a", "contenders": []}),
             json!({"ask": "judgement", "who": "a vicar", "request": "", "made": {}}),
+            json!({"ask": "vet", "typed": " "}),
+            json!({"ask": "ideas", "topic": "theme", "not_like": vec!["a".repeat(400); 99]}),
         ] {
             assert!(parse(body.to_string().as_bytes()).is_err(), "{body}");
         }

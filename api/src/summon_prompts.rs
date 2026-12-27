@@ -88,10 +88,12 @@ pub enum SummonPrompt {
     Contest,
     Request,
     Judgement,
+    Vet,
+    VetAdults,
 }
 
 impl SummonPrompt {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::CharacterSheet,
         Self::Picture,
         Self::ImageRules,
@@ -101,6 +103,8 @@ impl SummonPrompt {
         Self::Contest,
         Self::Request,
         Self::Judgement,
+        Self::Vet,
+        Self::VetAdults,
     ];
 
     pub fn from_slot(slot: &str) -> Option<Self> {
@@ -118,6 +122,8 @@ impl SummonPrompt {
             Self::Contest => "contest",
             Self::Request => "request",
             Self::Judgement => "judgement",
+            Self::Vet => "vet",
+            Self::VetAdults => "vet_adults",
         }
     }
 
@@ -132,6 +138,8 @@ impl SummonPrompt {
             Self::Contest => "Contest",
             Self::Request => "Requests",
             Self::Judgement => "Judging a request",
+            Self::Vet => "Fit for children",
+            Self::VetAdults => "Fit for adults",
         }
     }
 
@@ -175,6 +183,14 @@ impl SummonPrompt {
                 "How somebody marks what a player made for them, out of a hundred, and what they \
                  say about it. Who they are comes with the question."
             }
+            Self::Vet => {
+                "What players may have in a world that children can join, and how to swap \
+                 anything else for something funny. The reply's about, fine and instead are fixed."
+            }
+            Self::VetAdults => {
+                "The few things nobody may have even in a world for adults, and what they get \
+                 instead. The reply's about, fine and instead are fixed."
+            }
         }
     }
 
@@ -189,6 +205,8 @@ impl SummonPrompt {
             Self::Contest => idea_prompts::CONTEST,
             Self::Request => idea_prompts::REQUEST,
             Self::Judgement => idea_prompts::JUDGEMENT,
+            Self::Vet => idea_prompts::VET,
+            Self::VetAdults => idea_prompts::VET_ADULTS,
         }
     }
 }

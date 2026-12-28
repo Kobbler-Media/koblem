@@ -202,6 +202,19 @@ name: what they are called, at most three words.\n\
 parcel: something small they want taken to somebody, a noun phrase of at most six words, in lower \
 case, starting with a or an.";
 
+pub const POCKET: &str = "Think of what it is like there, for somebody who has just walked in. It is an \
+island with that place on it.\n\
+biome: what grows there. mixed is a bit of everything.\n\
+country: the lie of the land. mesas are canyons and cliffs.\n\
+creatures: three who live there, nothing like each other. Each a noun phrase of at most eight \
+words, in lower case.\n\
+gravity: low for somewhere like the moon, or in a dream.\n\
+ground: what colour the ground is.\n\
+hour: what time it always seems to be there. usual when it makes no difference.\n\
+sights: four big things to walk up to that could only be there, nothing like each other. Each one \
+single thing, and a noun phrase of at most eight words, in lower case.\n\
+sky: what colour the sky is.";
+
 pub const RIVALS: &str = "Think of four people who have entered, and the champion each of them \
 sends in. A person is a name anybody might have, or what everybody calls them, in at most five \
 words: Kevin from Accounts; Linda, 54. A champion fits the theme, can be drawn, and is a noun \

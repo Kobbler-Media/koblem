@@ -3,7 +3,7 @@
 //! they make of the answer. It also says whether children may have what was typed.
 //!
 //! The caller says what it needs in `ask` and gets that answer's own object back. The wording, the
-//! schema and the checks are all here, so the doorstop key reaches these ten questions and not the
+//! schema and the checks are all here, so the doorstop key reaches these eleven questions and not the
 //! language model itself.
 
 use std::collections::HashSet;
@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use tracing::warn;
 
 use crate::AppState;
-use crate::idea_prompts::{ACTED, COMPANY, PICTURED, RIVALS, TOWN, Topic, VERDICTS, WISH};
+use crate::idea_prompts::{ACTED, COMPANY, PICTURED, POCKET, RIVALS, TOWN, Topic, VERDICTS, WISH};
 use crate::repositories::gpu_logs::CreateLog;
 use crate::routes::chat::build_user_message;
 use crate::routes::oneshot::key_or_auth_gate;
@@ -47,6 +47,8 @@ const IDEAS: usize = 12;
 const GUARDS: usize = 2;
 const ENTRANTS: usize = 4;
 const LOCALS: usize = 4;
+const SIGHTS: usize = 4;
+const CREATURES: usize = 3;
 const FULL_MARKS: u32 = 100;
 
 const MAX_WORDS: usize = 500;
@@ -106,6 +108,8 @@ pub enum IdeasRequest {
     },
     /// Somewhere to live under the ground, and who does. Answered with [`Town`].
     Town {},
+    /// What there is at the other end of a portal. Answered with [`Pocket`].
+    Pocket { what: String },
     /// How to put up a building to walk into. Answered with [`House`].
     House { what: String },
     /// What something says back to whoever is talking to it. Answered with [`Talk`].
@@ -208,6 +212,19 @@ pub struct Town {
     pub houses: String,
     pub name: String,
     pub people: Vec<Local>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pocket {
+    pub biome: String,
+    pub country: String,
+    pub creatures: Vec<String>,
+    pub gravity: String,
+    pub ground: String,
+    pub hour: String,
+    pub sights: Vec<String>,
+    pub sky: String,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -406,6 +423,7 @@ fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
         IdeasRequest::Ideas { not_like, .. } => (vec![], not_like),
         IdeasRequest::Company { place } => (vec![place], &[]),
         IdeasRequest::Town {} => (vec![], &[]),
+        IdeasRequest::Pocket { what } => (vec![what], &[]),
         IdeasRequest::Rivals { theme } => (vec![theme], &[]),
         IdeasRequest::Verdicts { theme, contenders } => {
             if contenders.is_empty() || contenders.len() > MAX_CONTENDERS {
@@ -457,6 +475,7 @@ impl IdeasRequest {
             Self::Ideas { .. } => "ideas",
             Self::Company { .. } => "company",
             Self::Town {} => "town",
+            Self::Pocket { .. } => "pocket",
             Self::Rivals { .. } => "rivals",
             Self::Verdicts { .. } => "verdicts",
             Self::Request { .. } => "request",
@@ -469,7 +488,9 @@ impl IdeasRequest {
 
     fn voice(&self) -> SummonPrompt {
         match self {
-            Self::Ideas { .. } | Self::Company { .. } | Self::Town {} => SummonPrompt::World,
+            Self::Ideas { .. } | Self::Company { .. } | Self::Town {} | Self::Pocket { .. } => {
+                SummonPrompt::World
+            }
             Self::Rivals { .. } | Self::Verdicts { .. } => SummonPrompt::Contest,
             Self::Request { .. } => SummonPrompt::Request,
             Self::Judgement { .. } => SummonPrompt::Judgement,
@@ -504,6 +525,7 @@ impl IdeasRequest {
                 format!("In the tunnels under a field there is {place}. {COMPANY}")
             }
             Self::Town {} => TOWN.to_owned(),
+            Self::Pocket { what } => format!("A magic portal leads to {what}. {POCKET}"),
             Self::Rivals { theme } => format!("Today's theme: {theme}. {RIVALS}"),
             Self::Verdicts { theme, contenders } => {
                 let list: Vec<String> = contenders
@@ -582,6 +604,22 @@ impl IdeasRequest {
                 "minItems": LOCALS,
                 "maxItems": LOCALS,
             }})),
+            Self::Pocket { .. } => {
+                let named = |names: &[&str]| json!({"type": "string", "enum": names});
+                let several = |count: usize| json!({"type": "array", "items": line(), "minItems": count, "maxItems": count});
+                let color = json!({"type": "string", "pattern": "^#[0-9a-f]{6}$"});
+                object(json!({
+                    "biome": named(&["mixed", "meadow", "wood", "pinewood", "birchwood",
+                        "drylands", "snowfield", "marsh"]),
+                    "country": named(&["hills", "highlands", "islands", "plains", "peaks", "mesas"]),
+                    "creatures": several(CREATURES),
+                    "gravity": named(&["normal", "low"]),
+                    "ground": color,
+                    "hour": named(&["usual", "day", "dusk", "night"]),
+                    "sights": several(SIGHTS),
+                    "sky": color,
+                }))
+            }
             Self::Rivals { .. } => object(json!({"rivals": {
                 "type": "array",
                 "items": object(json!({"person": line(), "champion": line()})),
@@ -654,6 +692,11 @@ impl IdeasRequest {
                     .flat_map(|it| [&it.figure, &it.lost, &it.name, &it.parcel]);
                 let all = people.chain([&said.houses, &said.name]);
                 (said.people.len() == LOCALS && filled(all)).then(|| json!(said))
+            }
+            Self::Pocket { .. } => {
+                let said: Pocket = typed(value)?;
+                let all = said.sights.iter().chain(&said.creatures);
+                (said.sights.len() == SIGHTS && filled(all)).then(|| json!(said))
             }
             Self::Rivals { .. } => {
                 let mut said: Rivals = typed(value)?;
@@ -777,7 +820,7 @@ mod tests {
         })
     }
 
-    fn one_of_each() -> [(Value, Value, SummonPrompt); 10] {
+    fn one_of_each() -> [(Value, Value, SummonPrompt); 11] {
         [
             (
                 json!({"ask": "ideas", "topic": "way_down", "not_like": ["a lift"]}),
@@ -836,6 +879,14 @@ mod tests {
                         "parcel": "a jar"}); LOCALS]}),
                 SummonPrompt::World,
             ),
+            (
+                json!({"ask": "pocket", "what": "candy land"}),
+                json!({"biome": "wood", "country": "hills", "creatures": ["a jelly bear", "a bun",
+                    "a mint"], "gravity": "normal", "ground": "#ff80c0", "hour": "day", "sights":
+                    ["a fudge castle", "a lolly tree", "a cola well", "a wafer bridge"],
+                    "sky": "#ffccee"}),
+                SummonPrompt::World,
+            ),
         ]
     }
 
@@ -858,6 +909,7 @@ mod tests {
                 "Children",
             ],
             &["cavern"],
+            &["candy land", "sights"],
         ]) {
             let asked = asked(body);
             assert_eq!(asked.voice(), voice);
@@ -885,6 +937,8 @@ mod tests {
             json!({"about": "a bucket", "instead": "a goose"}),
             json!({"reply": "Hello."}),
             json!({"houses": "a hut", "name": "Dimly", "people": []}),
+            json!({"biome": "wood", "country": "hills", "creatures": [], "gravity": "low",
+                "ground": "#ffffff", "hour": "day", "sights": [], "sky": "#ffffff"}),
         ]) {
             let asked = asked(body);
             for reply in [useless.to_string(), "I would rather not".into()] {
@@ -933,7 +987,7 @@ mod tests {
 
     #[test]
     fn marks_stay_within_a_hundred() {
-        let [.., (body, ..), _, _, _, _] = one_of_each();
+        let [.., (body, ..), _, _, _, _, _] = one_of_each();
         let read = asked(body).read(r#"{"marks": 900, "verdict": "Yes."}"#);
         assert_eq!(read.unwrap()["marks"], 100);
     }

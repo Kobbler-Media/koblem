@@ -3,7 +3,7 @@
 //! they make of the answer. It also says whether children may have what was typed.
 //!
 //! The caller says what it needs in `ask` and gets that answer's own object back. The wording, the
-//! schema and the checks are all here, so the doorstop key reaches these eleven questions and not the
+//! schema and the checks are all here, so the doorstop key reaches these twelve questions and not the
 //! language model itself.
 
 use std::collections::HashSet;
@@ -41,6 +41,8 @@ const TEMPERATURE: f64 = 1.0;
 /// Lower, because whether something is fit for children, or is a building, should not change with
 /// the asking.
 const VET_TEMPERATURE: f64 = 0.7;
+/// None at all, because where something is in a picture is no matter of taste.
+const LOOK_TEMPERATURE: f64 = 0.0;
 const BLIND: &str = "the language model that is loaded cannot see pictures";
 
 const IDEAS: usize = 12;
@@ -54,6 +56,9 @@ const FULL_MARKS: u32 = 100;
 const MAX_WORDS: usize = 500;
 const MAX_LISTED: usize = 100;
 const MAX_CONTENDERS: usize = 16;
+const MAX_WINDOWS: usize = 24;
+/// How far across a picture is, and down it.
+const ACROSS: u32 = 1000;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -112,6 +117,12 @@ pub enum IdeasRequest {
     Pocket { what: String },
     /// How to put up a building to walk into. Answered with [`House`].
     House { what: String },
+    /// Where the doors and windows are in a picture of a building. Answered with [`Openings`].
+    Openings {
+        what: String,
+        #[serde(default)]
+        picture: Option<PictureSpec>,
+    },
     /// What something says back to whoever is talking to it. Answered with [`Talk`].
     Talk {
         /// The thing itself.
@@ -187,6 +198,38 @@ pub enum Roof {
 pub enum Opening {
     Square,
     Arched,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Openings {
+    /// At most one.
+    pub doors: Vec<Drawn>,
+    pub windows: Vec<Drawn>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Drawn {
+    /// Left, top, right and bottom, in thousandths of the picture.
+    #[serde(rename = "box")]
+    pub around: [u32; 4],
+    pub shape: Drawing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Drawing {
+    Square,
+    Arched,
+    Round,
+}
+
+impl Drawn {
+    fn is_somewhere(&self) -> bool {
+        let [left, top, right, bottom] = self.around;
+        left < right && top < bottom && right <= ACROSS && bottom <= ACROSS
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -433,7 +476,7 @@ fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
             (words.chain([theme]).collect(), &[])
         }
         IdeasRequest::Request { who, not_like } => (who.iter().collect(), not_like),
-        IdeasRequest::House { what } => (vec![what], &[]),
+        IdeasRequest::House { what } | IdeasRequest::Openings { what, .. } => (vec![what], &[]),
         IdeasRequest::Talk {
             what,
             maker,
@@ -449,9 +492,14 @@ fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
         },
     };
     let picture = match &asked {
-        IdeasRequest::Vet { picture, .. } => picture.as_ref(),
+        IdeasRequest::Vet { picture, .. } | IdeasRequest::Openings { picture, .. } => {
+            picture.as_ref()
+        }
         _ => None,
     };
+    if matches!(asked, IdeasRequest::Openings { picture: None, .. }) {
+        return Err("openings: there is no picture to look at".into());
+    }
     summon_picture::words_fit(body.len(), picture, BODY_LIMIT).map_err(|(_, why)| why)?;
     if needed.iter().any(|words| words.trim().is_empty()) {
         return Err("words must not be empty".into());
@@ -482,6 +530,7 @@ impl IdeasRequest {
             Self::Judgement { .. } => "judgement",
             Self::Vet { .. } => "vet",
             Self::House { .. } => "house",
+            Self::Openings { .. } => "openings",
             Self::Talk { .. } => "talk",
         }
     }
@@ -496,6 +545,7 @@ impl IdeasRequest {
             Self::Judgement { .. } => SummonPrompt::Judgement,
             Self::Vet { .. } => SummonPrompt::Vet,
             Self::House { .. } => SummonPrompt::House,
+            Self::Openings { .. } => SummonPrompt::Openings,
             Self::Talk { .. } => SummonPrompt::Talk,
         }
     }
@@ -503,13 +553,14 @@ impl IdeasRequest {
     fn temperature(&self) -> f64 {
         match self {
             Self::Vet { .. } | Self::House { .. } => VET_TEMPERATURE,
+            Self::Openings { .. } => LOOK_TEMPERATURE,
             _ => TEMPERATURE,
         }
     }
 
     fn take_picture(&mut self) -> Option<PictureSpec> {
         match self {
-            Self::Vet { picture, .. } => picture.take(),
+            Self::Vet { picture, .. } | Self::Openings { picture, .. } => picture.take(),
             _ => None,
         }
     }
@@ -555,7 +606,7 @@ impl IdeasRequest {
                 true => format!("{ACTED}: {typed}"),
                 false => typed.clone(),
             },
-            Self::House { what } => what.clone(),
+            Self::House { what } | Self::Openings { what, .. } => what.clone(),
             Self::Talk {
                 what,
                 looks,
@@ -650,6 +701,16 @@ impl IdeasRequest {
                     "enum": ["same", "much_smaller", "smaller", "bigger", "much_bigger"]},
                 "speed": {"type": "string", "enum": ["same", "slower", "faster"]},
             })),
+            Self::Openings { .. } => {
+                let edge = json!({"type": "integer", "minimum": 0, "maximum": ACROSS});
+                let several = |most: usize| {
+                    json!({"type": "array", "maxItems": most, "items": object(json!({
+                        "box": {"type": "array", "items": edge, "minItems": 4, "maxItems": 4},
+                        "shape": {"type": "string", "enum": ["square", "arched", "round"]},
+                    }))})
+                };
+                object(json!({"doors": several(1), "windows": several(MAX_WINDOWS)}))
+            }
             Self::House { .. } => object(json!({
                 "building": {"type": "boolean"},
                 "shape": {"type": "string", "enum": ["oblong", "round", "l_shaped", "towers"]},
@@ -728,6 +789,12 @@ impl IdeasRequest {
                 let made_of = [&said.walls, &said.inside, &said.roofing, &said.floor];
                 (!said.building || filled(made_of)).then(|| json!(said))
             }
+            Self::Openings { .. } => {
+                let mut said: Openings = typed(value)?;
+                said.doors.retain(Drawn::is_somewhere);
+                said.windows.retain(Drawn::is_somewhere);
+                Some(json!(said))
+            }
             Self::Vet { .. } => {
                 let said: Vetted = typed(value)?;
                 (said.fine || filled([&said.instead])).then(|| json!(said))
@@ -779,9 +846,9 @@ fn stale(not_like: &[String]) -> String {
 
 fn llm_body(system: &str, asked: &IdeasRequest, picture: Option<&Picture>) -> Value {
     let words = asked.user_message();
-    let words = match picture {
-        Some(_) => format!("{words}\n({PICTURED}.)"),
-        None => words,
+    let words = match (picture, asked) {
+        (Some(_), IdeasRequest::Vet { .. }) => format!("{words}\n({PICTURED}.)"),
+        _ => words,
     };
     let images: Vec<String> = picture.map(Picture::data_url).into_iter().collect();
     json!({
@@ -820,7 +887,7 @@ mod tests {
         })
     }
 
-    fn one_of_each() -> [(Value, Value, SummonPrompt); 11] {
+    fn one_of_each() -> [(Value, Value, SummonPrompt); 12] {
         [
             (
                 json!({"ask": "ideas", "topic": "way_down", "not_like": ["a lift"]}),
@@ -887,6 +954,12 @@ mod tests {
                     "sky": "#ffccee"}),
                 SummonPrompt::World,
             ),
+            (
+                json!({"ask": "openings", "what": "a pumpkin", "picture": {"image_b64": "AAAA"}}),
+                json!({"doors": [{"box": [370, 540, 630, 950], "shape": "arched"}],
+                    "windows": [{"box": [70, 420, 260, 680], "shape": "round"}]}),
+                SummonPrompt::Openings,
+            ),
         ]
     }
 
@@ -910,6 +983,7 @@ mod tests {
             ],
             &["cavern"],
             &["candy land", "sights"],
+            &["a pumpkin"],
         ]) {
             let asked = asked(body);
             assert_eq!(asked.voice(), voice);
@@ -939,6 +1013,7 @@ mod tests {
             json!({"houses": "a hut", "name": "Dimly", "people": []}),
             json!({"biome": "wood", "country": "hills", "creatures": [], "gravity": "low",
                 "ground": "#ffffff", "hour": "day", "sights": [], "sky": "#ffffff"}),
+            json!({"doors": [{"box": [1, 2, 3], "shape": "round"}], "windows": []}),
         ]) {
             let asked = asked(body);
             for reply in [useless.to_string(), "I would rather not".into()] {
@@ -987,9 +1062,23 @@ mod tests {
 
     #[test]
     fn marks_stay_within_a_hundred() {
-        let [.., (body, ..), _, _, _, _, _] = one_of_each();
+        let [.., (body, ..), _, _, _, _, _, _] = one_of_each();
         let read = asked(body).read(r#"{"marks": 900, "verdict": "Yes."}"#);
         assert_eq!(read.unwrap()["marks"], 100);
+    }
+
+    #[test]
+    fn an_opening_that_is_nowhere_in_the_picture_is_left_out() {
+        let asked =
+            asked(json!({"ask": "openings", "what": "a shoe", "picture": {"image_b64": "AAAA"}}));
+        let fine = json!({"box": [260, 400, 355, 504], "shape": "square"});
+        let reply = json!({"doors": [{"box": [0, 0, 0, 0], "shape": "square"}], "windows": [
+            {"box": [500, 400, 400, 500], "shape": "round"}, fine,
+            {"box": [900, 400, 1100, 500], "shape": "round"}]});
+        assert_eq!(
+            asked.read(&reply.to_string()).unwrap(),
+            json!({"doors": [], "windows": [fine]})
+        );
     }
 
     #[test]
@@ -1019,6 +1108,7 @@ mod tests {
             json!({"ask": "verdicts", "theme": "a", "contenders": []}),
             json!({"ask": "judgement", "who": "a vicar", "request": "", "made": {}}),
             json!({"ask": "vet", "typed": " "}),
+            json!({"ask": "openings", "what": "a shoe"}),
             json!({"ask": "ideas", "topic": "theme", "not_like": vec!["a".repeat(400); 99]}),
         ] {
             assert!(parse(body.to_string().as_bytes()).is_err(), "{body}");

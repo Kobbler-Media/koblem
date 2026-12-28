@@ -90,12 +90,13 @@ pub enum SummonPrompt {
     Judgement,
     Vet,
     House,
+    Openings,
     Talk,
     Texture,
 }
 
 impl SummonPrompt {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::CharacterSheet,
         Self::Picture,
         Self::ImageRules,
@@ -107,6 +108,7 @@ impl SummonPrompt {
         Self::Judgement,
         Self::Vet,
         Self::House,
+        Self::Openings,
         Self::Talk,
         Self::Texture,
     ];
@@ -128,6 +130,7 @@ impl SummonPrompt {
             Self::Judgement => "judgement",
             Self::Vet => "vet",
             Self::House => "house",
+            Self::Openings => "openings",
             Self::Talk => "talk",
             Self::Texture => "texture",
         }
@@ -146,6 +149,7 @@ impl SummonPrompt {
             Self::Judgement => "Judging a request",
             Self::Vet => "Fit for children",
             Self::House => "Buildings to walk into",
+            Self::Openings => "Doors and windows in a picture",
             Self::Talk => "Talking to summons",
             Self::Texture => "Walls, roofs and floors",
         }
@@ -200,6 +204,10 @@ impl SummonPrompt {
                  made of. The reply's fields, and the words allowed in roof, door, windows and \
                  window_shape, are fixed by the game."
             }
+            Self::Openings => {
+                "How the doors and windows drawn on a building are found, so that they can be \
+                 opened. The reply's fields, and the words allowed in shape, are fixed by the game."
+            }
             Self::Talk => {
                 "How something a player made answers when it is spoken to, and what it changes about \
                  itself when asked. The reply's fields, and the words allowed in size, speed, flies \
@@ -225,6 +233,7 @@ impl SummonPrompt {
             Self::Judgement => idea_prompts::JUDGEMENT,
             Self::Vet => idea_prompts::VET,
             Self::House => idea_prompts::HOUSE,
+            Self::Openings => idea_prompts::OPENINGS,
             Self::Talk => idea_prompts::TALK,
             Self::Texture => idea_prompts::TEXTURE,
         }

@@ -177,7 +177,11 @@ pub async fn gpu(ctx: &Ctx, cmd: GpuCmd) -> Result<()> {
                     if c.enabled { "" } else { "  DISABLED" }
                 );
                 for r in &c.residents {
-                    println!("    {:<12} {} MB", r.service, r.peak_mb);
+                    let kept = r
+                        .kept_mb
+                        .map(|mb| format!(" + {mb} MB while there's room"))
+                        .unwrap_or_default();
+                    println!("    {:<12} {} MB{kept}", r.service, r.peak_mb);
                 }
             }
             Ok(())

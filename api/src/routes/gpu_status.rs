@@ -342,6 +342,11 @@ async fn occupancy(State(state): State<AppState>, headers: HeaderMap) -> Respons
                 .map(|(k, mb)| GpuResident {
                     service: k.as_str().to_string(),
                     peak_mb: mb.into(),
+                    kept_mb: c
+                        .kept
+                        .iter()
+                        .find(|(kind, _)| *kind == k)
+                        .map(|(_, mb)| i64::from(*mb)),
                 })
                 .collect(),
         })

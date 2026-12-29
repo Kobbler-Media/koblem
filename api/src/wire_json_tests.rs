@@ -355,27 +355,38 @@ fn gpu_occupancy_json() {
             cards: vec![GpuCardOccupancy {
                 uuid: "GPU-abc".to_string(),
                 total_mb: 12000,
-                used_mb: 9000,
-                free_mb: 3000,
-                measured_free_mb: Some(2500),
+                used_mb: 9700,
+                free_mb: 2300,
+                measured_free_mb: Some(2000),
                 reserved_mb: None,
                 fast: false,
                 enabled: true,
-                residents: vec![GpuResident {
-                    service: "llm".to_string(),
-                    peak_mb: 9000,
-                }],
+                residents: vec![
+                    GpuResident {
+                        service: "llm".to_string(),
+                        peak_mb: 9000,
+                        kept_mb: None,
+                    },
+                    GpuResident {
+                        service: "flito".to_string(),
+                        peak_mb: 700,
+                        kept_mb: Some(300),
+                    },
+                ],
             }],
         },
         json!({ "cards": [{
             "uuid": "GPU-abc",
             "total_mb": 12000,
-            "used_mb": 9000,
-            "free_mb": 3000,
-            "measured_free_mb": 2500,
+            "used_mb": 9700,
+            "free_mb": 2300,
+            "measured_free_mb": 2000,
             "fast": false,
             "enabled": true,
-            "residents": [{ "service": "llm", "peak_mb": 9000 }],
+            "residents": [
+                { "service": "llm", "peak_mb": 9000 },
+                { "service": "flito", "peak_mb": 700, "kept_mb": 300 },
+            ],
         }]}),
     );
 }

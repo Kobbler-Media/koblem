@@ -195,6 +195,7 @@
       <h3>Live occupancy</h3>
       <div class="cards-grid">
         {#each occupancy as occ (occ.uuid)}
+          {const kept = $derived(occ.residents.reduce((sum, r) => sum + (r.kept_mb ?? 0), 0))}
           <div class={['gpu-card', { disabled: !occ.enabled }]}>
             <div class="gpu-head">
               <span class="gpu-name">
@@ -212,15 +213,16 @@
             </div>
             <div class="bar">
               <div class="bar-fill" style={`width:${pct(occ.used_mb, occ.total_mb)}%`}></div>
+              <div class="bar-fill kept" style={`width:${pct(kept, occ.total_mb)}%`}></div>
             </div>
             <div class="gpu-meta">
               {occ.used_mb} / {occ.total_mb} MiB used · {occ.free_mb} MiB free
               {#if occ.measured_free_mb != null}
-                · <span class={{ drift: occ.measured_free_mb < occ.free_mb }}>
+                · <span class={{ drift: occ.measured_free_mb + kept < occ.free_mb }}>
                   {occ.measured_free_mb} MiB measured free
                 </span>
               {/if}
-              {#if occ.reserved_mb != null}
+              {#if occ.reserved_mb}
                 · {occ.reserved_mb} MiB held by Beefy
               {/if}
             </div>
@@ -228,7 +230,9 @@
               {#each occ.residents as r (r.service)}
                 <li>
                   {serviceLabel(r.service)}
-                  <span class="muted">({r.peak_mb} MiB)</span>
+                  <span class="muted">
+                    ({r.peak_mb} MiB{r.kept_mb ? ` + ${r.kept_mb} while there's room` : ''})
+                  </span>
                 </li>
               {:else}
                 <li class="muted">idle</li>
@@ -246,7 +250,10 @@
         <summary>What the settings mean</summary>
         <dl>
           <dt>Peak</dt>
-          <dd>The most VRAM it has been measured using, reserved while it is loaded.</dd>
+          <dd>
+            The most VRAM it has been measured using, reserved while it is loaded. What it keeps on
+            top while there's room isn't part of it, and goes when another service needs the space.
+          </dd>
           <dt>Home GPU</dt>
           <dd>The card it is placed on first.</dd>
           <dt>Candidates</dt>
@@ -426,6 +433,7 @@
     color: var(--danger);
   }
   .bar {
+    display: flex;
     height: 8px;
     border-radius: 6px;
     background: var(--bg-2);
@@ -435,6 +443,9 @@
   .bar-fill {
     height: 100%;
     background: var(--accent);
+  }
+  .bar-fill.kept {
+    opacity: 0.35;
   }
   .gpu-meta {
     font-size: 12px;

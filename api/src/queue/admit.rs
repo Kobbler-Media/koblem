@@ -260,6 +260,7 @@ mod tests {
             free_mb: total_mb - reserved_mb,
             measured_free_mb: None,
             reserved_mb: Some(reserved_mb),
+            kept: vec![],
             residents: vec![],
         };
         let occ = [card("small", 12_000, 0), card("big", 16_311, 15_711)];

@@ -4423,6 +4423,9 @@ export interface GpuEngineConfig {
 export interface GpuResident {
   service: string;
   peak_mb: number;
+  /// Held on top of the peak while nobody needs the room. Not part of the card's
+  /// `used_mb`. Absent when there is none.
+  kept_mb?: number;
 }
 
 /// Live occupancy of one card: budget + what's resident.

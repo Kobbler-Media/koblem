@@ -22,6 +22,10 @@
 //!   peak or a non-gate VRAM consumer can't be scheduled over. Absent (servers that
 //!   don't report it) → this secondary source contributes nothing.
 //!
+//! - `{gpu, kept_mib}` → [`GpuLock::set_kept`]: VRAM the server holds beyond its
+//!   peak only while nobody needs it (flito's `--keep`). The gate counts it as free
+//!   and has the server give it up before it admits work that needs the room.
+//!
 //! The **primary** measured-VRAM source is `nvidia-smi`, polled once per tick from
 //! this process: it reports every card's real free VRAM directly (covering idle
 //! cards and non-gate processes too), keyed by GPU UUID matching `gpu_cards`. When
@@ -34,7 +38,7 @@
 //! Servers that don't expose the endpoint (404 / connection error / bad shape)
 //! are silently skipped — the loop is best-effort and never blocks placement.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kob_gpu_gate::GpuLock;
 use serde::Deserialize;
@@ -57,6 +61,10 @@ struct GpuStatus {
     /// without this the queue planner reclaims it as idle mid-use. Absent → false.
     #[serde(default)]
     busy: bool,
+    /// VRAM (MiB) held beyond the service's peak that it gives up when told to.
+    /// Absent → the server has no such thing.
+    #[serde(default)]
+    kept_mib: Option<u32>,
 }
 
 /// Poll interval. Short enough to catch a direct-API worker before the next
@@ -105,12 +113,15 @@ pub async fn run(gpu: GpuLock) {
         // re-read it every tick.
         for (kind, base_url) in gpu.reconcile_targets() {
             let url = format!("{}/v1/gpu/status", base_url.trim_end_matches('/'));
+            let asked_at = Instant::now();
             let status: Option<GpuStatus> = match http.get(&url).send().await {
                 Ok(resp) if resp.status().is_success() => resp.json().await.ok(),
                 _ => None,
             };
             let Some(status) = status else {
-                // No announce endpoint / unreachable — leave the ledger alone.
+                // No announce endpoint / unreachable — leave the ledger alone, but
+                // nobody is there who could give anything up.
+                gpu.set_kept(kind, None, asked_at);
                 continue;
             };
 
@@ -122,6 +133,8 @@ pub async fn run(gpu: GpuLock) {
             {
                 gpu.set_measured_free(card, free);
             }
+
+            gpu.set_kept(kind, status.gpu.as_deref().zip(status.kept_mib), asked_at);
 
             if status.loaded {
                 gpu.set_reported_busy(kind, status.busy);

@@ -321,7 +321,7 @@ fn llm_body(system: &str, text: &str, picture: Option<&Picture>) -> Value {
         ],
         "max_tokens": if picture.is_some() { MAX_TOKENS_WITH_PICTURE } else { MAX_TOKENS },
         "temperature": TEMPERATURE,
-        "response_format": character_sheet_format(picture.map(|p| p.mode)),
+        "response_format": character_sheet_format(picture.map(|p| p.mode), text),
         "chat_template_kwargs": {"enable_thinking": false},
     })
 }
@@ -342,7 +342,7 @@ fn with_picture_rules(system: &str, rules: &str, mode: PictureMode) -> String {
 /// on Gemma it has produced syntactically valid objects made of duplicate empty
 /// keys. The full schema prevents that failure and the off-schema variants the
 /// semantic validator would otherwise have to reject after spending the call.
-fn character_sheet_format(picture: Option<PictureMode>) -> Value {
+fn character_sheet_format(picture: Option<PictureMode>, text: &str) -> Value {
     let strings = |values: &[&str]| json!({"type": "string", "enum": values});
     let mut format = json!({
         "type": "json_schema",
@@ -412,7 +412,12 @@ fn character_sheet_format(picture: Option<PictureMode>) -> Value {
         ask(ABOUT_PICTURE, json!({"type": "string"}));
     }
     if picture == Some(PictureMode::Auto) {
-        ask(ABOUT_ROUTE, strings(&["photo", "drawing", "redraw"]));
+        // Only words can ask for something other than what the picture shows.
+        let routes: &[&str] = match text.is_empty() {
+            true => &["photo", "drawing"],
+            false => &["photo", "drawing", "redraw"],
+        };
+        ask(ABOUT_ROUTE, strings(routes));
     }
     format
 }
@@ -1052,8 +1057,23 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_without_words_is_never_redrawn() {
+        for (text, routes) in [
+            ("", json!(["photo", "drawing"])),
+            ("make him a pirate", json!(["photo", "drawing", "redraw"])),
+        ] {
+            let body = llm_body(SYSTEM_PROMPT, text, Some(&picture(PictureMode::Auto)));
+            let schema = &body["response_format"]["json_schema"]["schema"];
+            assert_eq!(
+                schema["properties"][ABOUT_ROUTE]["enum"], routes,
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_looking_and_the_choosing_come_before_the_sheet() {
-        let format = character_sheet_format(Some(PictureMode::Auto));
+        let format = character_sheet_format(Some(PictureMode::Auto), "a heron");
         let written = format["json_schema"]["schema"]["properties"].to_string();
         let at = |field: &str| written.find(&format!("\"{field}\":")).unwrap();
         assert!(at(ABOUT_PICTURE) < at(ABOUT_ROUTE));
@@ -1066,7 +1086,7 @@ mod tests {
     #[test]
     fn the_description_is_written_before_the_rest_of_the_sheet() {
         for mode in [None, Some(PictureMode::Auto)] {
-            let format = character_sheet_format(mode);
+            let format = character_sheet_format(mode, "a heron");
             let written = format["json_schema"]["schema"]["properties"].to_string();
             let at = |field: &str| written.find(&format!("\"{field}\":")).unwrap();
             for field in reply_json().as_object().unwrap().keys() {

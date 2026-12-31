@@ -25,7 +25,7 @@ use tracing::warn;
 
 use crate::AppState;
 use crate::idea_prompts::{
-    ACTED, COMPANY, PICTURED, POCKET, RIVALS, TOWN, TROUBLE, Topic, VERDICTS,
+    ACTED, COMPANY, PICTURED, POCKET, RIVALS, TOWN, TROUBLE, Topic, VERDICTS, WISH,
 };
 use crate::repositories::gpu_logs::CreateLog;
 use crate::routes::chat::build_user_message;
@@ -35,14 +35,17 @@ use crate::routes::tier2_helpers::{extract_caller, log_async};
 use crate::summon_picture::{self, Picture, PictureSpec};
 use crate::summon_prompts::{self, SummonPrompt};
 
-mod jobs;
+mod asking;
+mod look;
 
-use jobs::Job;
+use asking::Spark;
 
 const BODY_LIMIT: usize = 32 * 1024;
 const SERVICE: &str = "ideas";
 
 const MAX_TOKENS: u32 = 1200;
+/// Troubles thought of for each one that is asked about.
+const CANDIDATES: usize = 4;
 /// High, because the same question is asked again and again and wants another answer each time.
 const TEMPERATURE: f64 = 1.0;
 /// Lower, because whether something is fit for children, or is a building, should not change with
@@ -103,9 +106,8 @@ pub enum IdeasRequest {
         who: Option<String>,
         #[serde(default)]
         not_like: Vec<String>,
-        /// Picked here, whatever the caller sends.
-        #[serde(skip)]
-        job: Option<Job>,
+        #[serde(skip, default = "Spark::any")]
+        spark: Spark,
     },
     /// What `who` thinks of what was made for them. Answered with [`Judgement`].
     Judgement {
@@ -113,6 +115,9 @@ pub enum IdeasRequest {
         request: String,
         /// Whatever the game knows about the thing, passed on as it is.
         made: Map<String, Value>,
+        /// How it came out.
+        #[serde(default)]
+        picture: Option<PictureSpec>,
     },
     /// Whether what a player typed may be made, and what to make instead when not. Answered with
     /// [`Vetted`].
@@ -349,10 +354,14 @@ pub struct Wish {
     pub quality: Quality,
 }
 
-/// All of a [`Wish`] that the model writes.
+/// A [`Wish`] as the model writes it: several troubles to pick from, then what would help with the
+/// best of them, and last the words for it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Asked {
+    candidates: Vec<String>,
+    job: String,
+    quality: Quality,
     request: String,
 }
 
@@ -371,6 +380,22 @@ pub enum Quality {
     Fast,
     Dangerous,
     None,
+}
+
+impl Quality {
+    const ALL: [Self; 11] = [
+        Self::Glows,
+        Self::Flies,
+        Self::Swims,
+        Self::Tall,
+        Self::Tiny,
+        Self::Rideable,
+        Self::Explodes,
+        Self::Heavy,
+        Self::Fast,
+        Self::Dangerous,
+        Self::None,
+    ];
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -501,24 +526,59 @@ async fn think(
     asked: &IdeasRequest,
     picture: Option<&Picture>,
 ) -> Result<Value, String> {
-    if picture.is_some() && !state.llama.image_input_supported().await {
-        return Err(BLIND.into());
+    let is_blind = picture.is_some() && !state.llama.image_input_supported().await;
+    let IdeasRequest::Judgement {
+        who, request, made, ..
+    } = asked
+    else {
+        if is_blind {
+            return Err(BLIND.into());
+        }
+        return asked.read(&reply(state, asked, picture).await?);
+    };
+    let picture = picture.filter(|_| !is_blind);
+    let (Some(typed), Some(shown)) = (look::words(made), picture) else {
+        return asked.read(&reply(state, asked, picture).await?);
+    };
+    let mut answer = asked.read(&reply(state, asked, None).await?)?;
+    let is_wanted = answer["marks"].as_u64() >= Some(u64::from(*Answers::Stretch.marks().start()));
+    if is_wanted {
+        let body = look::body(who, request, typed, shown, asked.temperature());
+        let remark = chat(state, &body)
+            .await
+            .ok()
+            .and_then(|said| look::remark(&said));
+        if let Some(remark) = remark {
+            answer["verdict"] = json!(remark);
+        }
     }
+    Ok(answer)
+}
+
+async fn reply(
+    state: &AppState,
+    asked: &IdeasRequest,
+    picture: Option<&Picture>,
+) -> Result<String, String> {
     let system = summon_prompts::text(&state.db, asked.voice()).await;
+    chat(state, &llm_body(&system, asked, picture)).await
+}
+
+async fn chat(state: &AppState, body: &Value) -> Result<String, String> {
     let (_lease, reply) = state
         .llama
-        .chat_completion_json(&llm_body(&system, asked, picture))
+        .chat_completion_json(body)
         .await
         .map_err(|e| format!("llm: {e}"))?;
-    let content = reply
-        .pointer("/choices/0/message/content")
+    let content = reply.pointer("/choices/0/message/content");
+    Ok(content
         .and_then(Value::as_str)
-        .unwrap_or_default();
-    asked.read(content)
+        .unwrap_or_default()
+        .to_owned())
 }
 
 fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
-    let mut asked: IdeasRequest =
+    let asked: IdeasRequest =
         serde_json::from_slice(body).map_err(|e| format!("invalid request: {e}"))?;
     let (needed, listed): (Vec<&String>, &[String]) = match &asked {
         IdeasRequest::Ideas { not_like, .. } => (vec![], not_like),
@@ -555,9 +615,9 @@ fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
         },
     };
     let picture = match &asked {
-        IdeasRequest::Vet { picture, .. } | IdeasRequest::Openings { picture, .. } => {
-            picture.as_ref()
-        }
+        IdeasRequest::Vet { picture, .. }
+        | IdeasRequest::Openings { picture, .. }
+        | IdeasRequest::Judgement { picture, .. } => picture.as_ref(),
         _ => None,
     };
     if matches!(asked, IdeasRequest::Openings { picture: None, .. }) {
@@ -576,9 +636,6 @@ fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
         .any(|w| w.len() > MAX_WORDS)
     {
         return Err(format!("words have at most {MAX_WORDS} bytes"));
-    }
-    if let IdeasRequest::Request { not_like, job, .. } = &mut asked {
-        *job = Some(jobs::any(not_like));
     }
     Ok(asked)
 }
@@ -629,7 +686,9 @@ impl IdeasRequest {
 
     fn take_picture(&mut self) -> Option<PictureSpec> {
         match self {
-            Self::Vet { picture, .. } | Self::Openings { picture, .. } => picture.take(),
+            Self::Vet { picture, .. }
+            | Self::Openings { picture, .. }
+            | Self::Judgement { picture, .. } => picture.take(),
             _ => None,
         }
     }
@@ -667,17 +726,31 @@ impl IdeasRequest {
                     list.join("\n")
                 )
             }
-            Self::Request { who, job, .. } => {
+            Self::Request {
+                who,
+                not_like,
+                spark,
+            } => {
                 let asking = match who {
-                    Some(who) => format!("The one asking is {who}."),
+                    Some(who) => format!(
+                        "The one asking is {who}. That is only who they are: they have \
+                         neighbours, relatives, jobs and habits like anybody else, so let the \
+                         trouble be about something other than how they look."
+                    ),
                     None => "It is the parish council's request of the day, to every player at \
                              once."
                         .to_owned(),
                 };
-                let hint = job.map_or("something useful", |job| job.hint);
-                format!("{asking} What they need: {hint}.")
+                format!(
+                    "{asking} It has to do with {}.{}\n{WISH}\n{}",
+                    spark.subject,
+                    stale(not_like),
+                    spark.examples()
+                )
             }
-            Self::Judgement { who, request, made } => format!(
+            Self::Judgement {
+                who, request, made, ..
+            } => format!(
                 "You are {who}.\nYou asked: {request}\nThey made: {}",
                 json!(made)
             ),
@@ -770,7 +843,12 @@ impl IdeasRequest {
             Self::Verdicts { contenders, .. } => {
                 object(json!({"verdicts": lines(contenders.len())}))
             }
-            Self::Request { .. } => object(json!({"request": line()})),
+            Self::Request { .. } => object(json!({
+                "candidates": lines(CANDIDATES),
+                "job": line(),
+                "quality": {"type": "string", "enum": Quality::ALL},
+                "request": line(),
+            })),
             Self::Judgement { .. } => object(json!({
                 "answers": {"type": "string", "enum": ["no", "stretch", "yes", "perfect"]},
                 "marks": {"type": "integer", "minimum": 1, "maximum": FULL_MARKS},
@@ -868,15 +946,17 @@ impl IdeasRequest {
                 // Told apart by their place alone, so a list of another length is no use.
                 (said.verdicts.len() == contenders.len()).then(|| json!(said))
             }
-            Self::Request { job, .. } => {
+            Self::Request { .. } => {
                 let said: Asked = typed(value)?;
-                let job = job.ok_or("nothing was to be asked for")?;
+                let is_new = !asking::is_ours(&said.job);
+                let is_whole =
+                    said.candidates.len() == CANDIDATES && filled([&said.job, &said.request]);
                 let wish = Wish {
-                    hint: job.hint.to_owned(),
+                    hint: said.job,
                     request: said.request,
-                    quality: job.quality,
+                    quality: said.quality,
                 };
-                filled([&wish.request]).then(|| json!(wish))
+                (is_whole && is_new).then(|| json!(wish))
             }
             Self::Judgement { .. } => {
                 let mut said: Judgement = typed(value)?;
@@ -1108,26 +1188,28 @@ mod tests {
     }
 
     #[test]
-    fn somebody_asks_for_a_job_of_ours_in_words_of_their_own() {
-        let asked = asked(json!({"ask": "request", "who": "a vicar"}));
-        let IdeasRequest::Request { job: Some(job), .. } = &asked else {
-            panic!("nothing to ask for");
+    fn somebody_has_a_trouble_before_they_have_the_words_for_it() {
+        let asked = asked(json!({"ask": "request", "who": "a vicar", "not_like": ["a loud hat"]}));
+        let IdeasRequest::Request { spark, .. } = &asked else {
+            panic!("asked for something else");
         };
         let message = asked.user_message();
-        assert!(
-            message.contains("a vicar") && message.contains(job.hint),
-            "{message}"
-        );
+        for words in ["a vicar", "a loud hat", spark.subject, &spark.examples()] {
+            assert!(message.contains(words), "{words}: {message}");
+        }
         assert_eq!(asked.voice(), SummonPrompt::Request);
-        assert_eq!(asked.schema()["required"], json!(["request"]));
-        let wish = asked.read(r#"{"request": "I need a thing."}"#).unwrap();
-        let quality = json!(job.quality);
-        assert_eq!(
-            wish,
-            json!({"hint": job.hint, "request": "I need a thing.", "quality": quality})
-        );
-        for useless in [r#"{"request": " "}"#, r#"{"hint": "soup"}"#, "Soup."] {
-            assert!(asked.read(useless).is_err(), "{useless}");
+        let fields = json!(["candidates", "job", "quality", "request"]);
+        assert_eq!(asked.schema()["required"], fields);
+        let reply = |job: &str| json!({"candidates": ["a", "b", "c", "d"], "job": job, "quality": "none", "request": "I need a bell."});
+        let wish =
+            json!({"hint": "something loud", "quality": "none", "request": "I need a bell."});
+        assert_eq!(asked.read(&reply("something loud").to_string()), Ok(wish));
+        for useless in [
+            reply(" "),
+            reply("something that claps"),
+            json!({"job": "soup"}),
+        ] {
+            assert!(asked.read(&useless.to_string()).is_err(), "{useless}");
         }
     }
 

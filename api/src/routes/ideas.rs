@@ -7,6 +7,7 @@
 //! language model itself.
 
 use std::collections::HashSet;
+use std::ops::RangeInclusive;
 use std::time::Instant;
 
 use axum::{
@@ -24,7 +25,7 @@ use tracing::warn;
 
 use crate::AppState;
 use crate::idea_prompts::{
-    ACTED, COMPANY, PICTURED, POCKET, RIVALS, TOWN, TROUBLE, Topic, VERDICTS, WISH,
+    ACTED, COMPANY, PICTURED, POCKET, RIVALS, TOWN, TROUBLE, Topic, VERDICTS,
 };
 use crate::repositories::gpu_logs::CreateLog;
 use crate::routes::chat::build_user_message;
@@ -33,6 +34,10 @@ use crate::routes::three_d::err;
 use crate::routes::tier2_helpers::{extract_caller, log_async};
 use crate::summon_picture::{self, Picture, PictureSpec};
 use crate::summon_prompts::{self, SummonPrompt};
+
+mod jobs;
+
+use jobs::Job;
 
 const BODY_LIMIT: usize = 32 * 1024;
 const SERVICE: &str = "ideas";
@@ -98,6 +103,9 @@ pub enum IdeasRequest {
         who: Option<String>,
         #[serde(default)]
         not_like: Vec<String>,
+        /// Picked here, whatever the caller sends.
+        #[serde(skip)]
+        job: Option<Job>,
     },
     /// What `who` thinks of what was made for them. Answered with [`Judgement`].
     Judgement {
@@ -336,10 +344,16 @@ pub struct Verdicts {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wish {
-    /// Written first, so that there is an answer before there is a question.
     pub hint: String,
     pub request: String,
     pub quality: Quality,
+}
+
+/// All of a [`Wish`] that the model writes.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Asked {
+    request: String,
 }
 
 /// The qualities the game can check for by itself.
@@ -359,27 +373,36 @@ pub enum Quality {
     None,
 }
 
-impl Quality {
-    const ALL: [Self; 11] = [
-        Self::Glows,
-        Self::Flies,
-        Self::Swims,
-        Self::Tall,
-        Self::Tiny,
-        Self::Rideable,
-        Self::Explodes,
-        Self::Heavy,
-        Self::Fast,
-        Self::Dangerous,
-        Self::None,
-    ];
-}
-
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Judgement {
+    /// Written first and kept here, so that the marks follow from it.
+    #[serde(skip_serializing)]
+    pub answers: Answers,
     pub marks: u32,
     pub verdict: String,
+}
+
+/// Whether something would do what was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answers {
+    No,
+    Stretch,
+    Yes,
+    Perfect,
+}
+
+impl Answers {
+    /// As the prompt has them, for a model that does not keep to it.
+    fn marks(self) -> RangeInclusive<u32> {
+        match self {
+            Self::No => 5..=25,
+            Self::Stretch => 45..=60,
+            Self::Yes => 65..=85,
+            Self::Perfect => 86..=FULL_MARKS,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -495,7 +518,7 @@ async fn think(
 }
 
 fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
-    let asked: IdeasRequest =
+    let mut asked: IdeasRequest =
         serde_json::from_slice(body).map_err(|e| format!("invalid request: {e}"))?;
     let (needed, listed): (Vec<&String>, &[String]) = match &asked {
         IdeasRequest::Ideas { not_like, .. } => (vec![], not_like),
@@ -515,7 +538,7 @@ fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
             let words = contenders.iter().flat_map(|one| [&one.by, &one.what]);
             (words.chain([theme]).collect(), &[])
         }
-        IdeasRequest::Request { who, not_like } => (who.iter().collect(), not_like),
+        IdeasRequest::Request { who, not_like, .. } => (who.iter().collect(), not_like),
         IdeasRequest::House { what } | IdeasRequest::Openings { what, .. } => (vec![what], &[]),
         IdeasRequest::Talk {
             what,
@@ -553,6 +576,9 @@ fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
         .any(|w| w.len() > MAX_WORDS)
     {
         return Err(format!("words have at most {MAX_WORDS} bytes"));
+    }
+    if let IdeasRequest::Request { not_like, job, .. } = &mut asked {
+        *job = Some(jobs::any(not_like));
     }
     Ok(asked)
 }
@@ -641,14 +667,15 @@ impl IdeasRequest {
                     list.join("\n")
                 )
             }
-            Self::Request { who, not_like } => {
+            Self::Request { who, job, .. } => {
                 let asking = match who {
                     Some(who) => format!("The one asking is {who}."),
                     None => "It is the parish council's request of the day, to every player at \
                              once."
                         .to_owned(),
                 };
-                format!("{asking} {WISH}{}", stale(not_like))
+                let hint = job.map_or("something useful", |job| job.hint);
+                format!("{asking} What they need: {hint}.")
             }
             Self::Judgement { who, request, made } => format!(
                 "You are {who}.\nYou asked: {request}\nThey made: {}",
@@ -743,12 +770,9 @@ impl IdeasRequest {
             Self::Verdicts { contenders, .. } => {
                 object(json!({"verdicts": lines(contenders.len())}))
             }
-            Self::Request { .. } => object(json!({
-                "hint": line(),
-                "request": line(),
-                "quality": {"type": "string", "enum": Quality::ALL},
-            })),
+            Self::Request { .. } => object(json!({"request": line()})),
             Self::Judgement { .. } => object(json!({
+                "answers": {"type": "string", "enum": ["no", "stretch", "yes", "perfect"]},
                 "marks": {"type": "integer", "minimum": 1, "maximum": FULL_MARKS},
                 "verdict": line(),
             })),
@@ -844,13 +868,21 @@ impl IdeasRequest {
                 // Told apart by their place alone, so a list of another length is no use.
                 (said.verdicts.len() == contenders.len()).then(|| json!(said))
             }
-            Self::Request { .. } => {
-                let said: Wish = typed(value)?;
-                filled([&said.hint, &said.request]).then(|| json!(said))
+            Self::Request { job, .. } => {
+                let said: Asked = typed(value)?;
+                let job = job.ok_or("nothing was to be asked for")?;
+                let wish = Wish {
+                    hint: job.hint.to_owned(),
+                    request: said.request,
+                    quality: job.quality,
+                };
+                filled([&wish.request]).then(|| json!(wish))
             }
             Self::Judgement { .. } => {
                 let mut said: Judgement = typed(value)?;
-                said.marks = said.marks.clamp(1, FULL_MARKS);
+                let range = said.answers.marks();
+                said.marks = said.marks.clamp(*range.start(), *range.end());
+                said.verdict = sentence(&said.verdict);
                 filled([&said.verdict]).then(|| json!(said))
             }
             Self::Talk { .. } => {
@@ -910,6 +942,13 @@ fn object(properties: Value) -> Value {
     })
 }
 
+/// The model does not always give one a capital letter.
+fn sentence(said: &str) -> String {
+    let mut letters = said.trim().chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
 fn stale(not_like: &[String]) -> String {
     match not_like {
         [] => String::new(),
@@ -960,7 +999,7 @@ mod tests {
         })
     }
 
-    fn one_of_each() -> [(Value, Value, SummonPrompt); 13] {
+    fn one_of_each() -> [(Value, Value, SummonPrompt); 11] {
         [
             (
                 json!({"ask": "ideas", "topic": "way_down", "not_like": ["a lift"]}),
@@ -992,17 +1031,6 @@ mod tests {
                     {"by": "Linda, 54", "what": "a damp owl"}]}),
                 json!({"verdicts": ["The owl won."]}),
                 SummonPrompt::Contest,
-            ),
-            (
-                json!({"ask": "request", "who": "a vicar"}),
-                json!({"hint": "something to sit in a shed", "request": "I need somebody to sit in my shed.", "quality": "none"}),
-                SummonPrompt::Request,
-            ),
-            (
-                json!({"ask": "judgement", "who": "a vicar", "request": "My shed is lonely.",
-                    "made": {"typed": "a second shed"}}),
-                json!({"marks": 70, "verdict": "They have not spoken."}),
-                SummonPrompt::Judgement,
             ),
             (
                 json!({"ask": "vet", "typed": "a bucket", "acted": true}),
@@ -1053,8 +1081,6 @@ mod tests {
             &["a marsh", "a goat", "a loud well", "rumours"],
             &["a bad bodyguard"],
             &["1. a damp owl (sent in by Linda, 54)"],
-            &["a vicar"],
-            &["a vicar", "My shed is lonely.", "a second shed"],
             &["a bucket", "act out"],
             &["a gingerbread cottage"],
             &[
@@ -1082,6 +1108,62 @@ mod tests {
     }
 
     #[test]
+    fn somebody_asks_for_a_job_of_ours_in_words_of_their_own() {
+        let asked = asked(json!({"ask": "request", "who": "a vicar"}));
+        let IdeasRequest::Request { job: Some(job), .. } = &asked else {
+            panic!("nothing to ask for");
+        };
+        let message = asked.user_message();
+        assert!(
+            message.contains("a vicar") && message.contains(job.hint),
+            "{message}"
+        );
+        assert_eq!(asked.voice(), SummonPrompt::Request);
+        assert_eq!(asked.schema()["required"], json!(["request"]));
+        let wish = asked.read(r#"{"request": "I need a thing."}"#).unwrap();
+        let quality = json!(job.quality);
+        assert_eq!(
+            wish,
+            json!({"hint": job.hint, "request": "I need a thing.", "quality": quality})
+        );
+        for useless in [r#"{"request": " "}"#, r#"{"hint": "soup"}"#, "Soup."] {
+            assert!(asked.read(useless).is_err(), "{useless}");
+        }
+    }
+
+    #[test]
+    fn marks_follow_from_whether_it_would_do() {
+        let asked = asked(json!({"ask": "judgement", "who": "a vicar",
+            "request": "My shed is lonely.", "made": {"typed": "a second shed"}}));
+        let message = asked.user_message();
+        for words in ["a vicar", "My shed is lonely.", "a second shed"] {
+            assert!(message.contains(words), "{words}: {message}");
+        }
+        for (answers, said, marks) in [
+            ("no", 90, 25),
+            ("no", 1, 5),
+            ("stretch", 50, 50),
+            ("yes", 20, 65),
+            ("yes", 70, 70),
+            ("perfect", 100, 100),
+        ] {
+            let reply = json!({"answers": answers, "marks": said, "verdict": "i shall sit on it."});
+            let wanted = json!({"marks": marks, "verdict": "I shall sit on it."});
+            assert_eq!(
+                asked.read(&reply.to_string()),
+                Ok(wanted),
+                "{answers} {said}"
+            );
+        }
+        assert!(asked.read(r#"{"marks": 70, "verdict": "Good."}"#).is_err());
+        assert!(
+            asked
+                .read(r#"{"answers": "yes", "marks": 70, "verdict": " "}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn an_answer_with_something_missing_is_no_answer() {
         for ((body, ..), useless) in one_of_each().into_iter().zip([
             json!({"ideas": ["", " "]}),
@@ -1091,8 +1173,6 @@ mod tests {
                 "rumours": ["e", "f", "g", "h"], "who": "i"}),
             json!({"rivals": [{"person": "Linda", "champion": ""}]}),
             json!({"verdicts": ["one", "one too many"]}),
-            json!({"hint": "soup", "request": "Bring soup.", "quality": "tasty"}),
-            json!({"marks": "lots", "verdict": "Good."}),
             json!({"about": "a bucket", "fine": false, "instead": " "}),
             json!({"about": "a bucket", "instead": "a goose"}),
             json!({"reply": "Hello."}),
@@ -1144,13 +1224,6 @@ mod tests {
                 "{building} {walls}"
             );
         }
-    }
-
-    #[test]
-    fn marks_stay_within_a_hundred() {
-        let [.., (body, ..), _, _, _, _, _, _] = one_of_each();
-        let read = asked(body).read(r#"{"marks": 900, "verdict": "Yes."}"#);
-        assert_eq!(read.unwrap()["marks"], 100);
     }
 
     #[test]

@@ -44,9 +44,9 @@ some imagination, yes when it would do the job, and perfect when it is just the 
 of doing it nobody else would have thought of.\n\
 Sometimes you asked for nothing, and the question is what gets to you: something you are \
 frightened of, cannot stand, are embarrassed by or are secretly fond of. Then an intruder is \
-showing you this to get to you. perfect and yes mean that it is that very thing or one much \
-like it, stretch that it only reminds you of it, and no that it is something else altogether, \
-however useful or alarming. The verdict is then you being got at, or not.\n\
+showing you this to get to you. perfect means that it is that very thing, yes that it is much \
+the same sort of thing, and no that it is anything else, however alarming it is or whatever it \
+might be used for. There is no stretch then. The verdict is then you being got at, or not.\n\
 marks go with that: no is 5 to 25, stretch is 45 to 60, yes is 65 to 85, perfect is 86 to 100.\n\
 verdict is one sentence of at most sixteen words, in your own voice, deadpan and about this \
 very thing. For yes and perfect you are pleased with it, in your own dry way, and say what you \

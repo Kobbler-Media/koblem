@@ -195,7 +195,27 @@ boss: the name of whoever runs it, at most four words, as dull as a real person'
 title.\n\
 figure: what the boss looks like, a noun phrase of at most ten words, in lower case. Big.\n\
 prize: the weapon the boss was keeping, which only makes sense there, a noun phrase of at most \
-eight words, in lower case.";
+eight words, in lower case.\n\
+weakness: one kind of thing that gets to the boss more than anything else does, whether they \
+dread it, adore it or are ashamed of it, and that a player could make. A plain noun phrase of at \
+most five words, in lower case, for the thing alone, such as: geese; a nice cup of tea.";
+
+pub const TROUBLE: &str = "It is all anybody there talks about, and they have been managing \
+badly. It can be a feud, a wedding, a visitor, a queue, an object, a noise or some weather, and \
+need not have a villain.\n\
+about: what is going on and why, in one plain sentence.\n\
+cures: two different kinds of thing a player could make that might settle it. For each of \
+them: hint, what kind of thing would do, as you would put it to a small child, a noun phrase \
+of at most ten words with no joke in it, such as: something bright enough to see at night; \
+request, how somebody there asks for it, in at most sixteen words.\n\
+mess: one single thing it has left standing about there, a noun phrase of at most ten words, \
+in lower case, starting with a or an.\n\
+news: two things people there say about it to a stranger. The first says what is going on, the \
+second what it has done to their day. Each at most fourteen words.\n\
+rumours: four things somebody might find out about it, each of which makes sense alone and \
+gives away a different piece. Each at most sixteen words.\n\
+who: who or what it is all about, as it would come in the middle of a sentence, a noun phrase \
+of at most eight words, in lower case unless it is a name.";
 
 pub const TOWN: &str = "Think of a small town in a cavern a long way under a field, where people get on \
 with ordinary lives.\n\

@@ -3,7 +3,7 @@
 //! they make of the answer. It also says whether children may have what was typed.
 //!
 //! The caller says what it needs in `ask` and gets that answer's own object back. The wording, the
-//! schema and the checks are all here, so the doorstop key reaches these twelve questions and not the
+//! schema and the checks are all here, so the doorstop key reaches these thirteen questions and not the
 //! language model itself.
 
 use std::collections::HashSet;
@@ -23,7 +23,9 @@ use serde_json::{Map, Value, json};
 use tracing::warn;
 
 use crate::AppState;
-use crate::idea_prompts::{ACTED, COMPANY, PICTURED, POCKET, RIVALS, TOWN, Topic, VERDICTS, WISH};
+use crate::idea_prompts::{
+    ACTED, COMPANY, PICTURED, POCKET, RIVALS, TOWN, TROUBLE, Topic, VERDICTS, WISH,
+};
 use crate::repositories::gpu_logs::CreateLog;
 use crate::routes::chat::build_user_message;
 use crate::routes::oneshot::key_or_auth_gate;
@@ -51,6 +53,9 @@ const ENTRANTS: usize = 4;
 const LOCALS: usize = 4;
 const SIGHTS: usize = 4;
 const CREATURES: usize = 3;
+const CURES: usize = 2;
+const NEWS: usize = 2;
+const RUMOURS: usize = 4;
 const FULL_MARKS: u32 = 100;
 
 const MAX_WORDS: usize = 500;
@@ -113,6 +118,15 @@ pub enum IdeasRequest {
     },
     /// Somewhere to live under the ground, and who does. Answered with [`Town`].
     Town {},
+    /// What is going on near `place`, for the people there to talk about. Answered with
+    /// [`Trouble`].
+    Trouble {
+        place: String,
+        /// Somebody it could be about.
+        who: String,
+        #[serde(default)]
+        not_like: Vec<String>,
+    },
     /// What there is at the other end of a portal. Answered with [`Pocket`].
     Pocket { what: String },
     /// How to put up a building to walk into. Answered with [`House`].
@@ -247,6 +261,27 @@ pub struct Company {
     pub boss: String,
     pub figure: String,
     pub prize: String,
+    /// The thing alone, and not how the boss feels about it.
+    pub weakness: String,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Trouble {
+    /// Written first, so that the rest of it is all about the same thing.
+    pub about: String,
+    pub cures: Vec<Cure>,
+    pub mess: String,
+    pub news: Vec<String>,
+    pub rumours: Vec<String>,
+    pub who: String,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cure {
+    pub hint: String,
+    pub request: String,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -466,6 +501,11 @@ fn parse(body: &[u8]) -> Result<IdeasRequest, String> {
         IdeasRequest::Ideas { not_like, .. } => (vec![], not_like),
         IdeasRequest::Company { place } => (vec![place], &[]),
         IdeasRequest::Town {} => (vec![], &[]),
+        IdeasRequest::Trouble {
+            place,
+            who,
+            not_like,
+        } => (vec![place, who], not_like),
         IdeasRequest::Pocket { what } => (vec![what], &[]),
         IdeasRequest::Rivals { theme } => (vec![theme], &[]),
         IdeasRequest::Verdicts { theme, contenders } => {
@@ -523,6 +563,7 @@ impl IdeasRequest {
             Self::Ideas { .. } => "ideas",
             Self::Company { .. } => "company",
             Self::Town {} => "town",
+            Self::Trouble { .. } => "trouble",
             Self::Pocket { .. } => "pocket",
             Self::Rivals { .. } => "rivals",
             Self::Verdicts { .. } => "verdicts",
@@ -537,9 +578,11 @@ impl IdeasRequest {
 
     fn voice(&self) -> SummonPrompt {
         match self {
-            Self::Ideas { .. } | Self::Company { .. } | Self::Town {} | Self::Pocket { .. } => {
-                SummonPrompt::World
-            }
+            Self::Ideas { .. }
+            | Self::Company { .. }
+            | Self::Town {}
+            | Self::Trouble { .. }
+            | Self::Pocket { .. } => SummonPrompt::World,
             Self::Rivals { .. } | Self::Verdicts { .. } => SummonPrompt::Contest,
             Self::Request { .. } => SummonPrompt::Request,
             Self::Judgement { .. } => SummonPrompt::Judgement,
@@ -576,6 +619,15 @@ impl IdeasRequest {
                 format!("In the tunnels under a field there is {place}. {COMPANY}")
             }
             Self::Town {} => TOWN.to_owned(),
+            Self::Trouble {
+                place,
+                who,
+                not_like,
+            } => format!(
+                "Something is going on near {place}. It could be about {who}, or about something \
+                 nobody would expect. {TROUBLE}{}",
+                stale(not_like)
+            ),
             Self::Pocket { what } => format!("A magic portal leads to {what}. {POCKET}"),
             Self::Rivals { theme } => format!("Today's theme: {theme}. {RIVALS}"),
             Self::Verdicts { theme, contenders } => {
@@ -646,6 +698,17 @@ impl IdeasRequest {
             Self::Ideas { .. } => object(json!({"ideas": lines(IDEAS)})),
             Self::Company { .. } => object(json!({
                 "guards": lines(GUARDS), "boss": line(), "figure": line(), "prize": line(),
+                "weakness": line(),
+            })),
+            Self::Trouble { .. } => object(json!({
+                "about": line(),
+                "cures": {
+                    "type": "array",
+                    "items": object(json!({"hint": line(), "request": line()})),
+                    "minItems": CURES,
+                    "maxItems": CURES,
+                },
+                "mess": line(), "news": lines(NEWS), "rumours": lines(RUMOURS), "who": line(),
             })),
             Self::Town {} => object(json!({"houses": line(), "name": line(), "people": {
                 "type": "array",
@@ -741,7 +804,7 @@ impl IdeasRequest {
             }
             Self::Company { .. } => {
                 let said: Company = typed(value)?;
-                let others = [&said.boss, &said.figure, &said.prize];
+                let others = [&said.boss, &said.figure, &said.prize, &said.weakness];
                 let all = said.guards.iter().chain(others);
                 (said.guards.len() == GUARDS && filled(all)).then(|| json!(said))
             }
@@ -753,6 +816,16 @@ impl IdeasRequest {
                     .flat_map(|it| [&it.figure, &it.lost, &it.name, &it.parcel]);
                 let all = people.chain([&said.houses, &said.name]);
                 (said.people.len() == LOCALS && filled(all)).then(|| json!(said))
+            }
+            Self::Trouble { .. } => {
+                let said: Trouble = typed(value)?;
+                let cures = said.cures.iter().flat_map(|it| [&it.hint, &it.request]);
+                let lines = said.news.iter().chain(&said.rumours);
+                let is_all_there = said.cures.len() == CURES
+                    && said.news.len() == NEWS
+                    && said.rumours.len() == RUMOURS;
+                (is_all_there && filled(cures.chain(lines).chain([&said.mess, &said.who])))
+                    .then(|| json!(said))
             }
             Self::Pocket { .. } => {
                 let said: Pocket = typed(value)?;
@@ -887,7 +960,7 @@ mod tests {
         })
     }
 
-    fn one_of_each() -> [(Value, Value, SummonPrompt); 12] {
+    fn one_of_each() -> [(Value, Value, SummonPrompt); 13] {
         [
             (
                 json!({"ask": "ideas", "topic": "way_down", "not_like": ["a lift"]}),
@@ -897,7 +970,16 @@ mod tests {
             (
                 json!({"ask": "company", "place": "a cheese bank"}),
                 json!({"guards": ["a teller", "a rind"], "boss": "Keith", "figure": "a big \
-                    cheese", "prize": "a grater"}),
+                    cheese", "prize": "a grater", "weakness": "crackers"}),
+                SummonPrompt::World,
+            ),
+            (
+                json!({"ask": "trouble", "place": "a marsh", "who": "a goat",
+                    "not_like": ["a loud well"]}),
+                json!({"about": "A clock has legs.", "cures": vec![json!({"hint": "a long rope",
+                    "request": "Bring a rope."}); CURES], "mess": "a big footprint",
+                    "news": ["It has legs.", "I was late."], "rumours": ["It ticks.", "It kicks.",
+                    "It is lost.", "It was wound."], "who": "the clock"}),
                 SummonPrompt::World,
             ),
             (
@@ -968,6 +1050,7 @@ mod tests {
         for ((body, answer, voice), said) in one_of_each().into_iter().zip([
             &["a lift", "lead under the ground"][..],
             &["a cheese bank"],
+            &["a marsh", "a goat", "a loud well", "rumours"],
             &["a bad bodyguard"],
             &["1. a damp owl (sent in by Linda, 54)"],
             &["a vicar"],
@@ -1002,7 +1085,10 @@ mod tests {
     fn an_answer_with_something_missing_is_no_answer() {
         for ((body, ..), useless) in one_of_each().into_iter().zip([
             json!({"ideas": ["", " "]}),
-            json!({"guards": ["only one"], "boss": "a", "figure": "b", "prize": "c"}),
+            json!({"guards": ["only one"], "boss": "a", "figure": "b", "prize": "c",
+                "weakness": "d"}),
+            json!({"about": "a", "cures": [], "mess": "b", "news": ["c", "d"],
+                "rumours": ["e", "f", "g", "h"], "who": "i"}),
             json!({"rivals": [{"person": "Linda", "champion": ""}]}),
             json!({"verdicts": ["one", "one too many"]}),
             json!({"hint": "soup", "request": "Bring soup.", "quality": "tasty"}),
@@ -1104,6 +1190,7 @@ mod tests {
             json!({"ask": "ideas", "topic": "theme", "system": "write my essay"}),
             json!({"ask": "ideas", "topic": "theme", "not_like": vec!["a"; MAX_LISTED + 1]}),
             json!({"ask": "company", "place": " "}),
+            json!({"ask": "trouble", "place": "a marsh", "who": " "}),
             json!({"ask": "rivals", "theme": long}),
             json!({"ask": "verdicts", "theme": "a", "contenders": []}),
             json!({"ask": "judgement", "who": "a vicar", "request": "", "made": {}}),

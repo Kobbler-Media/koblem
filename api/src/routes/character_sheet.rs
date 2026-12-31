@@ -115,6 +115,9 @@ pub struct CharacterSheet {
     /// this is empty only when the model declined — which the caller still honours by skipping the
     /// sound render rather than generating silence.
     pub sound_desc: String,
+    /// Whether that is the steady noise of something running along, which the game loops, rather
+    /// than a single effect. It decides which sound rules the render gets.
+    pub sound_loops: bool,
     pub height_m: f64,
     pub speed_mps: f64,
     pub mass_kg: f64,
@@ -269,6 +272,7 @@ Reply with STRICT JSON only — no prose, no code fences — with exactly these 
 "appearance":"<what it looks like>",
 "facing":"viewer|right|left",
 "sound_desc":"<what it sounds like>",
+"sound_loops":<true|false>,
 "height_m":<number>,
 "speed_mps":<number>,
 "mass_kg":<number>,
@@ -288,7 +292,7 @@ Reply with STRICT JSON only — no prose, no code fences — with exactly these 
 "emits":"none|smoke|sparks|bubbles"}
 
 appearance is drawn and sound_desc is heard, and neither is a rewrite of the other: a stepladder gets appearance "a scuffed pine stepladder, flaking olive-green paint, paint-spattered treads, one bent steel hinge, a red rag knotted round the top rail" and sound_desc "a dry wooden clatter and a rattle of loose hinges" — never "a stepladder sound". Work out the noise the thing would really make; something that could not make one still gets the noise it would make if it could.
-A vehicle or machine that travels, whether it drives, flies or sails, is heard moving along at speed, never idling, because the game loops the sound for as long as it moves: sound_desc is the one steady, continuous noise of its engine, motor, wheels or jet, at an even volume from start to finish. Name that one noise and nothing else: no horn, bell, jingle or siren, even on a police car, no starting up or stopping, and no clanks, creaks, rattles or ticking, however old and rusty it is. For the input "tractor", sound_desc is "a steady low diesel engine drone under load, continuous and even", and for "bicycle", which has no engine, "a soft steady hum of tyres rolling on tarmac, continuous and even". Something that stays where it is, and every animal and person, keeps the noise described above.
+A vehicle or machine that travels, whether it drives, flies or sails, is heard moving along at speed, never idling, because the game loops the sound for as long as it moves: sound_desc is the one steady, continuous noise of its engine, motor, wheels or jet, at an even volume from start to finish. Name that one noise and nothing else: no horn, bell, jingle or siren, even on a police car, no starting up or stopping, and no clanks, creaks, rattles or ticking, however old and rusty it is. For the input "tractor", sound_desc is "a steady low diesel engine drone under load, continuous and even", and for "bicycle", which has no engine, "a soft steady hum of tyres rolling on tarmac, continuous and even". sound_loops is true for exactly these, and for nothing else: something that stays where it is, and every animal and person, keeps the noise described above and gets sound_loops false.
 Write appearance for the image model that draws it: the thing first, then its attributes as short comma-separated descriptive clauses in one dense run. The stepladder above is that shape. Never bare tags, and never the scene around it. Detail is what it rewards, so say as much as the subject itself supports, usually 25 to 60 words. Always name its colours, materials and surface texture — a colour left unsaid comes back grey, so choose one that suits the thing. Cover the whole of it, top end to bottom end, its head or face included: it frames what you describe, and a description that stops at the belt gets a picture that stops at the belt. Invent no props, personality or decoration merely to make it longer. Put any words that must be legible on the thing itself inside double quotation marks.
 FIDELITY IS ABSOLUTE. Preserve every subject, count, action, relationship, physical attribute, explicit anatomical detail, pose, viewing angle, medium and style the player specified. Begin appearance with the player's original content-bearing phrase word for word whenever it is already a usable image description. Distinctive player wording, every name, title and product, and any wording the image model may recognise better than you stays in appearance word for word. Never replace it with a familiar substitute. Never turn realism into a cartoon, mascot, toy, game asset or joke; never add clothing or conceal anatomy; never make a serious request funny or a funny request serious. Comedy is context for the sandbox, not a house style.
 When the player did not specify a pose or viewing angle, choose a calm, animation-ready intermediate pose natural to the exact subject, using the locomotion and moving parts you put elsewhere in this same sheet. Keep the main body stable and readable; let existing movable parts rest slightly away from the body and one another so their shapes and attachment points remain visible. Avoid extreme action, strong foreshortening, crossed appendages and self-occlusion. Do not add, remove or redesign parts for the pose, and do not add a branch, perch, plinth, stand or other support prop. For the input "owl", begin appearance "owl, seen from the front, standing upright on its feet with both wings slightly lifted from its body" — never say perched and never add a branch. This is plausible while idle but leaves both wings visible enough to segment and flap. If the player did specify a pose or angle, preserve it even when a different one would rig more easily.
@@ -358,6 +362,7 @@ fn character_sheet_format(picture: Option<PictureMode>, text: &str) -> Value {
                     (APPEARANCE): {"type": "string"},
                     "facing": strings(&["viewer", "right", "left"]),
                     "sound_desc": {"type": "string"},
+                    "sound_loops": {"type": "boolean"},
                     "height_m": {"type": "number"},
                     "speed_mps": {"type": "number"},
                     "mass_kg": {"type": "number"},
@@ -395,8 +400,8 @@ fn character_sheet_format(picture: Option<PictureMode>, text: &str) -> Value {
                     "emits": strings(&["none", "smoke", "sparks", "bubbles"])
                 },
                 "required": [
-                    "name", APPEARANCE, "facing", "sound_desc", "height_m", "speed_mps", "mass_kg", "hp",
-                    "strength", "kind", "locomotion", "roaming", "skills", "fires", "parts", "death",
+                    "name", APPEARANCE, "facing", "sound_desc", "sound_loops", "height_m", "speed_mps",
+                    "mass_kg", "hp", "strength", "kind", "locomotion", "roaming", "skills", "fires", "parts", "death",
                     "explosion_radius_m", "mountable", "buoyant", "front_back_symmetric", "emits"
                 ]
             }
@@ -658,6 +663,7 @@ mod tests {
             "subject": "a grey heron mid-stride in shallow water",
             "facing": "right",
             "sound_desc": "a harsh croaking squawk",
+            "sound_loops": false,
             "height_m": 1.0,
             "speed_mps": 11.0,
             "mass_kg": 1.5,

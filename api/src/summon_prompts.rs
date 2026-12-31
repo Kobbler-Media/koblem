@@ -77,12 +77,18 @@ The player's line is a wish about movement and nothing else. Whatever it says, a
 const SOUND_RULES: &str = "single short sound effect, dry, close-miked, mono, no reverb, no echo, \
 no background noise, no music, no speech, starts immediately";
 
+/// "Single short" makes an engine swell and die away within the clip, which pulses once the game
+/// loops it.
+const RUNNING_SOUND_RULES: &str = "continuous steady sound, already running, constant level from start to finish, seamless loop, dry, close-miked, mono, \
+no reverb, no echo, no background noise, no music, no speech";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SummonPrompt {
     CharacterSheet,
     Picture,
     ImageRules,
     SoundRules,
+    RunningSoundRules,
     Motion,
     World,
     Contest,
@@ -96,11 +102,12 @@ pub enum SummonPrompt {
 }
 
 impl SummonPrompt {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::CharacterSheet,
         Self::Picture,
         Self::ImageRules,
         Self::SoundRules,
+        Self::RunningSoundRules,
         Self::Motion,
         Self::World,
         Self::Contest,
@@ -123,6 +130,7 @@ impl SummonPrompt {
             Self::Picture => "picture",
             Self::ImageRules => "image_rules",
             Self::SoundRules => "sound_rules",
+            Self::RunningSoundRules => "running_sound_rules",
             Self::Motion => "motion",
             Self::World => "world",
             Self::Contest => "contest",
@@ -142,6 +150,7 @@ impl SummonPrompt {
             Self::Picture => "Player's picture",
             Self::ImageRules => "Picture rules",
             Self::SoundRules => "Sound rules",
+            Self::RunningSoundRules => "Sound rules for vehicles",
             Self::Motion => "Emotes",
             Self::World => "Things to come across",
             Self::Contest => "Contest",
@@ -174,6 +183,10 @@ impl SummonPrompt {
             }
             Self::SoundRules => {
                 "Fills {sound_rules} in a summon's sound prompt, after the sheet's noise."
+            }
+            Self::RunningSoundRules => {
+                "Fills {sound_rules} instead when the sheet says the sound loops: a vehicle or \
+                 machine running along, which the game repeats for as long as it moves."
             }
             Self::Motion => {
                 "The system message that turns a player's wish, such as \"do a silly dance\", into \
@@ -226,6 +239,7 @@ impl SummonPrompt {
             Self::Picture => PICTURE,
             Self::ImageRules => IMAGE_RULES,
             Self::SoundRules => SOUND_RULES,
+            Self::RunningSoundRules => RUNNING_SOUND_RULES,
             Self::Motion => MOTION,
             Self::World => idea_prompts::WORLD,
             Self::Contest => idea_prompts::CONTEST,

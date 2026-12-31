@@ -297,10 +297,11 @@ async fn run(
     let started = Instant::now();
     let text = req.text.trim().to_string();
 
-    let (sheet, image_rules, sound_rules) = tokio::join!(
+    let (sheet, image_rules, sound_rules, running_sound_rules) = tokio::join!(
         character_sheet::sheet_for(&state, &text, picture.as_ref(), caller.clone()),
         summon_prompts::text(&state.db, SummonPrompt::ImageRules),
         summon_prompts::text(&state.db, SummonPrompt::SoundRules),
+        summon_prompts::text(&state.db, SummonPrompt::RunningSoundRules),
     );
     // A missing sheet costs the game its size and its name, and it must not also
     // cost it the summon: the player's own line stands in as the subject so the
@@ -312,9 +313,13 @@ async fn run(
     let image_spec = image_spec(req.image.as_ref(), subject, &image_rules);
     let picture_route = picture.as_ref().map(|p| route(p, &sheet));
     let source = source(picture.as_ref().zip(picture_route), &sheet);
+    let sound_rules = match &sheet {
+        Ok(s) if s.sheet.sound_loops => &running_sound_rules,
+        _ => &sound_rules,
+    };
     let sound_spec = match source {
         Source::Nothing(_) => None,
-        _ => sound_spec(req.sound.as_ref(), sound_desc, &sound_rules),
+        _ => sound_spec(req.sound.as_ref(), sound_desc, sound_rules),
     };
 
     let alive = match &sheet {
@@ -595,8 +600,8 @@ mod tests {
             Ok(SheetReply {
                 sheet: serde_json::from_value(json!({
                     "name": "Heron", "subject": "a grey heron", "facing": "right",
-                    "sound_desc": "a squawk", "height_m": 1.0, "speed_mps": 11.0, "mass_kg": 1.5,
-                    "hp": 8, "strength": 3, "kind": "fighter", "locomotion": ["walk"],
+                    "sound_desc": "a squawk", "sound_loops": false, "height_m": 1.0,
+                    "speed_mps": 11.0, "mass_kg": 1.5, "hp": 8, "strength": 3, "kind": "fighter", "locomotion": ["walk"],
                     "roaming": true, "skills": [], "fires": "", "parts": [], "death": "ragdoll",
                     "explosion_radius_m": 0.0, "mountable": false, "buoyant": true,
                     "front_back_symmetric": false, "emits": "none",

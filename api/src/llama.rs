@@ -6,25 +6,25 @@ use futures::StreamExt;
 use kob_gpu_gate::{GpuLlmGuard, GpuLock, HeavyKind, HeavyService};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::llm_upstream::LlmUpstream;
 use crate::repositories::llm_logs;
 use crate::think::strip_think_in_response;
+use crate::urgency::{Turn, TurnGate};
 
 /// Client for llama-server's OpenAI-compatible `/v1/chat/completions` endpoint.
 ///
-/// Includes a concurrency gate (semaphore with 1 permit) since llama-server
-/// processes one request at a time. The caller holds the permit until the
-/// response body is fully consumed.
+/// Includes a concurrency gate (one turn at a time, the most urgent request
+/// first) since llama-server processes one request at a time. The caller holds
+/// the turn until the response body is fully consumed.
 #[derive(Clone)]
 pub struct LlamaClient {
     http: reqwest::Client,
     /// Interior-mutable so the LLM URL can be hot-reloaded from the settings
     /// page (matching the other GPU clients) without a koblem restart.
     base_url: Arc<RwLock<String>>,
-    gate: Arc<Semaphore>,
+    gate: TurnGate,
     gpu: GpuLock,
     /// 🔴 True when the server behind `base_url` is a Beefy one, whose placement
     /// koblem must not choose: its container pins it to a card, or splits it
@@ -50,7 +50,7 @@ pub struct LlamaClient {
 ///
 /// Holds nothing when the external fallback answered: it uses no local card.
 pub struct LlmLease {
-    _local: Option<(OwnedSemaphorePermit, GpuLlmGuard)>,
+    _local: Option<(Turn, GpuLlmGuard)>,
 }
 
 impl LlamaClient {
@@ -69,7 +69,7 @@ impl LlamaClient {
         Self {
             http,
             base_url: Arc::new(RwLock::new(base_url)),
-            gate: Arc::new(Semaphore::new(1)),
+            gate: TurnGate::default(),
             gpu,
             multi_gpu: Arc::new(AtomicBool::new(false)),
             fallback: None,
@@ -236,12 +236,7 @@ impl LlamaClient {
         // administratively disabled — bounce before touching the network.
         let gpu_guard = self.gpu.acquire_for_llm().await.ok_or(Error::HeavyBusy)?;
 
-        let permit = self
-            .gate
-            .clone()
-            .acquire_owned()
-            .await
-            .expect("semaphore closed");
+        let turn = self.gate.turn("llm").await;
 
         // 🔴 Beefy mode: this process believes the box is handed to the big model —
         // `multi_gpu` moves with the URL and is owned by `beefy.rs` (enter/exit/
@@ -288,7 +283,7 @@ impl LlamaClient {
 
         Ok((
             LlmLease {
-                _local: Some((permit, gpu_guard)),
+                _local: Some((turn, gpu_guard)),
             },
             resp,
         ))

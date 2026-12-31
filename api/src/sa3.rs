@@ -25,6 +25,8 @@ use kob_gpu_gate::{GpuLock, GpuMusicGuard};
 use reqwest::multipart::{Form, Part};
 use serde_json::Value;
 
+use crate::urgency::{Turn, TurnGate};
+
 /// How often the poll loop checks job status and the TTS-preempt flag.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -64,6 +66,7 @@ pub struct Sa3Client {
     http: reqwest::Client,
     base_url: Arc<RwLock<Option<String>>>,
     gate: GpuLock,
+    turns: TurnGate,
 }
 
 impl Sa3Client {
@@ -83,6 +86,7 @@ impl Sa3Client {
             http,
             base_url: Arc::new(RwLock::new(normalized)),
             gate,
+            turns: TurnGate::default(),
         }
     }
 
@@ -119,6 +123,12 @@ impl Sa3Client {
         let start = Instant::now();
         let guard = self.gate.acquire_for_sa3().await?;
         Some((guard, start.elapsed()))
+    }
+
+    /// sa3-server renders in the order it is asked. A sound effect waits here instead, where the
+    /// most urgent goes first.
+    pub async fn turn(&self) -> Turn {
+        self.turns.turn("sa3").await
     }
 
     /// Whether TTS has requested the GPU — polled during a render so we cancel the

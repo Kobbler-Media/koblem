@@ -51,7 +51,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::AppState;
 use crate::repositories::gpu_logs::CreateLog;
@@ -60,6 +60,7 @@ use crate::routes::oneshot::{self, ImageSpec, SoundSpec};
 use crate::routes::tier2_helpers::{extract_caller, log_async};
 use crate::summon_picture::{self, Picture, PictureRoute, PictureSpec};
 use crate::summon_prompts::{self, SummonPrompt};
+use crate::urgency;
 
 /// Prompt templates only, same as `/oneshot`. A picture has its own limit.
 const SUMMON_BODY_LIMIT: usize = 256 * 1024;
@@ -242,7 +243,15 @@ async fn summon(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
 
     let caller = extract_caller(&headers);
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(CHANNEL);
-    tokio::spawn(run(state, req, picture, caller, Emitter(tx)));
+    let gone = tx.clone();
+    tokio::spawn(urgency::carried(async move {
+        // Dropping the run hangs up on the engines, which drop what has not begun.
+        tokio::select! {
+            biased;
+            () = run(state, req, picture, caller, Emitter(tx)) => {}
+            () = gone.closed() => info!("summon: the caller hung up"),
+        }
+    }));
 
     Sse::new(ReceiverStream::new(rx))
         .keep_alive(KeepAlive::new().interval(KEEPALIVE))

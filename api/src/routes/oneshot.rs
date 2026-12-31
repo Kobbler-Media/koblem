@@ -512,6 +512,7 @@ pub(crate) async fn render_sound(state: &AppState, spec: Option<&SoundSpec>) -> 
     };
     let mut body = crate::routes::sa3::build_generate_body(&req);
 
+    let _turn = state.sa3.turn().await;
     let Some((guard, gate_wait)) = state.sa3.acquire().await else {
         return SoundOutcome::failed("sa3 administratively disabled".to_string(), 0);
     };

@@ -70,7 +70,8 @@ pub async fn save_sample(
 }
 
 /// Fire-and-forget log. Use in handlers' happy path + error path.
-pub fn log_async(pool: PgPool, log: CreateLog) {
+pub fn log_async(pool: PgPool, mut log: CreateLog) {
+    crate::urgency::note_in(&mut log.response_meta);
     tokio::spawn(async move {
         if let Err(e) = gpu_logs::create_log(&pool, &log).await {
             warn!(error = %e, service = %log.service, "gpu_logs insert failed");

@@ -1,5 +1,5 @@
 //! Typed client for flito, which draws pictures, cuts objects out of them and
-//! makes rigged models of them. It owns its single-worker queue; Koblem owns admission to the
+//! makes rigged models of them. It owns its queue; Koblem owns admission to the
 //! fleet-wide VRAM scheduler and durable gallery storage.
 //!
 //! flito keeps its weights loaded between jobs, so the client registers it with
@@ -14,6 +14,7 @@ use kob_gpu_gate::{GpuLock, ServiceKind};
 use koblem_client::types::{ClipInfo, Facing, ImageToRigRequest, Motion, RigPart, RigTextureMode};
 use serde::{Deserialize, Serialize};
 
+use crate::urgency;
 use crate::wire::{WireForm, WireMeter};
 
 #[derive(Debug, thiserror::Error)]
@@ -49,7 +50,7 @@ pub struct FlitoClient {
 pub struct Health {
     #[serde(default)]
     pub status: String,
-    /// Every card the service accepts in `Submit::gpu`. Checked against the
+    /// Every card the service works on; it picks one for each job. Checked against the
     /// gate allocation before submitting, so a bad scheduler row cannot reserve
     /// a card the service cannot reach.
     #[serde(default)]
@@ -82,6 +83,8 @@ struct Job {
     #[serde(default)]
     worker_wall_seconds: Option<f64>,
     #[serde(default)]
+    queue_seconds: Option<f64>,
+    #[serde(default)]
     metadata: serde_json::Value,
 }
 
@@ -102,8 +105,6 @@ struct Submit<'a> {
     facing: Option<Facing>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     held: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    gpu: Option<&'a str>,
 }
 
 /// Clips to make for a model that has a skeleton already.
@@ -186,6 +187,17 @@ fn draw_body(prompt: &str, seed: u64) -> serde_json::Value {
     serde_json::json!({ "prompt": prompt, "pose": "none", "seed": seed })
 }
 
+fn queue_seconds(resp: &reqwest::Response) -> Option<f64> {
+    let value = resp.headers().get("x-queue-seconds")?;
+    value.to_str().ok()?.parse().ok()
+}
+
+fn note_wait(seconds: Option<f64>) {
+    if let Some(time) = seconds.and_then(|s| Duration::try_from_secs_f64(s).ok()) {
+        urgency::waited("flito", time);
+    }
+}
+
 impl FlitoClient {
     pub fn new(base_url: Option<String>, gate: GpuLock) -> Self {
         let base_url = base_url.map(|s| s.trim_end_matches('/').to_string());
@@ -225,6 +237,11 @@ impl FlitoClient {
             .as_ref()
             .map(|base| format!("{base}{path}"))
             .ok_or(Error::NotConfigured)
+    }
+
+    /// A request for a job, which flito puts in line by how urgent it is.
+    fn post(&self, path: &str) -> Result<reqwest::RequestBuilder, Error> {
+        Ok(urgency::tag(self.http.post(self.url(path)?)))
     }
 
     pub async fn health(&self) -> Result<Health, Error> {
@@ -268,8 +285,7 @@ impl FlitoClient {
         let gate_wait = queued.elapsed();
         self.check_card(permit.chosen_gpu()).await?;
         let resp = self
-            .http
-            .post(self.url("/v1/draw")?)
+            .post("/v1/draw")?
             .json(&draw_body(prompt, seed))
             .send()
             .await?;
@@ -279,6 +295,7 @@ impl FlitoClient {
                 resp.text().await.unwrap_or_default(),
             ));
         }
+        note_wait(queue_seconds(&resp));
         let png = resp.bytes().await?;
         self.wire.fetched_raw("flito", png.len() as u64);
         Ok(Drawing { png, gate_wait })
@@ -310,8 +327,7 @@ impl FlitoClient {
                 .map_err(Error::Request)?;
             self.wire.submitted("flito", "matte", form.size());
             let resp = self
-                .http
-                .post(self.url("/v1/matte")?)
+                .post("/v1/matte")?
                 .multipart(form.into_form())
                 .send()
                 .await?;
@@ -321,6 +337,7 @@ impl FlitoClient {
                     resp.text().await.unwrap_or_default(),
                 ));
             }
+            note_wait(queue_seconds(&resp));
             let header = |name: &str| {
                 resp.headers()
                     .get(name)
@@ -351,8 +368,7 @@ impl FlitoClient {
             .acquire(ServiceKind::Flito)
             .await
             .ok_or(Error::Disabled)?;
-        let gpu = permit.chosen_gpu();
-        self.check_card(gpu).await?;
+        self.check_card(permit.chosen_gpu()).await?;
         let body = Submit {
             seed: req.seed,
             texture_mode: req.texture_mode,
@@ -362,7 +378,6 @@ impl FlitoClient {
             parts: &req.parts,
             facing: req.facing,
             held: req.held,
-            gpu,
         };
         let form = WireForm::new()
             .json(
@@ -378,8 +393,7 @@ impl FlitoClient {
             .map_err(Error::Request)?;
         self.wire.submitted("flito", "image-to-rig", form.size());
         let resp = self
-            .http
-            .post(self.url("/v1/image-to-rig?wait=1")?)
+            .post("/v1/image-to-rig?wait=1")?
             .multipart(form.into_form())
             .send()
             .await?;
@@ -390,6 +404,7 @@ impl FlitoClient {
             ));
         }
         let job: Job = resp.json().await?;
+        note_wait(job.queue_seconds);
         if job.status != "completed" {
             return Err(Error::JobFailed(job.error.unwrap_or(job.status)));
         }
@@ -439,8 +454,7 @@ impl FlitoClient {
             .map_err(Error::Request)?;
         self.wire.submitted("flito", "animate", form.size());
         let resp = self
-            .http
-            .post(self.url("/v1/animate")?)
+            .post("/v1/animate")?
             .multipart(form.into_form())
             .send()
             .await?;
@@ -450,6 +464,7 @@ impl FlitoClient {
                 resp.text().await.unwrap_or_default(),
             ));
         }
+        note_wait(queue_seconds(&resp));
         let clips = resp
             .headers()
             .get("x-clips")

@@ -40,6 +40,7 @@ mod summon_prompts;
 mod think;
 mod tool_rewrite;
 mod tts_breeze;
+mod urgency;
 mod vision;
 mod wire;
 #[cfg(test)]
@@ -680,7 +681,8 @@ async fn main() {
         .merge(routes::prompt_templates::routes())
         .merge(routes::queue::routes())
         .merge(routes::push::routes())
-        .with_state(state.clone());
+        .with_state(state.clone())
+        .layer(axum::middleware::from_fn(urgency::carry));
 
     let listener = tokio::net::TcpListener::bind(&state.config.bind_address)
         .await
